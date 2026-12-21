@@ -130,26 +130,84 @@ end
 local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- the password as it travels: one field of a frame
 
 ---------------------------------------------------------------- full synchronisation, host side
+-- While the guests load the host's zoo, the game is paused for everyone (the host's pause goes to the guests as SPEED); it
+-- goes on, at the speed it had, once the last one is ready. A guest never holds the others up: one that crashes or loses
+-- its connection is no longer waited for, one that takes longer than nWaitMax seconds is let go (it can come back), and the
+-- host can stop waiting at any time (M.StopWaiting).
+M.nWaitMax = 180
+local function mainHud()
+  local ok, h = pcall(function() return api.world.GetScript(api.world.GetActive()):GetHUD() end)
+  return ok and global.type(h) == "table" and h.ChangeSimulationSpeedSettings and h or nil
+end
+M.PauseForSync = function()
+  if M.tSpeedBefore then return end
+  local h = mainHud()
+  if not h then return end
+  M.tSpeedBefore = { bPaused = h.bPaused and true or false, nIndex = h.nTimeScaleIndex }
+  M.bSpeedOwn = true
+  local ok, err = pcall(h.ChangeSimulationSpeedSettings, h, true, h.nTimeScaleIndex)
+  M.bSpeedOwn = false
+  L("game paused for the synchronisation -> " .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
+end
+M.ResumeAfterSync = function()
+  local t = M.tSpeedBefore
+  M.tSpeedBefore = nil
+  if not t then return end
+  local h = mainHud()
+  if not h then return end
+  M.bSpeedOwn = true
+  local ok, err = pcall(h.ChangeSimulationSpeedSettings, h, t.bPaused, t.nIndex)
+  M.bSpeedOwn = false
+  L("game goes on (paused=" .. tostring(t.bPaused) .. ", speed " .. tostring(t.nIndex) .. ") -> " .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
+end
+-- who is still loading, for the players (lobby.lua shows it and tells the guests)
+local function sayWait(bDone)
+  if MPZ.Lobby and MPZ.Lobby.OnWait then
+    local tLeft = {} for k in global.pairs(M.tWait or {}) do tLeft[#tLeft + 1] = k end
+    global.table.sort(tLeft)
+    pcall(MPZ.Lobby.OnWait, tLeft, M.nWaitTotal or #tLeft, bDone)
+  end
+end
+local function syncOver(sWhy)
+  M.tWait = nil
+  M.sState = "idle" M.bHostSyncing = false
+  L("synchronisation over: " .. tostring(sWhy))
+  M.ResumeAfterSync()
+  sayWait(true)
+end
+M.StopWaiting = function(sWhy)
+  if not M.tWait then return 0 end
+  local n = 0
+  for k in global.pairs(M.tWait) do n = n + 1 sendTo(k, "BYE|too slow") pcall(N.drop, k) end
+  L("stopped waiting for " .. n .. " guest(s): " .. tostring(sWhy))
+  M.Events()
+  if M.tWait and global.next(M.tWait) == nil then syncOver("no guest left to wait for") end
+  return n
+end
 local function hostSync()
   M.sState = "saving"
   M.bHostSyncing = true
+  M.PauseForSync()
   send("RESYNC|BEGIN|" .. tostring(M.GameMode() or ""))   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
   N.mkdir(MPZ.sGame .. "MPZoo")
   local t0 = now()
   local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
   local nSize = N.fsize(sFileOs())
   L(string.format("zoo saved -> %s %s %s, %s bytes, %.2f s", tostring(okS), tostring(bOk), tostring(sErr), tostring(nSize), now() - t0))
-  if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") M.sState = "idle" M.bHostSyncing = false return end
+  if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") syncOver("the host could not save") return end
   -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
   if MPZ.bSession and not MPZ.bNoRebase then M.StopSession("resync") startSession() end
   M.sState = "sending"
   local n = N.file_send(sFileOs())
-  if n < 0 then L("file_send failed") send("RESYNC|FAILED|host could not send") M.sState = "idle" M.bHostSyncing = false return end
+  if n < 0 then L("file_send failed") send("RESYNC|FAILED|host could not send") syncOver("the host could not send") return end
   M.tWait = {}   -- the guests that must load it before the game goes on
   for _, k in global.ipairs(M.Guests()) do M.tWait[k] = true end
+  M.nWaitTotal = #M.Guests()
+  sayWait(false)
   while N.file_progress() > 0 do coroutine.yield() end   -- the session's own polling pushes the file
   M.sState = "waiting for guest"
   M.tWaitStart = now()
+  if global.next(M.tWait) == nil then syncOver("every guest left meanwhile") end
   L("file sent, " .. tostring(n) .. " bytes, to " .. #M.Guests() .. " guest(s)")
 end
 -- host: answers a HELLO or a RESYNC|ASK
@@ -195,7 +253,13 @@ end
 local function syncAnswered(k)
   if not M.tWait or not M.tWait[k] then return end
   M.tWait[k] = nil
-  if global.next(M.tWait) == nil and M.sState == "waiting for guest" then M.sState = "idle" M.bHostSyncing = false M.nSyncs = M.nSyncs + 1 L("every guest loaded the zoo") end
+  if global.next(M.tWait) == nil and M.sState == "waiting for guest" then M.nSyncs = M.nSyncs + 1 syncOver("every guest loaded the zoo")
+  else
+    -- this guest is ready but others are still loading: its game waits paused with the host's
+    local h = M.tSpeedBefore and mainHud()
+    if h and M.tPeers[k] then sendTo(k, "SPEED|1|" .. tostring(h.nTimeScaleIndex)) end
+    sayWait(false)
+  end
 end
 -- a frame that arrives while no session is running, or during a synchronisation; k: the slot of its sender
 local function onFrame(s, k)
@@ -292,7 +356,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
 end
-M.Stop = function() M.StopSession("link stop") M.sRole = nil pcall(N.close) M.bUp = false M.bPeerHello = false M.tPeers = {} M.tWait = nil return "link stopped" end
+M.Stop = function() M.tSpeedBefore = nil M.StopSession("link stop") M.sRole = nil pcall(N.close) M.bUp = false M.bPeerHello = false M.tPeers = {} M.tWait = nil return "link stopped" end
 M.State = function()
   return string.format("link role=%s up=%s state=%s session=%s syncs=%d hold=%s buf=%d err=%s guests=%d", tostring(M.sRole), tostring(M.bUp), M.sState,
     tostring(MPZ.bSession), M.nSyncs, tostring(M.bHold), #M.tBuf, tostring(M.sLastError), #M.Guests())
@@ -376,10 +440,7 @@ M.Tick = function()
   M.Events()
   if M.bUp then
     if t - (M.tKa or 0) > 5 then M.tKa = t N.send("KA") end
-    if M.sState == "waiting for guest" and t - (M.tWaitStart or t) > 600 then
-      L("a guest never finished loading: synchronisation given up")
-      M.tWait = {} M.sState = "idle" M.bHostSyncing = false
-    end
+    if M.sState == "waiting for guest" and t - (M.tWaitStart or t) > M.nWaitMax then M.StopWaiting("loading took more than " .. M.nWaitMax .. " s") end
   end
   for k, p in global.pairs(M.tPeers) do
     if M.sState ~= "idle" or not p.tLastRx then p.tLastRx = t
@@ -393,7 +454,7 @@ M.Tick = function()
   -- 3. host: run the synchronisation as a coroutine over several frames
   if M.co then
     local ok, err = coroutine.resume(M.co)
-    if not ok then L("sync error " .. tostring(err)) M.sState = "idle" M.bHostSyncing = false end
+    if not ok then L("sync error " .. tostring(err)) syncOver("error") end
     if coroutine.status(M.co) == "dead" then M.co = nil end
   elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" then
     M.bWantSync = false

@@ -25,6 +25,10 @@
   the other guests with their own part ids; the chat and the players' list go to everyone, each guest's "ready" counts.
   A full synchronisation (start, a late arrival, a repair) goes to every guest at once. Several guests can come through
   Steam's network at the same time.
+- **The game waits for the players who load the zoo**: paused for everyone during a synchronisation, it goes on at the
+  same speed once the last guest is ready. A guest whose game crashes or disconnects is no longer waited for, one that
+  takes more than 3 minutes is let go (it comes back by itself), and the host can stop waiting; a guest already ready can
+  build meanwhile.
 - **The hub** (animal market, storage, research) no longer ends the game: the session pauses while a player is there, and
   when the host comes back its zoo is sent to the guest again, purchases and research included. The pause menu's
   "return to the main menu" (which keeps the zoo loaded behind the menu) is told apart from the hub.

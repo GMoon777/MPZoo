@@ -37,6 +37,10 @@ PLAY
 4. In the zoo, the "MPZoo" button (top right) opens the session panel: players, connection state,
    chat (new messages also show for a few seconds when the panel is closed), "Resynchronise",
    "Invite", "Leave".
+While guests load the zoo, the game is paused for everyone; it goes on, at the same speed, once the
+last one is ready (the panel says who is still loading). Nobody holds the others up: a player whose
+game crashes or loses its connection is no longer waited for, one that takes more than 3 minutes is
+let go (it comes back by itself), and the host can click "Stop waiting".
 A guest can also join a game that is already running: they receive the zoo at once. Going back to
 the main menu ends the multiplayer game for that player. When the guest leaves, or when the host
 closes the game, the guest goes back to the main menu by itself, and the window says why.

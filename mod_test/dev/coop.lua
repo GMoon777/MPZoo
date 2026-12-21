@@ -1016,9 +1016,15 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
             matchBlueprints(k)
           end
-        elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" then
-          -- the zoo file is on its way to the guests: an action made before stopping would exist here only
+        elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
+          -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
+          -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
           L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
+        elseif bLink and MPZ.Link.tSpeedBefore and a[1] == "SPEED" then
+          -- the game stays paused while guests load the zoo: that guest's game is paused again
+          L("speed change refused while guests load the zoo") N.send_to(k, "REFUSED|SPEED|waiting for the other players")
+          local hud = MPZ.Speed and MPZ.Speed.hud
+          if hud then N.send_to(k, "SPEED|1|" .. tostring(hud.nTimeScaleIndex)) end
         elseif h then
           tStats.nRecv = tStats.nRecv + 1
           coFrom, coA = k, a

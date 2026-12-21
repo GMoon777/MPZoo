@@ -12,6 +12,9 @@ local bRemote = false
 rawset(MainHUD, "ChangeSimulationSpeedSettings", function(self, bPause, nIndex)
   M.hud = self
   local r = M.tOrig.Change(self, bPause, nIndex)
+  -- the host started the game again itself while guests were loading the zoo: its choice, the pause is over
+  local K = MPZ.Link
+  if not bRemote and K and K.tSpeedBefore and not K.bSpeedOwn and not self.bPaused then K.tSpeedBefore = nil MPZ.log("LINK the host went on without waiting") end
   if not bRemote and M.nGen == nGen and MPZ.Coop then
     local s = "SPEED|" .. (self.bPaused and 1 or 0) .. "|" .. tostring(self.nTimeScaleIndex)
     MPZ.log("COOP send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s)))
@@ -21,6 +24,10 @@ end)
 rawset(MainHUD, "OnAdvanceWhileRunning", function(self, ...) M.hud = self return M.tOrig.Adv(self, ...) end)
 rawset(MainHUD, "UpdateDisplay", function(self, ...) M.hud = self return M.tOrig.Upd(self, ...) end)
 MPZ.Coop.H.SPEED = function(a)
+  if not M.hud then   -- just after loading a zoo the HUD may not have shown itself yet
+    local ok, h = pcall(function() return api.world.GetScript(api.world.GetActive()):GetHUD() end)
+    if ok and type(h) == "table" and h.ChangeSimulationSpeedSettings then M.hud = h end
+  end
   local hud = M.hud
   if not hud then return "REFUSED|SPEED|hud not seen yet" end
   bRemote = true

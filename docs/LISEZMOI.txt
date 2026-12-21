@@ -38,6 +38,11 @@ JOUER
 4. Dans le zoo, le bouton « MPZoo » (en haut à droite) ouvre le panneau de la partie : joueurs, état
    de la connexion, discussion (les nouveaux messages s'affichent aussi quelques secondes quand le
    panneau est fermé), « Resynchroniser », « Inviter », « Quitter ».
+Pendant que les invités chargent le zoo, la partie est en pause pour tout le monde ; elle reprend,
+à la même vitesse, quand le dernier est prêt (le panneau dit qui charge encore). Personne ne bloque
+les autres : un joueur dont le jeu plante ou perd la connexion n'est plus attendu, un joueur qui met
+plus de 3 minutes est laissé de côté (il revient tout seul), et l'hôte peut cliquer « Ne plus
+attendre ».
 Un invité peut aussi rejoindre une partie déjà lancée : il reçoit le zoo aussitôt. Revenir au menu
 principal met fin à la partie multijoueur pour ce joueur. Quand l'invité quitte, ou quand l'hôte ferme
 la partie, l'invité revient tout seul au menu principal, et la fenêtre dit pourquoi.

@@ -253,12 +253,14 @@ var bResync = btn('mpz-sec', T('Resynchroniser', 'Resynchronise'), function (ev,
 });
 var bInvite2 = btn('mpz-sec', T('Inviter', 'Invite'), function () { send('invite'); });
 var quitArmed = 0;
+var bStopWait = btn('mpz-sec', T('Ne plus attendre', 'Stop waiting'), function () { send('stopwait'); });
+bStopWait.className += ' mpz-small';
 var bQuit = btn('mpz-warn', '', function () {
   if (Date.now() - quitArmed < 4000) { quitArmed = 0; send('leave'); }
   else { quitArmed = Date.now(); paint(); setTimeout(paint, 4100); }
 });
 bResync.className += ' mpz-small'; bInvite2.className += ' mpz-small'; bQuit.className += ' mpz-small';
-var panBtns = h('div', 'mpz-row', null, bResync, bInvite2, h('div', 'mpz-grow'), bQuit);
+var panBtns = h('div', 'mpz-row', null, bResync, bInvite2, bStopWait, h('div', 'mpz-grow'), bQuit);
 panBtns.style.marginBottom = '1.2vh'; bQuit.style.marginRight = '0';
 var panel = h('div', null, null, h('div', 'mpz-head', null, panTitle, panX), h('div', 'mpz-body', null, panPlayers, panState, panBtns, chatBox()));
 panel.id = 'mpz_panel';
@@ -334,7 +336,8 @@ function paint() {
   if (game && S.role) {
     panTitle.textContent = 'MPZoo · ' + (host ? T('vous hébergez', 'you host') : T('invité', 'guest'));
     playersInto(panPlayers, T('Joueurs', 'Players'));
-    panState.textContent = linkText();
+    panState.textContent = S.wait || linkText();
+    show(bStopWait, host && !!S.wait);
     show(bResync, true); show(bInvite2, host && S.steam);
     bQuit.textContent = Date.now() - quitArmed < 4000 ? T('Confirmer ?', 'Confirm?') : T('Quitter', 'Leave');
   }

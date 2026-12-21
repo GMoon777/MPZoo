@@ -62,6 +62,8 @@ If the card does not appear (after a game update, for instance), a simpler dialo
 
 The port (47800) is set in `MPZoo\config.lua` in the game's folder. The password chosen in **Host a game** is kept there for the next time.
 
+**While guests load the zoo, the game is paused for everyone** and goes on, at the same speed, once the last one is ready; the session panel says who is still loading. Nobody holds the others up: a player whose game crashes or loses its connection is no longer waited for, one that takes more than 3 minutes is let go (it comes back by itself), and the host can click **Stop waiting**. A guest that is ready can already build meanwhile.
+
 A lost connection reconnects by itself, and the guest receives the host's zoo again. When the game closes, the launcher shows a short thank-you window with the ways to support the mod.
 
 ## What is shared
@@ -140,6 +142,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
+- `mod_test/pause_test.py`: the pause while guests load, with a slow, a crashing and a frozen scripted player.
 - `mod_test/multi_test.py`: three players on two PCs (a scripted third player): every action passed on with each game's own ids, chat, players' list, departure, late arrival.
 - `mod_test/steam_test.py [--lan]` and `money_test.py`: a whole game on two PCs, through Steam's network or by address, and a limited budget spent on both sides.
 - `python mod_test/fake_peer.py guest` / `host <port> [zoo file]`: a scripted second player for the lobby of a real game on the same PC.

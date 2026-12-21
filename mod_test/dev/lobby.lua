@@ -81,6 +81,10 @@ B.Chat = function(sKind, sName, sText, bMine)
   push("MPZ.chat(" .. json(t) .. ")")
 end
 local function sys(s) L(s) B.Chat("sys", "MPZoo", s) end
+-- the players still loading the host's zoo, as the others see it
+local function waitText(tNames, nReady, nTotal)
+  return string.format(T("Partie en pause : %s charge le zoo (%d/%d prêts)…", "Game paused: %s loading the zoo (%d/%d ready)…"), table.concat(tNames, ", "), nReady, nTotal)
+end
 B.Say = function(sText)
   sText = field(sText, 300):gsub("^%s+", ""):gsub("%s+$", "")
   if sText == "" then return end
@@ -293,6 +297,15 @@ B.OnFrame = function(a, k)
       B.sHostName, B.sHostSave = cleanName(a[3]), field(a[4], 80)
       B.tTry = nil
       if a[5] == "lobby" then if B.sPhase ~= "starting" then setPhase("lobbyGuest") end elseif B.sPhase ~= "game" then setPhase("starting") end
+    elseif c == "WAIT" then
+      if a[3] == "done" then
+        if B.sWait then B.sWait = nil sys(T("Tout le monde a chargé le zoo : la partie reprend.", "Everybody loaded the zoo: the game goes on.")) end
+      else
+        local bNew = not B.sWait
+        local tNames = {} for x in (tostring(a[5] or "") .. ","):gmatch("%s*([^,]+),") do tNames[#tNames + 1] = cleanName(x) end
+        B.sWait = waitText(tNames, tonumber(a[3]) or 0, tonumber(a[4]) or 0)
+        if bNew and K.sState == "idle" then sys(B.sWait) end
+      end
     elseif c == "AWAY" then
       B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : la partie reprend à son retour, avec son zoo à jour.",
         "The host is in the hub (market, research…): the game goes on when they come back, with their zoo up to date.")
@@ -324,6 +337,23 @@ B.SendState = function()
     K.SendTo(j, "LOBBY|PLAYERS|" .. table.concat(t, ";"))
   end
 end
+-- the host's synchronisation: tLeft = the guests still loading the zoo (slots), nTotal = how many got it; bDone: over
+B.OnWait = function(tLeft, nTotal, bDone)
+  local K = link()
+  if bDone then
+    B.sWait = nil
+    if B.bWaitShown then B.bWaitShown = false sys(T("Tout le monde a chargé le zoo : la partie reprend.", "Everybody loaded the zoo: the game goes on.")) send("LOBBY|WAIT|done") end
+    return
+  end
+  local tNames = {}
+  for _, k in ipairs(tLeft) do tNames[#tNames + 1] = (B.tPeers[k] and B.tPeers[k].sName) or (T("Invité ", "Guest ") .. k) end
+  if #tNames == 0 then return end
+  local nReady = math.max(0, nTotal - #tNames)
+  B.sWait = waitText(tNames, nReady, nTotal)
+  if not B.bWaitShown and B.sPhase == "game" then sys(B.sWait) end
+  B.bWaitShown = true
+  send("LOBBY|WAIT|" .. nReady .. "|" .. nTotal .. "|" .. field(table.concat(tNames, ", "), 200))
+end
 -- the link's news of the host's guests: one arrived (it still has to give its name) or left
 B.OnPeer = function(k, bArrived)
   if bArrived then return end
@@ -354,6 +384,10 @@ tUi.leave = function() B.sError = nil B.Leave("closed") end
 tUi.ready = function(s) B.bReady = s == "1" send("LOBBY|READY|" .. (B.bReady and "1" or "0")) end
 tUi.chat = function(s) B.Say(s) end
 tUi.invite = function() B.sError = nil B.Invite() end
+tUi.stopwait = function() local K = link() if K.sRole == "host" and K.StopWaiting then
+  local n = K.StopWaiting("the host stopped waiting")
+  if n > 0 then sys(T("Vous avez arrêté d'attendre : la partie reprend. Les joueurs écartés pourront revenir.", "You stopped waiting: the game goes on. The players left out can come back.")) end
+end end
 tUi.resync = function() if link().sRole then sys(T("Resynchronisation demandée.", "Resynchronisation requested.")) L("resync -> " .. tostring(link().Resync())) end end
 tUi.hello = function() MPZ.Menu.OnPage("hello") end
 tUi.card = function() MPZ.Menu.OnPage("card") end
@@ -377,7 +411,7 @@ end
 B.State = function()
   local K = link()
   local t = { phase = B.sPhase, role = K.sRole or "", where = B.bAtMenu and "menu" or "game", name = B.Name(), version = tostring(MPZ.sVersion),
-    error = B.sError or "", hostpass = cfg().password or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
+    wait = B.sWait or "", error = B.sError or "", hostpass = cfg().password or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
     save = (K.sRole == "host" and B.sSave or B.sHostSave) or "", clip = B.sClip or "", last = cfg().last or "", fr = MPZ.Menu.T(true, false),
     steam = N.steam and true or false, session = MPZ.bSession and true or false }
   local p = { bList = true }
@@ -445,6 +479,11 @@ B.Tick = function()
       B.sError = T("Connexion à l'hôte perdue.", "Connection to the host lost.")
     end
     if (K.sState == "receiving" or K.sState == "loading") and B.sPhase ~= "game" then setPhase("starting") end
+    -- the host stopped waiting for this game's loading: it comes back by itself (the zoo is sent to it again)
+    if K.sLastError == "too slow" then
+      K.sLastError = nil
+      sys(T("Votre chargement a pris trop de temps : la partie a repris sans vous. Reconnexion…", "Your loading took too long: the game went on without you. Reconnecting…"))
+    end
   elseif K.sRole == "host" then
     if t - (B.tState or 0) > 10 then B.tState = t B.SendState() end
   elseif B.sPhase ~= "none" then B.Reset() end

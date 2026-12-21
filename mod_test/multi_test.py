@@ -35,7 +35,9 @@ class Fake:
     def on(self, f):
         a = f.split('|'); c = a[0]
         if c not in ('KA', 'SIM', 'ANIM', 'APOS', 'RATING', 'DRIFT'): self.got.append(f)
-        if c == 'FILE' and a[1] == 'END': self.send('RESYNC|DONE')
+        if c == 'FILE' and a[1] == 'END':
+            self.loaded = True
+            if not getattr(self, 'hold', False): self.send('RESYNC|DONE')
         elif c == 'PLACE': self.next_id += 1; self.ids[int(a[1])] = self.next_id; self.send('OK|PLACE|%s|%d' % (a[1], self.next_id))
         elif c in ('MOVE', 'DELETE'): self.send('OK|%s|%s' % (c, a[1]))
         elif c in ('SIM', 'ANIM', 'RATING', 'DRIFT', 'IDMAP'): self.send('OK|' + c)
@@ -50,7 +52,9 @@ def wait(pc, expr, want, sec, fake=None):
     while time.time() - t < sec:
         r = val(pc, expr)
         if want in r: return time.time() - t, r
-        if fake: fake.pump(2)
+        if fake:
+            try: fake.pump(2)
+            except (ConnectionError, OSError): time.sleep(2)
         else: time.sleep(2)
     return None, r
 X = '|20|2.25|-392|1|0|0|0|1|0|1'
