@@ -15,7 +15,8 @@ local function scan()
   for _, h in ipairs(H:GetHabitats()) do
     local bAqua = H:IsAquarium(h)
     for _, id in ipairs(H:GetAnimalsInHabitat(h) or {}) do
-      t[tostring(A:EntityIDToAnimalGUID(id))] = { id = id, vis = A:GetAnimalVisual(id), bAqua = bAqua, sSpecies = A:GetSpecies(id) }
+      -- an animal in a transport box still counts in its habitat: it is neither followed nor steered
+      if not A:IsAnimalBoxed(id) then t[tostring(A:EntityIDToAnimalGUID(id))] = { id = id, vis = A:GetAnimalVisual(id), bAqua = bAqua, sSpecies = A:GetSpecies(id) } end
     end
   end
   M.tByGuid = t
@@ -29,6 +30,7 @@ M.Start = function(nEvery)
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     while M.bSend and M.nGen == nGen do
       while MPZ.bFrozen do if api.task.YieldFrame() then return end end   -- this player is in the planet hub: the zoo waits
+      if not M.bSend or M.nGen ~= nGen then return end   -- the session stopped meanwhile: this zoo is no longer there
       local r = {}
       scan() -- visuals come and go (an aquarium animal's visual read as 0,0,0 on 20/12), so look them up at every send
       for g, a in pairs(M.tByGuid) do
@@ -46,6 +48,7 @@ M.Stop = function() M.bSend = false end
 M.sFishMode = M.sFishMode or "TravelTo"
 MPZ.Coop.H.APOS = function(a)
   local r = {}
+  scan()   -- animals come, go and are boxed: only those walking in their habitat now are steered
   for g, x, y, z in a[2]:gmatch("([^,;]+),([^,;]+),([^,;]+),([^,;]+)") do
     local an = M.tByGuid[g]
     if an and an.bAqua and not M.bFish then an = nil end -- aquarium animals are left alone unless M.bFish (PC 2 hung on 20/12 with them steered)

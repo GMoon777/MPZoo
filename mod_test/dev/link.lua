@@ -461,9 +461,11 @@ end
 M.OnHandoff = function(a, k)
   local c = a[2]
   if M.sRole == "host" then
-    if c == "ASK" then
+    if c == "PLACING" then M.tPlacing = M.tPlacing or {} M.tPlacing[k] = now()
+    elseif c == "ASK" then
       if M.sState ~= "idle" or M.co or M.tWait or M.bInHub or not MPZ.bSession then sendTo(k, "HANDOFF|WAIT") return end
       M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
+      if M.tPlacing then M.tPlacing[k] = nil end
       M.bHostSyncing = true
       M.PauseForSync()
       local sName = MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k] and MPZ.Lobby.tPeers[k].sName or ("#" .. k)
@@ -478,6 +480,24 @@ M.OnHandoff = function(a, k)
       if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Vos animaux n'ont pas pu être partagés : ils restent dans votre zoo jusqu'au prochain renvoi du zoo de l'hôte.", "Your animals could not be shared: they stay in your zoo until the host's zoo is sent again.", true) end
     end
   end
+end
+-- host: a guest is placing the animals it brought from the hub. They are in its zoo only, so a zoo sent now would erase them:
+-- the synchronisation waits (its own zoo comes within 5 minutes and goes to everybody, also to a player who just joined).
+local function guestPlacing()
+  for k, t0 in global.pairs(M.tPlacing or {}) do
+    if now() - t0 > 330 or not M.tPeers[k] then M.tPlacing[k] = nil
+    else
+      if not M.bSaidPlacing then
+        M.bSaidPlacing = true
+        L("synchronisation put off: guest " .. k .. " is placing its new animals")
+        local sName = MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k] and MPZ.Lobby.tPeers[k].sName or ("#" .. k)
+        announce(sName .. " place ses nouveaux animaux : le zoo sera envoyé à tous juste après.", sName .. " is placing new animals: the zoo goes to everybody right after.")
+      end
+      return true
+    end
+  end
+  M.bSaidPlacing = false
+  return false
 end
 M.HandoffLoad = function(a)
   local nGot = N.file_done()
@@ -494,6 +514,7 @@ end
 local function peerLost(k)
   L("peer " .. k .. " lost")
   M.tPeers[k] = nil
+  if M.tPlacing then M.tPlacing[k] = nil end
   local bWasUp = M.bUp
   updateUp()
   if M.sRole == "host" then
@@ -576,6 +597,7 @@ M.Tick = function()
     M.bInHub = false
     M.bBackFromHub = true   -- finished once the zoo is stable again (below)
     L("back from the planet hub" .. (MPZ.bArrivals and ", with animals" or ""))
+    if M.sRole == "guest" and M.bUp and MPZ.bArrivals then send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
     if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|0") end
   end
   -- 1. the zoo: start the session modules once a zoo has been ready for 3 s (never while a guest is receiving / loading one)
@@ -680,7 +702,7 @@ M.Tick = function()
     local ok, err = coroutine.resume(M.co)
     if not ok then L("sync error " .. tostring(err)) syncOver("error") end
     if coroutine.status(M.co) == "dead" then M.co = nil end
-  elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" and not M.tArrivalWait then
+  elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" and not M.tArrivalWait and not guestPlacing() then
     M.bWantSync = false
     M.co = coroutine.create(hostSync)
   end

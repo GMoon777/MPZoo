@@ -27,7 +27,7 @@ local function hash(s) local h = 0 for i = 1, #s do h = (h * 31 + s:byte(i)) % 1
 local function partsNoOrder(Y)
   local n, sum, id, last = 0, 0, 1, 0
   while id <= M.nMaxPart and id <= last + 8000 do
-    for _ = 1, 4000 do
+    for _ = 1, MPZ.nDriftStep or 4000 do
       local x = P:GetPartResourceName(id)
       if x then n = n + 1 last = id sum = (sum + hash(x)) % 1000000007 end
       id = id + 1
@@ -111,7 +111,10 @@ MPZ.Coop.H.DRIFTQ = function()
   for g in pairs(guids()) do r[#r + 1] = g end
   return "DRIFTA|" .. table.concat(r, ",")
 end
+-- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
+local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff) and true or false end
 MPZ.Coop.H.DRIFTA = function(a)
+  if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0
   for g in (a[2] or ""):gmatch("[^,]+") do tHost[g] = true nHost = nHost + 1 end
   local mine, tExtra, nMissing = guids(), {}, 0
@@ -145,7 +148,9 @@ if MPZ.sCoopPeer then
   L("guest: mating and death left to the host -> " .. tostring(ok) .. " " .. tostring(err or ""))
 end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-  local Y = api.task.YieldFrame
+  -- the work is spread over several frames: it ends at once when the session stops, because the zoo it reads is then being
+  -- replaced (reading on crashed the game, 21/12/2026)
+  local Y = function() return api.task.YieldFrame() or MPZ.nDriftGen ~= nGen end
   local tNext, tSend = api.time.GetTotalTimeUnscaled() + 5, 0
   while MPZ.nDriftGen == nGen do
     local t = api.time.GetTotalTimeUnscaled()

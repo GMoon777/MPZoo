@@ -8,6 +8,7 @@ local Vector3, TransformQ, Quaternion = require("Vector3"), require("TransformQ"
 local select, rawget, rawset, getmetatable, pcall, tostring, type, tonumber = select, rawget, rawset, getmetatable, pcall, tostring, type, tonumber
 local function L(s) MPZ.log("COOP " .. tostring(s)) end
 local function f9(x) return string.format("%.9g", x) end
+local bStop = false   -- true once the session is over: every task of this file ends then
 local function wait(fn) while not fn() do coroutine.yield() end end
 local PL = api.world.GetWorldAPIs().placement
 -- id -> resource name of every placed part; ids up to nBase come from the save and are the same in both games
@@ -530,8 +531,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if not fn then return prevCommit(pt, ...) end
   local wt = pt ~= nil and prevCommit(pt, ...) or sl.wtDone
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-    while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() then return end end
-    api.task.YieldFrame()
+    while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() or bStop then return end end
+    if api.task.YieldFrame() or bStop then return end   -- the session stopped: this zoo is being replaced
     local ok, err = pcall(fn) if not ok then L("deferred send error " .. tostring(err)) end
   end)
   return wt
@@ -908,7 +909,7 @@ MPZ.Coop.LocalBarrier = function(sMsg)
     while true do
       local ok, r = coroutine.resume(co)
       if coroutine.status(co) == "dead" then L("local barrier -> " .. tostring(ok) .. " " .. tostring(r)) break end
-      if api.task.YieldFrame() then break end
+      if api.task.YieldFrame() or bStop then break end
     end
   end)
 end
@@ -925,7 +926,7 @@ MPZ.Coop.Local = function(sMsg)
       local ok, r = coroutine.resume(co)
       bRemote = bPrev
       if coroutine.status(co) == "dead" then L("local -> " .. tostring(ok) .. " " .. tostring(r)) break end
-      if api.task.YieldFrame() then break end
+      if api.task.YieldFrame() or bStop then break end
     end
   end)
   return "queued"
@@ -952,7 +953,6 @@ MPZ.nCoopBeat = MPZ.nTicks
 local tReply = { OK = "nOk", REFUSED = "nRefused", ERROR = "nError", PONG = "nOk" }
 -- one pump at a time: a restart of the session in the same frame must still stop the previous one (a global flag set
 -- back to false at once left two pumps running, 21/12/2026)
-local bStop = false
 MPZ.bCoopStop = false
 MPZ.nPumpGen = (MPZ.nPumpGen or 0) + 1
 local nPumpGen = MPZ.nPumpGen

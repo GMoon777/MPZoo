@@ -9,6 +9,9 @@ def sh(a, timeout=None):
     try: return subprocess.run(a, capture_output=True, text=True, encoding='utf8', errors='replace', timeout=timeout, env=ENV).stdout
     except subprocess.TimeoutExpired as e: return (e.stdout or '') if isinstance(e.stdout, str) else 'TIMEOUT'
 def lua(pc, code, wait=5):
+    r = lua1(pc, code, wait)
+    return lua1(pc, code, wait) if r[0] == 'NO REPLY' and 'Permission denied' in r[1] else r   # the game could not read the command: it did not run
+def lua1(pc, code, wait):
     out = sh([sys.executable, os.path.join(HERE, 'repl.py')] + (['@' + IP] if pc == 2 else []) + [code, str(wait)], timeout=wait + 20)
     m = re.findall(r'cmd\.lua -> (\w+) : (.*)', out)
     return (m[-1][1].strip() if m and m[-1][0] == 'true' else ('LUA ERROR ' + m[-1][1] if m else 'NO REPLY')), out

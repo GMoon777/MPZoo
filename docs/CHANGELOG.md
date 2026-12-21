@@ -11,6 +11,13 @@
 - The logs are sent a part at a time, so the game and the players' actions go on. A player who does not answer, or who
   leaves, is named in the report and does not hold it.
 - What the players write in the chat is no longer written in the mod's log.
+- **Crash fixed** when a zoo was replaced (a player joining, a synchronisation, animals brought from the hub) while the mod
+  was comparing the two zoos: the comparison went on reading a zoo that was being unloaded. It now stops with the session,
+  as does every task of the mod.
+- **Animals brought from the hub by a guest are no longer lost** when the host's zoo is sent while the guest is still
+  placing them: the host waits, tells everybody, and the guest's zoo then becomes the shared one. Animals already placed
+  are no longer removed by the comparison meanwhile.
+- An animal in a transport box is no longer steered in the other games.
 
 ## 0.4.1 (2026-12-21)
 
