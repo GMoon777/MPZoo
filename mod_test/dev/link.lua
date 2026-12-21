@@ -63,6 +63,15 @@ if not MPZ.fnRequestTransition then
     return MPZ.fnRequestTransition(...)
   end)
 end
+-- back to the main menu (pause menu, end of a scenario...): the same, before the zoo is unloaded
+if not MPZ.fnRequestReturnToStart and api.game.RequestReturnToStart then
+  MPZ.fnRequestReturnToStart = api.game.RequestReturnToStart
+  global.rawset(api.game, "RequestReturnToStart", function(...)
+    MPZ.log("LINK return to the main menu requested")
+    if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
+    return MPZ.fnRequestReturnToStart(...)
+  end)
+end
 
 ---------------------------------------------------------------- frames
 local function readFrame(n)
