@@ -83,7 +83,7 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 - **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and a scripted third player: please report what you see with three or more real players. When a player joins during a game, every guest receives the host's zoo again (about 25 s of loading).
 - **Game modes.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
-- **The hub** (animal market, storage, research): the host uses it for the shared game; when the host comes back to the zoo, its zoo is sent to the guest again, with what was bought or researched (about 25 s of loading for the guest). What the guest does in the hub stays in its own game; the guest gets the host's zoo when it comes back. The game goes on meanwhile.
+- **The hub** (animal market, storage, research): every player can use it. While a player is there the game goes on for the others; back in the zoo, what happened meanwhile is applied, and nobody reloads. Animals brought from the market or the storage are created by the game in the buyer's zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and the other players load it once (about 25 s, the game paused for everyone). If two players bring animals back at the very same time, only the first ones are kept.
 - **Challenges** are not replicated action by action: the guest gets them with the host's zoo.
 - **The conservation rating** is computed by each game and can differ.
 - **The Multiplayer window** (card, menu, lobby, chat) depends on the game's interface page: after a game update it may not appear, and a simpler dialog then opens from the Sandbox card.
@@ -141,6 +141,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 ### Tests
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
+- `mod_test/hub2_test.py`: the hub without reloading anybody, and animals bought at the market by the host and by a guest, placed, then found in both zoos.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
 - `mod_test/pause_test.py`: the pause while guests load, with a slow, a crashing and a frozen scripted player.
 - `mod_test/multi_test.py`: three players on two PCs (a scripted third player): every action passed on with each game's own ids, chat, players' list, departure, late arrival.

@@ -73,9 +73,12 @@ KNOWN LIMITS (version 0.3)
     actions on. When a player joins during a game, every guest receives the host's zoo again.
   - Guests (visitors) are simulated by each game: their number follows the same target, but they are
     not the same people at the same place.
-  - The hub (animal market, storage, research) is used by the host for the shared game: when the
-    host comes back to the zoo, its zoo is sent to the guest again, with what was bought or
-    researched. What the guest does in the hub stays in its own game; it gets the host's zoo back.
+  - The hub (animal market, storage, research) is open to every player. While a player is there the
+    game goes on for the others; back in the zoo, what happened meanwhile is applied without
+    reloading. Animals bought at the market (or taken from the storage) first exist in the buyer's
+    zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and
+    the others load it once (about 25 s, the game paused for everyone). If two players bring animals
+    back at the very same time, only the first ones are kept.
   - Only the host saves the shared zoo.
   - Tested in sandbox and challenge modes. A franchise or career zoo is played as a challenge or a
     sandbox (not online, not as a step of the career).

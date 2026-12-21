@@ -25,7 +25,7 @@ for who, other in ((1, 2), (2, 1)):
     check(('hote dans le hub : l\'invite est prevenu' if who == 1 else 'invite dans le hub : il est prevenu que ses achats restent chez lui'), 'hub' in val(2, "MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text"))
     lua(who, BACK, 3)
     dt, r = wait(who, W, 'sandbox game', 90); check('%s : de retour dans le zoo' % name, dt is not None, r)
-    dt, r = wait(2, "MPZ.Link.nSyncs .. ' ' .. MPZ.Link.State()", '%d link' % (n0 + 1), 180); check('%s revenu : zoo de l\'hote renvoye a l\'invite' % name, dt is not None, ('%.0f s' % dt) if dt else r)
+    time.sleep(10); check('%s revenu sans achat : personne n\'a recharge' % name, int(val(2, 'MPZ.Link.nSyncs')) == n0, (n0, val(2, 'MPZ.Link.nSyncs')))
     dt, r = wait(1, "MPZ.Link.State()", 'session=true', 60); time.sleep(5)
     same_parts('%s revenu : pieces identiques' % name)
     act(other, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); time.sleep(4); same_parts('%s revenu : une pose est encore partagee' % name)

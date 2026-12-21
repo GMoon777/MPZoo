@@ -307,8 +307,8 @@ B.OnFrame = function(a, k)
         if bNew and K.sState == "idle" then sys(B.sWait) end
       end
     elseif c == "AWAY" then
-      B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : la partie reprend à son retour, avec son zoo à jour.",
-        "The host is in the hub (market, research…): the game goes on when they come back, with their zoo up to date.")
+      B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : vos actions lui parviendront à son retour.",
+        "The host is in the hub (market, research…): your actions reach them when they come back.")
         or T("L'hôte est revenu dans le zoo.", "The host is back in the zoo."))
     elseif c == "START" then
       setPhase("starting")
@@ -324,8 +324,14 @@ B.OnFrame = function(a, k)
 end
 -- the guest opened the hub: what it does there stays on its side, the host's zoo comes back when it returns
 B.GuestInHub = function()
-  B.Chat("sys", "MPZoo", T("Dans le hub, le marché aux animaux, le stockage et la recherche restent ceux de votre jeu : seul l'hôte achète et cherche pour la partie commune. À votre retour, vous recevez son zoo à jour.",
-    "In the hub, the animal market, storage and research are your game's own: only the host buys and researches for the shared game. When you come back, you get their zoo up to date."))
+  B.Chat("sys", "MPZoo", T("Vous êtes dans le hub : la partie continue pour les autres. Les animaux que vous envoyez au zoo (marché, stockage) seront partagés à votre retour : votre zoo deviendra le zoo commun, et les autres le chargeront une fois.",
+    "You are in the hub: the game goes on for the others. The animals you send to the zoo (market, storage) will be shared when you come back: your zoo becomes the shared one, and the others load it once."))
+end
+-- a message of the game for everyone (the host passes it to its guests); bLocal: this game only
+B.Announce = function(sFr, sEn, bLocal)
+  local s = T(sFr, sEn)
+  sys(s)
+  if not bLocal and link().sRole == "host" then send("CHAT|MPZoo|" .. field(s, 300)) end
 end
 B.SendState = function()
   local K = link()

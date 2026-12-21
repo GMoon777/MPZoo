@@ -27,6 +27,7 @@ M.Stop = function()
 end
 -- guest side
 MPZ.Coop.H.SIM = function(a)
+  if MPZ.bNoSimApply then return "OK|SIM" end   -- this game's zoo is being handed to the host: its own money stays
   M.nFrames = M.nFrames + 1
   local e = tonumber(a[2]) - clock()   -- > 0: this game is behind the host
   M.nErr = e
@@ -56,7 +57,7 @@ if not MPZ.sCoopPeer then
     local tNext = 0
     while MPZ.nSimGen == nGen do
       local t = api.time.GetTotalTimeUnscaled()
-      if t >= tNext then
+      if t >= tNext and not MPZ.bFrozen then
         tNext = t + (M.nPeriod or 1)
         local ok, s = pcall(frame)
         if ok then MPZ.Coop.N.send(s) M.nFrames = M.nFrames + 1 else M.sErr = tostring(s) end

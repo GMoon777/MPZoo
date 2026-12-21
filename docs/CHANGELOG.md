@@ -29,9 +29,10 @@
   same speed once the last guest is ready. A guest whose game crashes or disconnects is no longer waited for, one that
   takes more than 3 minutes is let go (it comes back by itself), and the host can stop waiting; a guest already ready can
   build meanwhile.
-- **The hub** (animal market, storage, research) no longer ends the game: the session pauses while a player is there, and
-  when the host comes back its zoo is sent to the guest again, purchases and research included. The pause menu's
-  "return to the main menu" (which keeps the zoo loaded behind the menu) is told apart from the hub.
+- **The hub is open to every player**: a visit no longer reloads anybody (the session waits meanwhile and catches up
+  afterwards). Animals brought from the market or the storage are shared: once the buyer has placed them, the host's zoo
+  (the host bought them) or the buyer's zoo (a guest did) is loaded by the others once. Moving an animal to a habitat is
+  now replicated. The pause menu's "return to the main menu" is told apart from the hub.
 - A game started by an accepted Steam invitation joins the host by itself.
 - The link ends gracefully: its last frames (end of the game, leaving) always arrive.
 - Launcher: a thank-you window with the ways to support the mod (Ko-fi, Discord, GitHub) opens each time the game

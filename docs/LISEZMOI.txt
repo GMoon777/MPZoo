@@ -77,9 +77,12 @@ LIMITES CONNUES
     zoo de l'hôte (environ 25 secondes de chargement).
   - Les visiteurs sont simulés par chaque jeu : leur nombre suit la même cible mais ils ne sont pas
     les mêmes personnes au même endroit.
-  - Le hub (marché aux animaux, stockage, recherche) sert à l'hôte pour la partie commune : quand il
-    revient dans le zoo, son zoo est renvoyé à l'invité, avec ce qu'il a acheté ou recherché.
-    Ce que l'invité fait dans le hub reste dans son jeu ; il retrouve le zoo de l'hôte à son retour.
+  - Le hub (marché aux animaux, stockage, recherche) est ouvert à tous les joueurs. Pendant qu'un
+    joueur y est, la partie continue pour les autres ; à son retour, ce qui s'est passé est appliqué
+    sans rechargement. Les animaux achetés au marché (ou sortis du stockage) n'existent d'abord que
+    dans le zoo de l'acheteur : dès qu'il les a placés dans leur enclos, son zoo devient le zoo commun
+    et les autres le chargent une fois (environ 25 secondes, partie en pause pour tous). Si deux
+    joueurs ramènent des animaux exactement en même temps, seuls les premiers sont gardés.
   - Seul l'hôte sauvegarde la partie commune.
   - Essayé en bac à sable et en défi. Une franchise ou une carrière se joue en défi ou en bac à
     sable (pas en ligne, ni comme étape de la carrière).

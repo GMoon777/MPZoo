@@ -28,6 +28,7 @@ M.Start = function(nEvery)
   M.bSend = true
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     while M.bSend and M.nGen == nGen do
+      while MPZ.bFrozen do if api.task.YieldFrame() then return end end   -- this player is in the planet hub: the zoo waits
       local r = {}
       scan() -- visuals come and go (an aquarium animal's visual read as 0,0,0 on 20/12), so look them up at every send
       for g, a in pairs(M.tByGuid) do

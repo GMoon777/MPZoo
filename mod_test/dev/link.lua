@@ -86,6 +86,26 @@ end
 -- back to the main menu (pause menu, end of a scenario, franchise errors...) first calls the game's
 -- IBackgroundWorldDataManager:SetupHUDForReturnToStartScreen, the hub never does: watched on that object (it lives as long
 -- as the game; a module of the zoo's own would be loaded again with every zoo).
+-- Animals sent from the planet hub (market, storage, rewards) to the zoo: the game creates them in this player's zoo only,
+-- when it comes back. Seen on the two functions of the hub that send them.
+local tSendNames = { "MarketUISetAnimalToBeSentToZoo", "StorageUISetAnimalsToBeSentToZoo" }
+MPZ.tHubWrap = MPZ.tHubWrap or {}
+M.WatchArrivals = function()
+  local P = api.planetHub
+  if global.type(P) ~= "table" then return end
+  for _, k in global.ipairs(tSendNames) do
+    local f = P[k]
+    if global.type(f) == "function" and f ~= MPZ.tHubWrap[k] then
+      local fOrig = f
+      MPZ.tHubWrap[k] = function(...)
+        MPZ.bArrivals = true
+        MPZ.log("LINK animals sent from the hub to the zoo (" .. k .. ")")
+        return fOrig(...)
+      end
+      global.rawset(P, k, MPZ.tHubWrap[k])
+    end
+  end
+end
 M.WatchQuit = function()
   local ok, bw = pcall(function() return api.game.GetEnvironment():RequireInterface("Interfaces.IBackgroundWorldDataManager") end)
   if not ok or global.type(bw) ~= "table" or (MPZ.fnQuitSeen and global.rawget(bw, "SetupHUDForReturnToStartScreen") == MPZ.fnQuitSeen) then return end
@@ -140,9 +160,12 @@ local function mainHud()
   return ok and global.type(h) == "table" and h.ChangeSimulationSpeedSettings and h or nil
 end
 M.PauseForSync = function()
-  if M.tSpeedBefore then return end
   local h = mainHud()
   if not h then return end
+  if M.tSpeedBefore then   -- already waiting (a zoo loaded meanwhile has a HUD of its own): paused again, the speed to go back to is kept
+    if not h.bPaused then M.bSpeedOwn = true pcall(h.ChangeSimulationSpeedSettings, h, true, h.nTimeScaleIndex) M.bSpeedOwn = false end
+    return
+  end
   M.tSpeedBefore = { bPaused = h.bPaused and true or false, nIndex = h.nTimeScaleIndex }
   M.bSpeedOwn = true
   local ok, err = pcall(h.ChangeSimulationSpeedSettings, h, true, h.nTimeScaleIndex)
@@ -185,10 +208,15 @@ M.StopWaiting = function(sWhy)
   return n
 end
 local function hostSync()
+  -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
+  local tTo, nMask = {}, 0
+  for _, k in global.ipairs(M.Guests()) do if k ~= M.nSyncExclude then tTo[#tTo + 1] = k nMask = nMask | (1 << k) end end
+  M.nSyncExclude = nil
   M.sState = "saving"
   M.bHostSyncing = true
   M.PauseForSync()
-  send("RESYNC|BEGIN|" .. tostring(M.GameMode() or ""))   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
+  if #tTo == 0 then syncOver("no other guest to send the zoo to") return end
+  for _, k in global.ipairs(tTo) do sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "")) end   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
   N.mkdir(MPZ.sGame .. "MPZoo")
   local t0 = now()
   local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
@@ -198,11 +226,11 @@ local function hostSync()
   -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
   if MPZ.bSession and not MPZ.bNoRebase then M.StopSession("resync") startSession() end
   M.sState = "sending"
-  local n = N.file_send(sFileOs())
+  local n = N.file_send(sFileOs(), nMask)
   if n < 0 then L("file_send failed") send("RESYNC|FAILED|host could not send") syncOver("the host could not send") return end
   M.tWait = {}   -- the guests that must load it before the game goes on
-  for _, k in global.ipairs(M.Guests()) do M.tWait[k] = true end
-  M.nWaitTotal = #M.Guests()
+  for _, k in global.ipairs(tTo) do if M.tPeers[k] then M.tWait[k] = true end end
+  M.nWaitTotal = #tTo
   sayWait(false)
   while N.file_progress() > 0 do coroutine.yield() end   -- the session's own polling pushes the file
   M.sState = "waiting for guest"
@@ -294,19 +322,169 @@ local function onFrame(s, k)
     elseif a[2] == "ASK" and M.sRole == "host" then M.bWantSync = true
     elseif a[2] == "DONE" and M.sRole == "host" then syncAnswered(k)
     elseif a[2] == "FAILED" and M.sRole == "host" then M.sLastError = a[3] syncAnswered(k)
-    elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3] end
+    elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3]
+    elseif a[2] == "REBASE" and M.sRole == "guest" then
+      -- the host took this game's zoo: same ids everywhere now, the session starts again to forget its tables
+      L("the host took this zoo: the session starts again") M.StopSession("rebase") startSession() M.sHandoff = nil end
   elseif c == "FILE" then
     L("recv " .. s)
     if a[2] == "BEGIN" then
       M.nFileSize = tonumber(a[3])
       N.mkdir(MPZ.sGame .. "MPZoo")
       L("receiving into " .. sFileOs() .. " -> " .. tostring(N.file_recv(sFileOs())))
-    elseif a[2] == "END" and M.sState == "receiving" then guestLoad() end
+    elseif a[2] == "END" and M.sState == "receiving" then guestLoad()
+    elseif a[2] == "END" and M.sState == "handoff" and M.sRole == "host" then M.HandoffLoad(a) end
+  elseif c == "HANDOFF" then L("recv " .. s .. " from " .. k) M.OnHandoff(a, k)
+  elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
+  elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
-  elseif M.bHold then M.tBuf[#M.tBuf + 1] = s   -- an action of the host made after its save: replayed after the load
+  elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end
 M.OnFrame = onFrame
+
+---------------------------------------------------------------- back from the hub, and animals brought back
+local function announce(sFr, sEn) if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sFr, sEn) end end
+M.BackFromHub = function()
+  M.bBackFromHub = false
+  local bArr = MPZ.bArrivals
+  MPZ.bArrivals = false
+  if bArr and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
+    local okC, c, cc = pcall(function() return M.tMoney:GetCash(), M.tMoney:GetConservationCredits() end)
+    M.nHubSpent = (okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0
+    M.nHubSpentCc = (okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0
+    L(string.format("spent in the hub: %.0f cash, %.0f credits", M.nHubSpent, M.nHubSpentCc))
+  end
+  if M.bHubHold then
+    MPZ.bFrozen = false
+    M.bHubHold = false M.bHold = false
+    local n = #M.tBuf
+    if MPZ.Coop and MPZ.Coop.tInject then for _, e in global.ipairs(M.tBuf) do MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = e end end
+    M.tBuf = {}
+    L("back in the zoo: " .. n .. " frame(s) of meanwhile applied now")
+  end
+  -- An animal that waits for its habitat is not in a saved zoo yet: the zoo goes to the others once the new animals are in
+  -- their habitat or exhibit (or after 5 minutes).
+  if bArr and (M.sRole == "guest" or #M.Guests() > 0) then
+    M.tArrivalWait = { t0 = now() }
+    if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Placez vos nouveaux animaux : ils seront partagés avec les autres joueurs dès qu'ils seront dans leur enclos.",
+      "Place your new animals: they are shared with the other players as soon as they are in their habitat.", true) end
+  end
+end
+-- the GUIDs of the animals the game asks this player to place (its placement mode), nil when it does not
+local function placingGuids()
+  local ok, t = pcall(function()
+    local W = api.world.GetWorldAPIs()
+    local m = W.ModeHelperComponent:GetCurrentMode(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
+    if global.type(m) ~= "table" or global.type(m.tSelectedAnimals) ~= "table" then return nil end
+    local r = {} for _, g in global.pairs(m.tSelectedAnimals) do r[#r + 1] = tostring(g) end
+    return #r > 0 and r or nil
+  end)
+  return ok and t or nil
+end
+-- the GUIDs of every animal in a habitat or an exhibit (only functions the game calls on these objects)
+local function placedGuids()
+  local set = {}
+  pcall(function()
+    local W = api.world.GetWorldAPIs()
+    for _, h in global.ipairs(W.habitat:GetHabitats() or {}) do
+      for _, e in global.ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do local okG, g = pcall(W.animals.EntityIDToAnimalGUID, W.animals, e) if okG and g then set[tostring(g)] = true end end
+    end
+    for _, x in global.pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
+      local okE, t = pcall(W.exhibits.GetAnimalsInExhibit, W.exhibits, x)
+      if okE and global.type(t) == "table" then for _, g in global.pairs(t) do set[tostring(g)] = true end end
+    end
+  end)
+  return set
+end
+M.WatchArrivalWait = function()
+  local w = M.tArrivalWait
+  if not w then return end
+  local t = now()
+  if not w.tGuids then w.tGuids = placingGuids() if w.tGuids then L("new animals to place: " .. #w.tGuids) end end
+  local bDone, sWhy = false, nil
+  if w.tGuids then
+    local set = placedGuids()
+    bDone = true
+    for _, g in global.ipairs(w.tGuids) do if not set[g] then bDone = false break end end
+    sWhy = "the new animals are in their habitat"
+  elseif t - w.t0 > 30 then bDone, sWhy = true, "no animal to place was shown" end
+  if not bDone and t - w.t0 > 300 then bDone, sWhy = true, "5 minutes went by" end
+  if not bDone then return end
+  M.tArrivalWait = nil
+  L("new animals: the zoo goes to the others (" .. sWhy .. ")")
+  if M.sRole == "host" then
+    announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
+    M.bWantSync = true
+  else
+    M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
+  end
+end
+-- A guest brought animals back: its zoo, now up to date and holding them, becomes the shared one. The host pauses everyone,
+-- takes the guest's zoo, then sends it to the other guests; the buyer keeps its zoo (same ids: its session starts again).
+M.HandoffAbort = function(sWhy)
+  L("handoff given up: " .. tostring(sWhy))
+  local k = M.nHandoffFrom
+  M.nHandoffFrom, M.tHandoffStart = nil, nil
+  if M.sState == "handoff" then M.sState = "idle" end
+  M.bHostSyncing = false
+  M.ResumeAfterSync()
+  if k and M.tPeers[k] then sendTo(k, "HANDOFF|ABORT|" .. tostring(sWhy):gsub("[|%c]", " ")) end
+  announce("Les animaux ramenés du hub n'ont pas pu être partagés : la partie reprend.", "The animals brought from the hub could not be shared: the game goes on.")
+end
+local function handoffSend()
+  M.sHandoff = "sending"
+  MPZ.bNoSimApply = true   -- the host's money must not come over this player's purchases before the save
+  pcall(function()
+    local m = M.tMoney
+    if (M.nHubSpent or 0) ~= 0 then m:SetCash(m:GetCash() + M.nHubSpent) end
+    if (M.nHubSpentCc or 0) ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + M.nHubSpentCc) end
+  end)
+  M.nHubSpent, M.nHubSpentCc = nil, nil
+  N.mkdir(MPZ.sGame .. "MPZoo")
+  local okS = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)
+  local nSize = N.fsize(sFileOs())
+  MPZ.bNoSimApply = false
+  L("zoo saved for the host -> " .. tostring(okS) .. ", " .. tostring(nSize) .. " bytes")
+  if not okS or nSize <= 0 then send("HANDOFF|FAILED|could not save") M.sHandoff = nil return end
+  local n = N.file_send(sFileOs())
+  if n < 0 then send("HANDOFF|FAILED|could not send") M.sHandoff = nil return end
+  while N.file_progress() > 0 do coroutine.yield() end
+  M.sHandoff = "sent"
+  L("zoo sent to the host, " .. tostring(n) .. " bytes")
+end
+M.OnHandoff = function(a, k)
+  local c = a[2]
+  if M.sRole == "host" then
+    if c == "ASK" then
+      if M.sState ~= "idle" or M.co or M.tWait or M.bInHub or not MPZ.bSession then sendTo(k, "HANDOFF|WAIT") return end
+      M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
+      M.bHostSyncing = true
+      M.PauseForSync()
+      local sName = MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k] and MPZ.Lobby.tPeers[k].sName or ("#" .. k)
+      announce(sName .. " a fait venir des animaux du hub : son zoo devient le zoo commun, chargement…", sName .. " brought animals from the hub: its zoo becomes the shared one, loading…")
+      sendTo(k, "HANDOFF|GO")
+    elseif c == "FAILED" and M.nHandoffFrom == k then M.HandoffAbort("the guest: " .. tostring(a[3]))
+    end
+  else
+    if c == "GO" then M.coH = coroutine.create(handoffSend)
+    elseif c == "WAIT" then M.tHandoffRetry = now() + 5
+    elseif c == "ABORT" then M.sHandoff = nil L("the host gave up the handoff: " .. tostring(a[3]))
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Vos animaux n'ont pas pu être partagés : ils restent dans votre zoo jusqu'au prochain renvoi du zoo de l'hôte.", "Your animals could not be shared: they stay in your zoo until the host's zoo is sent again.", true) end
+    end
+  end
+end
+M.HandoffLoad = function(a)
+  local nGot = N.file_done()
+  if nGot ~= M.nFileSize then M.HandoffAbort("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) return end
+  local sMode = M.GameMode()
+  if sMode then pcall(function() api.game.GetEnvironment():RequireInterface("Interfaces.INextWorldDataManager"):SetGameMode(sMode) end) end
+  M.StopSession("handoff")
+  local ok, r = pcall(function() return lsm():RequestLoadParkFromFile(sFileVfs) end)
+  L("host loads the guest's zoo -> " .. tostring(ok) .. " " .. tostring(r))
+  if not ok or r ~= true then M.HandoffAbort("the host could not load it") return end
+  M.sState = "hostloading" M.tLoadStart = now() M.tReady = nil
+end
 -- peers that arrived or left (the library's events)
 local function peerLost(k)
   L("peer " .. k .. " lost")
@@ -315,6 +493,7 @@ local function peerLost(k)
   updateUp()
   if M.sRole == "host" then
     syncAnswered(k)
+    if M.sState == "handoff" and M.nHandoffFrom == k then M.HandoffAbort("the guest left") end
     if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false) end
   elseif bWasUp then
     M.bAsked = false
@@ -365,20 +544,33 @@ local nGen = M.nGen
 M.Tick = function()
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
-  if MPZ.nTicks % 120 == 0 then M.WatchQuit() end
+  if MPZ.nTicks % 120 == 0 then M.WatchQuit() M.WatchArrivals() end
   -- 0. the hub: the session pauses (its modules work on the zoo's world); back in the zoo, the host sends its zoo again (what
   -- was bought or researched in the hub comes with it) and a guest asks for the host's current one
+  -- The session is frozen meanwhile (its streams stop, nothing is applied to the zoo in the background) and the other
+  -- players' actions are kept; back in the zoo they are applied in order: nobody reloads. Animals brought back from the hub
+  -- exist in this game's zoo only: the host sends its zoo to the guests, a guest's zoo becomes the shared one (handoff).
   local bHub = M.InHub()
   if bHub and not M.bInHub then
     M.bInHub = true
-    L("zoo in the background (planet hub)")
-    M.StopSession("hub")
-    M.bAsked = false
+    M.WatchArrivals()
+    MPZ.bArrivals = false
+    local okC, c, cc = pcall(function() local m = M.tMoney return m and m:GetCash(), m and m:GetConservationCredits() end)
+    M.nCashAtHub, M.nCcAtHub = okC and c or nil, okC and cc or nil
+    if MPZ.bSession then
+      L("zoo in the background (planet hub): the session waits, the others' actions are kept")
+      MPZ.bFrozen = true
+      M.bHubHold = true M.bHold = true M.tBuf = M.tBuf or {}
+    else
+      L("zoo in the background (planet hub)")
+      M.bAsked = false
+    end
     if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|1") end
     if M.sRole == "guest" and MPZ.Lobby and MPZ.Lobby.GuestInHub then pcall(MPZ.Lobby.GuestInHub) end
   elseif not bHub and M.bInHub then
     M.bInHub = false
-    L("back from the planet hub")
+    M.bBackFromHub = true   -- finished once the zoo is stable again (below)
+    L("back from the planet hub" .. (MPZ.bArrivals and ", with animals" or ""))
     if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|0") end
   end
   -- 1. the zoo: start the session modules once a zoo has been ready for 3 s (never while a guest is receiving / loading one)
@@ -387,7 +579,29 @@ M.Tick = function()
   if not bReady then M.tReady = nil
   elseif not M.tReady then M.tReady = t end
   local bStable = bReady and (t - M.tReady) > 3
-  if M.sState == "loading" then
+  if bReady and not M.tMoney then pcall(function() M.tMoney = api.world.GetWorldAPIs().money end) end
+  if not bReady and not M.bInHub then M.tMoney = nil end
+  if M.bBackFromHub and bStable then M.BackFromHub() end
+  if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
+  if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
+    M.bHandoffPending = false
+    M.sHandoff = "asked" M.tHandoffAsked = t
+    send("HANDOFF|ASK")
+  end
+  if M.sHandoff == "asked" and M.tHandoffRetry and t >= M.tHandoffRetry then M.tHandoffRetry = nil send("HANDOFF|ASK") end
+  if M.sState == "handoff" and M.tHandoffStart and t - M.tHandoffStart > M.nWaitMax then M.HandoffAbort("the guest took too long") end
+  if M.sState == "hostloading" then
+    if bStable then
+      local okF, bFailed = pcall(function() return lsm():GetLastLoadFailed() end)
+      L(string.format("guest's zoo loaded in %.1f s, load failed=%s", t - M.tLoadStart, tostring(okF and bFailed)))
+      M.sState = "idle"
+      startSession()
+      local src = M.nHandoffFrom
+      M.nHandoffFrom, M.tHandoffStart = nil, nil
+      if src and M.tPeers[src] then sendTo(src, "RESYNC|REBASE") end
+      M.nSyncExclude = src M.bWantSync = true M.nSyncs = M.nSyncs + 1
+    elseif t - M.tLoadStart > 300 then L("handoff load timeout") M.sState = "idle" M.bHostSyncing = false M.ResumeAfterSync() end
+  elseif M.sState == "loading" then
     if bStable then
       local okF, bFailed = pcall(function() return lsm():GetLastLoadFailed() end)
       L(string.format("zoo loaded in %.1f s, load failed=%s", t - M.tLoadStart, tostring(okF and bFailed)))
@@ -451,12 +665,17 @@ M.Tick = function()
       if M.tPeers[k] then peerLost(k) end
     end
   end
+  if M.coH then
+    local ok, err = coroutine.resume(M.coH)
+    if not ok then L("handoff error " .. tostring(err)) M.sHandoff = nil MPZ.bNoSimApply = false send("HANDOFF|FAILED|error") end
+    if coroutine.status(M.coH) == "dead" then M.coH = nil end
+  end
   -- 3. host: run the synchronisation as a coroutine over several frames
   if M.co then
     local ok, err = coroutine.resume(M.co)
     if not ok then L("sync error " .. tostring(err)) syncOver("error") end
     if coroutine.status(M.co) == "dead" then M.co = nil end
-  elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" then
+  elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" and not M.tArrivalWait then
     M.bWantSync = false
     M.co = coroutine.create(hostSync)
   end

@@ -29,15 +29,18 @@ local function dec(s)
   if c == "b" then return r == "1" end
   if c == "s" then return r end
   if c == "v" then local x, y, z = r:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)) end
+  if c == "k" then return MPZ.SetSync and MPZ.SetSync.Find and MPZ.SetSync.Find(r) end   -- a habitat or a facility, by the key every game gives it
   return nil
 end
--- first argument: "e" = animal entity id (sent as its GUID), "g" = already a GUID / UID
+-- first argument: "e" = animal entity id (sent as its GUID), "g" = already a GUID / UID; "et": an animal, then the habitat or
+-- facility it goes to (sent as its key: its entity id differs between games for one built during the game)
 local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
-    RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e" },
+    RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
+    ClaimBoxing = "e" },
   exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g" },
 }
-local tWatch = { animals = { "AttemptRequestToTransportAnimalToTarget", "BoxAnimal", "UnboxAnimal", "RemoveAnimal" }, exhibits = { "TeleportExhibitAnimal" } }
+local tWatch = { animals = { "BoxAnimal", "UnboxAnimal", "RemoveAnimal" }, exhibits = { "TeleportExhibitAnimal" } }
 local function wrap(sApi, sFn, fnAfter, bBefore)
   local o = tApi[sApi]
   local prev = o and o[sFn]
@@ -62,11 +65,17 @@ for sApi, t in pairs(tCalls) do
   for sFn, sKind in pairs(t) do
     wrap(sApi, sFn, function(n, x, ...)
       local g = x
-      if sKind == "e" then g = A:EntityIDToAnimalGUID(x) end
+      if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
       local a = {}
       for i = 1, n - 1 do
-        local s = enc((select(i, ...)))
+        local v = select(i, ...)
+        local s
+        if sKind == "et" and i == 1 then   -- the destination
+          local sKey = MPZ.SetSync and MPZ.SetSync.Key and MPZ.SetSync.Key(v)
+          if not sKey then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": destination " .. tostring(v) .. " has no key") return nil end
+          s = "k" .. sKey
+        else s = enc(v) end
         if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
         a[i] = s
       end
@@ -92,7 +101,7 @@ MPZ.Coop.H.ANIMAL = function(a)
   local prev = M.tPrev[tostring(sApi) .. ":" .. tostring(sFn)]
   if not sKind or not prev then return "REFUSED|ANIMAL|" .. tostring(sFn) .. "|not allowed" end
   local x = sGuid
-  if sKind == "e" then
+  if sKind == "e" or sKind == "et" then
     x = nil
     -- the GUID travels as text; find the animal whose GUID reads the same
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do

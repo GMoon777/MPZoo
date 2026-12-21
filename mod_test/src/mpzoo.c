@@ -412,19 +412,20 @@ __declspec(dllexport) int mpz_net_close(void* L) {
 }
 
 // ---------------------------------------------------------------- file transfer over the link (save games)
-// mpz_file_send(path) -> size, or -1. Sends "FILE|BEGIN|<size>" to every peer connected now, then the bytes a part at a time
+// mpz_file_send(path [, mask]) -> size, or -1. Sends "FILE|BEGIN|<size>" to every admitted peer connected now (or those of mask), then the bytes a part at a time
 // from mpz_net_poll, then "FILE|END|<size>|<sent>". A peer that arrives meanwhile is not sent this file.
 __declspec(dllexport) int mpz_file_send(void* L) {
     long long r = -1;
     __try {
         char p[MAX_PATH * 3];
         EnterCriticalSection(&g_cs);
+        unsigned int mask = (unsigned int)num(arg(L, 2), 0xFFFF);   // optional: the slots it goes to (bit k), every admitted peer by default
         if (arg_path(L, 1, p, sizeof p) && peer_count() > 0 && g_tx == INVALID_HANDLE_VALUE) {
             HANDLE f = open_utf8(p, 0); LARGE_INTEGER sz;
             if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &sz)) {
                 char b[64]; int k = sprintf(b, "FILE|BEGIN|%lld", sz.QuadPart);
                 g_txTo = 0;
-                for (int j = 1; j <= MAXP; j++) if (g_peers[j] != INVALID_SOCKET && (g_admit & (1u << j)) && send_frame_to(j, b, k, NULL, 0)) g_txTo |= 1u << j;
+                for (int j = 1; j <= MAXP; j++) if (g_peers[j] != INVALID_SOCKET && (g_admit & (1u << j)) && (mask & (1u << j)) && send_frame_to(j, b, k, NULL, 0)) g_txTo |= 1u << j;
                 if (g_txTo) { g_tx = f; g_txLeft = g_txSize = sz.QuadPart; r = sz.QuadPart; } else CloseHandle(f);
             } else if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
         }
@@ -454,9 +455,13 @@ __declspec(dllexport) int mpz_file_done(void* L) {
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
-// mpz_file_progress() -> bytes still to send (0 when idle), or bytes received so far when receiving
+// mpz_file_progress() -> bytes still to send, 0 when nothing is being sent (a receiver that left ends the sending);
+// mpz_file_progress(1) -> bytes received so far
 __declspec(dllexport) int mpz_file_progress(void* L) {
-    __try { return ret_int(L, g_tx != INVALID_HANDLE_VALUE ? g_txLeft : g_rxGot); } __except (1) { return 0; }
+    __try {
+        if (num(arg(L, 1), 0) == 1) return ret_int(L, g_rxGot);
+        return ret_int(L, g_tx != INVALID_HANDLE_VALUE ? g_txLeft : 0);
+    } __except (1) { return 0; }
 }
 // mpz_file_copy(from, to) -> 1 ok. Plain local copy (used to put a received save in the game's save folder).
 __declspec(dllexport) int mpz_file_copy(void* L) {

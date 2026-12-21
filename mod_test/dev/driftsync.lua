@@ -76,7 +76,9 @@ local function ask(sWhy)
   t[#t + 1] = now
   M.nAsked = M.nAsked + 1
   L("the zoos differ (" .. sWhy .. "), asking the host for its zoo")
-  if MPZ.Link and MPZ.Link.sRole == "guest" then MPZ.Link.Resync() end
+  -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
+  local K = MPZ.Link
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff then K.Resync() end
 end
 MPZ.Coop.H.DRIFT = function(a)
   M.nRecv = M.nRecv + 1
@@ -147,7 +149,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local tNext, tSend = api.time.GetTotalTimeUnscaled() + 5, 0
   while MPZ.nDriftGen == nGen do
     local t = api.time.GetTotalTimeUnscaled()
-    if t >= tNext then
+    if t >= tNext and not MPZ.bFrozen then
       local ok, r = pcall(compute, Y)
       if MPZ.nDriftGen ~= nGen then return end
       if ok and r then M.tMine = r elseif not ok then M.sErr = tostring(r) end

@@ -946,7 +946,7 @@ local bLink = MPZ.Link ~= nil and MPZ.Link.sRole ~= nil
 if bLink then L("using the link (" .. tostring(MPZ.Link.sRole) .. ")")
 elseif MPZ.sCoopPeer then L("connect " .. MPZ.sCoopPeer .. " -> " .. tostring(N.connect(MPZ.sCoopPeer, 47800)))
 else L("listen -> " .. tostring(N.listen(47800))) end
-local tLinkCmd = { HELLO = true, RESYNC = true, FILE = true, BYE = true, KA = true, LOBBY = true, CHAT = true }
+local tLinkCmd = { HELLO = true, RESYNC = true, FILE = true, BYE = true, KA = true, LOBBY = true, CHAT = true, HANDOFF = true }
 local tInject = {}   -- frames handed over by the link after a full synchronisation, handled before anything new
 MPZ.nCoopBeat = MPZ.nTicks
 local tReply = { OK = "nOk", REFUSED = "nRefused", ERROR = "nError", PONG = "nOk" }
@@ -992,6 +992,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if not co and not (bLink and MPZ.Link.bHold) then
       local s = table.remove(tInject, 1)
       local k = 1
+      if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
       if not s then
         local n = N.poll()
         if bLink then MPZ.Link.Seen(n) end
@@ -1028,6 +1029,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         elseif h then
           tStats.nRecv = tStats.nRecv + 1
           coFrom, coA = k, a
+          MPZ.Coop.bBusy = true
           co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
         else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
       end
@@ -1040,6 +1042,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       if not ok then res = "ERROR|" .. tostring(res) end
       if not ok or coroutine.status(co) == "dead" then
         co = nil
+        MPZ.Coop.bBusy = false
         if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
         N.send_to(coFrom, tostring(res))
         local okF, errF = pcall(forward, coA, res, coFrom)

@@ -76,7 +76,7 @@ if not MPZ.sCoopPeer then
     local tNext = 0
     while MPZ.nRatingGen == nGen do
       local t = api.time.GetTotalTimeUnscaled()
-      if t >= tNext and M.mgr then
+      if t >= tNext and M.mgr and not MPZ.bFrozen then
         tNext = t + M.nPeriod
         local ok, s = pcall(M.Frame)
         if ok then MPZ.Coop.N.send(s) M.nSent = M.nSent + 1 else M.sErr = tostring(s) end
