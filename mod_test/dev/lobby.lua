@@ -100,6 +100,10 @@ local function plain(s)
   if n then return T("Sauvegarde automatique ", "Autosave ") .. n end
   return ""
 end
+-- how a save of each game mode can be hosted: as itself, or opened as a challenge / a sandbox, as the game's own menu offers
+-- (a franchise zoo is played online with Frontier's servers, a career zoo belongs to the career: they are opened as another mode)
+local tHostAs = { Sandbox = { "Sandbox" }, Challenge = { "Challenge" }, Franchise = { "Challenge", "Sandbox" }, ScenarioCareer = { "Challenge", "Sandbox" },
+  ScenarioChallenge = { "Challenge", "Sandbox" } }
 B.Saves = function()
   local hud, t = atMenu(), { bList = true }
   if not hud then return t end
@@ -110,16 +114,26 @@ B.Saves = function()
       local sAuto = tostring(d.sSaveType or ""):find("auto") and true or false
       local sSave = plain(d.uiSaveName)
       t[#t + 1] = { i = i, park = plain(d.uiParkName), save = sSave, date = plain(d.date), mode = tostring(d.sGameMode or ""), auto = sAuto,
-        animals = tonumber(d.nAnimalCount) or 0, guests = tonumber(d.nGuestCount) or 0, ok = tostring(d.sGameMode) == "Sandbox" }
+        animals = tonumber(d.nAnimalCount) or 0, guests = tonumber(d.nGuestCount) or 0, ok = tHostAs[tostring(d.sGameMode)] ~= nil,
+        as = tHostAs[tostring(d.sGameMode)] or { bList = true } }
     end
   end
   return t
 end
 
 ---------------------------------------------------------------- Steam
+-- this player's Steam ID ("" without Steam)
+local function steamId()
+  if not N.steamnet then return "" end
+  local ok, n = pcall(N.steamnet, 5)
+  return ok and n and n > 0 and big(n) or ""
+end
+B.SteamId = steamId
+-- what a Steam invitation carries: the host's Steam ID (joined through Steam's network), then its addresses
 local function steamConnect()
   local t = {}
-  for _, a in ipairs(MPZ.Menu.MyAddresses()) do if #t < 4 then t[#t + 1] = a .. ":" .. tostring(MPZ.Menu.Port()) end end
+  if B.bSteamNet then local id = steamId() if id ~= "" then t[1] = "steam:" .. id end end
+  for _, a in ipairs(MPZ.Menu.MyAddresses()) do if #t < 5 then t[#t + 1] = a .. ":" .. tostring(MPZ.Menu.Port()) end end
   return #t > 0 and ("+mpzoo_connect " .. table.concat(t, ",")) or nil
 end
 local function steamPresence(bOn)
@@ -143,7 +157,7 @@ B.Reset = function()
   B.bSaidName = false   -- a new connection introduces itself again
   setPhase("none")
 end
-B.Host = function(nSave, sPassword)
+B.Host = function(nSave, sPassword, sMode)
   local hud = atMenu()
   local tok = hud and hud.tAvailableSaves and hud.tAvailableSaves[nSave]
   if not tok then B.sError = T("Sauvegarde introuvable.", "Savegame not found.") return end
@@ -151,30 +165,52 @@ B.Host = function(nSave, sPassword)
   if K.sRole then K.Stop() end
   B.Reset()
   B.nSave = nSave
+  B.sMode = (sMode == "Challenge") and "Challenge" or "Sandbox"
   -- the password the guests must give (empty: none), kept for the next time
   if sPassword ~= nil then cfg().password = field(sPassword, 60):gsub("^%s+", ""):gsub("%s+$", "") MPZ.Menu.Save() end
   for _, s in ipairs(B.Saves()) do if s.i == nSave then B.sSave = s.park ~= "" and s.park or s.save end end
   L("host: " .. tostring(K.Start("host", nil, MPZ.Menu.Port(), cfg().password)))
+  -- friends who cannot reach this PC's address join through Steam's network
+  if N.steamnet then
+    local ok, r = pcall(N.steamnet, 1, MPZ.Menu.Port())
+    B.bSteamNet = ok and r == 1
+    L("steam network for guests -> " .. tostring(ok and r))
+  end
   setPhase("lobbyHost")
   steamPresence(true)
   sys(T("Salon ouvert. Lancez la partie quand tout le monde est là.", "Lobby open. Start the game when everybody is here."))
 end
 -- "address", "address:port" or several of them separated by commas (a Steam invitation carries all the host's addresses)
 B.Join = function(sAddr, sPassword)
-  local t = {}
-  for a in (tostring(sAddr or "") .. ","):gmatch("([^,]*),") do
-    local h, p = MPZ.Menu.Address(a)
-    if h then t[#t + 1] = { h = h, p = p or MPZ.Menu.Port() } end
+  local t, sSteam = {}, nil
+  for sPart in (tostring(sAddr or "") .. ","):gmatch("([^,]*),") do
+    local a = sPart:gsub("^%s+", ""):gsub("%s+$", "")
+    local id = a:match("^[Ss][Tt][Ee][Aa][Mm]:(%d+)$")
+    if id and #id >= 15 and #id <= 20 then sSteam = sSteam or id
+    else
+      local h, p = MPZ.Menu.Address(a)
+      if h then t[#t + 1] = { h = h, p = p or MPZ.Menu.Port() } end
+    end
   end
+  -- through Steam first (it goes through any router); the addresses afterwards, if Steam's network does not answer
+  if sSteam and N.steamnet then
+    local ok, nPort = pcall(N.steamnet, 2, sSteam)
+    L("steam network to " .. sSteam .. " -> " .. tostring(ok and nPort))
+    if ok and nPort and nPort > 0 then table.insert(t, 1, { h = "127.0.0.1", p = nPort, steam = true }) B.bSteamNet = true end
+  end
+  if #t == 0 and sSteam then B.sError = T("Steam n'est pas disponible pour rejoindre par son réseau : entrez l'adresse de l'hôte.", "Steam's network is not available: enter the host's address.") return false end
   if #t == 0 then B.sError = T("Cette adresse n'est pas valide. Exemple : 192.168.1.20 ou 192.168.1.20:47800", "This address is not valid. Example: 192.168.1.20 or 192.168.1.20:47800") return false end
   local K = link()
   if K.sRole then K.Stop() end
   B.Reset()
   -- the guest's password is only for this game: the one kept in config.lua is the one this player asks as a host
-  B.tTry = { t = t, i = 1, tStart = now(), tSince = now() }
+  B.tTry = { t = t, i = 1, tStart = now(), tSince = now(), nMax = t[1].steam and 70 or 40 }
   K.bAsked = false
   L("join: " .. tostring(K.Start("guest", t[1].h, t[1].p, field(sPassword or "", 60))))
-  cfg().last = t[1].h .. (t[1].p ~= MPZ.Menu.Port() and (":" .. t[1].p) or "")
+  B.sJoinVia = t[1].steam and "Steam" or nil
+  local tLast = t[1].steam and (t[2] or nil) or t[1]
+  if sSteam then cfg().last = "steam:" .. sSteam
+  elseif tLast then cfg().last = tLast.h .. (tLast.p ~= MPZ.Menu.Port() and (":" .. tLast.p) or "") end
   MPZ.Menu.Save()
   setPhase("connecting")
   return true
@@ -204,7 +240,7 @@ B.Start = function()
   sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
   B.bStarted = true
   setPhase("starting")
-  local ok, err = pcall(hud.LoadZoo, hud, "userPark_" .. tostring(B.nSave), "Sandbox")
+  local ok, err = pcall(hud.LoadZoo, hud, "userPark_" .. tostring(B.nSave), B.sMode or "Sandbox")
   L("load save " .. tostring(B.nSave) .. " -> " .. tostring(ok) .. " " .. tostring(err))
   if not ok then B.sError = T("Le jeu n'a pas pu charger cette sauvegarde.", "The game could not load this savegame.") B.bStarted = false setPhase("lobbyHost") end
 end
@@ -255,7 +291,7 @@ tUi.open = function(sKeep)
 end
 tUi.shut = function() B.bOpen = false end
 tUi.name = function(s) s = cleanName(s) if s ~= "" and s ~= B.sName then B.sName = s cfg().name = s MPZ.Menu.Save() if link().bUp then if link().sRole == "host" then B.SendState() else send("LOBBY|NAME|" .. field(s, 24)) end end end end
-tUi.host = function(s, p) B.sError = nil B.Host(tonumber(s) or 0, p) end
+tUi.host = function(s, p, m) B.sError = nil B.Host(tonumber(s) or 0, p, m) end
 tUi.start = function() B.sError = nil B.Start() end
 tUi.join = function(s, p) B.sError = nil B.Join(s, p) end
 tUi.leave = function() B.sError = nil B.Leave("closed") end
@@ -295,10 +331,11 @@ B.State = function()
     local a = { bList = true }
     for _, x in ipairs(MPZ.Menu.MyAddresses()) do a[#a + 1] = x end
     t.addrs = a
+    t.steamid = B.bSteamNet and steamId() or ""
   elseif K.sRole == "guest" then
     if B.sHostName then p[1] = { name = B.sHostName, host = true, me = false, ready = true, up = K.bUp and true or false } end
     p[#p + 1] = { name = B.Name(), host = false, me = true, ready = B.bReady and true or false }
-    t.peer = tostring(K.sPeer or "")
+    t.peer = B.sJoinVia and T("l'hôte par Steam", "the host through Steam") or tostring(K.sPeer or "")
   end
   t.players = p
   return t
@@ -309,6 +346,15 @@ B.Tick = function()
   -- 1. what the page said
   local n = N.js_take()
   if n and n > 0 then for s in (big(n) .. "\30"):gmatch("(.-)\30") do if s ~= "" then B.OnUi(s) end end end
+  -- the tunnel through Steam's network, every frame
+  if B.bSteamNet and N.steamnet then
+    local ok, r = pcall(N.steamnet, 3)
+    if ok and r ~= B.nSteamState then B.nSteamState = r L("steam network state " .. tostring(r)) end
+    if not link().sRole then pcall(N.steamnet, 4) B.bSteamNet = false B.nSteamState = nil B.tSteamOff = now() L("steam network stopped") end
+  elseif B.tSteamOff and N.steamnet then   -- a few more seconds: Steam delivers the last frames, then the listen socket goes
+    pcall(N.steamnet, 3)
+    if now() - B.tSteamOff > 7 then B.tSteamOff = nil end
+  end
   if B.nTick % 10 ~= 0 then return end
   local K, t = link(), now()
   local hud = atMenu()
@@ -323,14 +369,16 @@ B.Tick = function()
       pcall(K.Stop) B.Reset() B.sError = s
     elseif B.sPhase == "connecting" and B.tTry and not K.bUp then
       local y = B.tTry
-      if t - y.tStart > 40 then
-        local sTo = y.t[1].h
+      if t - y.tStart > (y.nMax or 40) then
+        local sTo = y.t[1].steam and T("l'hôte par Steam", "the host through Steam") or y.t[1].h
         pcall(K.Stop) B.Reset()
         B.sError = string.format(T("Connexion impossible à %s. Vérifiez l'adresse, que l'hôte a bien ouvert un salon et que son port est accessible.",
           "Could not connect to %s. Check the address, that the host opened a lobby and that its port can be reached."), sTo)
-      elseif #y.t > 1 and t - y.tSince > 6 then   -- the next address of the invitation
+      elseif #y.t > 1 and t - y.tSince > (y.t[y.i].steam and 25 or 6) then   -- the next way to the host
         y.i = y.i % #y.t + 1 y.tSince = t
         K.sPeer, K.nPort, K.tRetry, K.nTries = y.t[y.i].h, y.t[y.i].p, 0, 0
+        B.sJoinVia = y.t[y.i].steam and "Steam" or nil
+        L("trying " .. (y.t[y.i].steam and "Steam" or y.t[y.i].h))
       end
     elseif B.sPhase == "lobbyGuest" and not K.bUp and not B.tLost then B.tLost = t
     elseif K.bUp then B.tLost = nil end

@@ -5,7 +5,7 @@
 --     loads it. Used when a guest joins (even from the main menu), when either side comes back from another world,
 --     and on demand (MPZ.Link.Resync()). After it both games hold the same zoo, with the same entity ids.
 -- The host only listens to a guest that said HELLO with the same version of the mod and the same password (config.lua).
--- Messages: HELLO|version|password|size of the game's executable, RESYNC|BEGIN, FILE|BEGIN|size, <file frames>, FILE|END|size|sent, RESYNC|DONE, RESYNC|FAILED|why,
+-- Messages: HELLO|version|password|size of the game's executable, RESYNC|BEGIN|game mode, FILE|BEGIN|size, <file frames>, FILE|END|size|sent, RESYNC|DONE, RESYNC|FAILED|why,
 --           RESYNC|ASK (guest asks for a full synchronisation), BYE|why, KA (sign of life, every 5 s).
 -- A link that stays silent for 45 s is closed (cable pulled, game frozen): the guest then tries again, the host listens again.
 local global = _G
@@ -87,7 +87,7 @@ local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- th
 local function hostSync()
   M.sState = "saving"
   M.bHostSyncing = true
-  send("RESYNC|BEGIN")
+  send("RESYNC|BEGIN|" .. tostring(M.GameMode() or ""))   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
   N.mkdir(MPZ.sGame .. "MPZoo")
   local t0 = now()
   local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
@@ -113,6 +113,15 @@ M.Resync = function()
 end
 
 ---------------------------------------------------------------- full synchronisation, guest side
+-- the game mode of the zoo being played (Sandbox, Challenge, ...), nil when unknown
+M.GameMode = function()
+  local ok, s = pcall(function()
+    local w = api.world.GetScript(api.world.GetActive())
+    local sm = w and w.tEnvironment and w.tEnvironment:RequireInterface("Interfaces.IScenarioManager")
+    return sm and sm:GetGameMode()
+  end)
+  return ok and s or nil
+end
 local function guestBegin()
   L("resync begins")
   M.bHold = true
@@ -126,6 +135,10 @@ local function guestLoad()
   M.sState = "loading"
   M.tReady = nil
   M.tLoadStart = now()
+  if M.sHostMode then   -- the same game mode as the host's zoo
+    local okM, err = pcall(function() api.game.GetEnvironment():RequireInterface("Interfaces.INextWorldDataManager"):SetGameMode(M.sHostMode) end)
+    L("game mode " .. M.sHostMode .. " -> " .. tostring(okM) .. (okM and "" or (" " .. tostring(err))))
+  end
   local ok, a, b = pcall(function() return lsm():RequestLoadParkFromFile(sFileVfs) end)
   L("load requested -> " .. tostring(ok) .. " " .. tostring(a) .. " " .. tostring(b))
   if not ok or a ~= true then send("RESYNC|FAILED|guest could not load: " .. tostring(ok and b or a)) M.sState = "idle" M.bHold = false return end
@@ -151,7 +164,7 @@ local function onFrame(s)
   elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
   elseif c == "RESYNC" then
     L("recv " .. s)
-    if a[2] == "BEGIN" and M.sRole == "guest" then guestBegin()
+    if a[2] == "BEGIN" and M.sRole == "guest" then M.sHostMode = (a[3] or ""):match("^%a+$") guestBegin()
     elseif a[2] == "ASK" and M.sRole == "host" then M.bWantSync = true
     elseif a[2] == "DONE" then M.sState = "idle" M.bHostSyncing = false M.nSyncs = M.nSyncs + 1
     elseif a[2] == "FAILED" then M.sState = "idle" M.bHostSyncing = false M.bHold = false M.sLastError = a[3] end

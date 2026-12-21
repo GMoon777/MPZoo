@@ -23,9 +23,12 @@ JOUER
 2. Au menu principal du jeu, cliquez la carte « Multijoueur ». Une fenêtre s'ouvre, avec deux onglets
    et votre pseudo (celui de Steam par défaut).
   - « Héberger une partie » : tapez si vous voulez un mot de passe, choisissez une de vos sauvegardes
-    en bac à sable et cliquez « Héberger ».
+    et cliquez « Héberger ». Un zoo de franchise ou de carrière s'ouvre en défi ou en bac à sable,
+    comme dans le menu du jeu.
     Votre SALON s'ouvre : il affiche l'adresse à donner à l'autre joueur, les joueurs présents et une
-    discussion. « Inviter des amis Steam » envoie une invitation qui contient cette adresse.
+    discussion. « Inviter des amis Steam » envoie une invitation : l'ami rejoint alors PAR LE RÉSEAU
+    DE STEAM, sans adresse ni port à ouvrir. Le salon affiche aussi le code « steam:… » de l'hôte,
+    qu'on peut saisir à la place d'une adresse.
   - « Rejoindre une partie » : saisissez l'adresse donnée par l'hôte (192.168.1.20, ou adresse:port),
     le mot de passe s'il en a mis un, puis « Rejoindre ». Une adresse copiée (Ctrl+C) ou la dernière
     utilisée est déjà inscrite. Accepter une invitation Steam fait la même chose sans rien saisir.
@@ -69,11 +72,9 @@ LIMITES CONNUES
     les mêmes personnes au même endroit.
   - Le marché aux animaux, le stockage et la recherche se font de préférence chez l'hôte : ce que
     l'hôte y fait arrive chez l'invité par la resynchronisation.
-  - Seul l'hôte sauvegarde la partie commune. On héberge depuis une sauvegarde en bac à sable.
-  - Une invitation Steam transmet l'adresse de l'hôte : le PC de l'invité doit quand même pouvoir
-    la joindre (même réseau, port ouvert ou réseau privé). Le relais par le réseau de Steam n'est
-    pas encore là.
-  - Essayé en mode bac à sable. Les autres modes ne sont pas encore validés.
+  - Seul l'hôte sauvegarde la partie commune.
+  - Essayé en bac à sable et en défi. Une franchise ou une carrière se joue en défi ou en bac à
+    sable (pas en ligne, ni comme étape de la carrière).
   - Si la connexion se coupe, l'invité se reconnecte tout seul et reçoit de nouveau le zoo de l'hôte.
     Si l'invité est revenu au menu principal, il rejoint de nouveau par « Rejoindre une partie ».
   - Après une mise à jour du jeu, le mod peut cesser de fonctionner jusqu'à sa propre mise à jour.

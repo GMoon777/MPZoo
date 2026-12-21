@@ -3,6 +3,7 @@ Hosting from a save, joining by address, names, ready, chat, start, closing, ref
 import os, sys, lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = r'''
+SNET, MYID = {}, "76561190000000001"
 NOW, AT_MENU, OUT, PUSH, PAGE, LOADED, STEAM, INVITE = 0, true, {}, {}, {}, nil, {}, ""
 RETURNS = 0
 api = { game = { RequestReturnToStart = function() RETURNS = RETURNS + 1 AT_MENU = true end }, localisation = { GetLocalisedText = function(k) return k == "Cancel" and "Annuler" or "" end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
@@ -19,7 +20,8 @@ MPZ = { log = function(s) LOGS = (LOGS or "") .. s .. "\n" end, sVersion = "1.0"
         js_push = function(s) PUSH[#PUSH + 1] = s return 1 end,
         js_take = function() big = table.concat(PAGE, "\30") PAGE = {} return #big end, big_word = function(i) return word(big, i) end,
         steam = function(k, s) STEAM[#STEAM + 1] = k .. ":" .. tostring(s or "") if k == 1 then big = "Steam Nom" return #big end
-          if k == 6 then big = INVITE INVITE = "" return #big end return 1 end },
+          if k == 6 then big = INVITE INVITE = "" return #big end return 1 end,
+        steamnet = function(k, a) SNET[#SNET + 1] = k .. ":" .. tostring(a or "") if k == 5 then big = MYID return #big end if k == 2 then return 55555 end if k == 3 then return 3 end return 1 end },
   Link = { sState = "idle", bUp = false,
     Start = function(r, p, n, pw) local K = MPZ.Link K.sRole, K.sPeer, K.nPort, K.sPw, K.sLastError, K.bPeerHello = r, p, n, pw, nil, false return "started" end,
     Stop = function() MPZ.Link.sRole = nil MPZ.Link.bUp = false return "stopped" end, Resync = function() RESYNC = true return "asked" end } }
@@ -51,14 +53,16 @@ check('json : textes echappes, listes, tables triees', H.eval('MPZ.Lobby.Json({ 
 check('pseudo : celui de Steam par defaut', H.eval('MPZ.Lobby.Name()') == 'Steam Nom')
 H.globals().ui('open')
 saves = [p for p in H.eval('PUSH').values() if p.startswith('MPZ.saves(')]
-check('ouverture : sauvegardes envoyees a la page, textes du jeu traduits en clair', len(saves) == 1 and '"park":"Zoo a"' in saves[0] and '"date":"10:00 01/01/2027"' in saves[0] and '[' not in saves[0][11:-2].replace('[{', ''), saves)
-check('sauvegardes : seul le bac a sable peut etre heberge', '"i":3,"mode":"Franchise","ok":false' in saves[0])
+check('ouverture : sauvegardes envoyees a la page, textes du jeu traduits en clair', len(saves) == 1 and '"park":"Zoo a"' in saves[0] and '"date":"10:00 01/01/2027"' in saves[0] and 'FrontEndMenu' not in saves[0], saves)
+check('sauvegardes : une franchise s\'heberge en defi ou en bac a sable', '"as":["Challenge","Sandbox"],"auto":false,"date":"10:00 01/01/2027","guests":30,"i":3,"mode":"Franchise","ok":true' in saves[0])
+check('sauvegardes : un bac a sable s\'heberge tel quel', '"as":["Sandbox"],"auto":false,"date":"10:00 01/01/2027","guests":10,"i":1,"mode":"Sandbox"' in saves[0])
 H.globals().ui('name', '  Hôte<b>|x  '); check('pseudo : nettoye et garde', H.eval('MPZ.Lobby.Name()') == 'Hôtebx' and H.eval('MPZ.tConfig.name') == 'Hôtebx', H.eval('MPZ.Lobby.Name()'))
 H.globals().ui('host', '9'); check('heberger une sauvegarde inconnue : refuse', H.eval('MPZ.Link.sRole') is None and 'introuvable' in H.eval('MPZ.Lobby.sError'))
 H.globals().ui('host', '2', ' secret '); H.globals().ticks(20)
 st = H.globals().state()
 check('heberger : salon ouvert, lien hote, zoo choisi', H.eval('MPZ.Link.sRole') == 'host' and '"phase":"lobbyHost"' in st and '"save":"Zoo b"' in st and '"addrs":["192.168.0.10"]' in st, st)
-check('heberger : presence Steam avec l\'adresse', '3:+mpzoo_connect 192.168.0.10:47800' in list(H.eval('STEAM').values()), list(H.eval('STEAM').values()))
+check('heberger : presence Steam avec le code Steam puis l\'adresse', '3:+mpzoo_connect steam:76561190000000001,192.168.0.10:47800' in list(H.eval('STEAM').values()), list(H.eval('STEAM').values()))
+check('heberger : ecoute aussi par le reseau Steam, sur le port du lien', '1:47800' in list(H.eval('SNET').values()) and '"steamid":"76561190000000001"' in H.globals().state())
 check('heberger : rien n\'est charge avant le lancement', H.eval('LOADED') is None)
 check('heberger : mot de passe choisi, garde, donne au lien', H.eval('MPZ.tConfig.password') == 'secret' and H.eval('MPZ.Link.sPw') == 'secret' and '"hostpass":"secret"' in H.globals().state())
 # the guest joins
@@ -109,7 +113,20 @@ check('invitation Steam acceptee : rejoint la premiere adresse, fenetre ouverte'
 G.globals().ticks(20, 0.5)
 check('invitation : adresse suivante essayee si la premiere ne repond pas', G.eval('MPZ.Link.sPeer') == '25.1.2.3', G.eval('MPZ.Link.sPeer'))
 G.globals().ui('leave'); check('quitter : lien arrete', G.eval('MPZ.Link.sRole') is None)
+G.execute('SNET = {}'); G.globals().ui('join', 'steam:76561190000000002, 192.168.0.10:47800', '')
+check('code Steam : tunnel vers l\'hote, lien vers le port local', '2:76561190000000002' in list(G.eval('SNET').values()) and G.eval('MPZ.Link.sPeer .. ":" .. MPZ.Link.nPort') == '127.0.0.1:55555'
+      and G.eval('MPZ.tConfig.last') == 'steam:76561190000000002' and 'par Steam' in G.globals().state())
+G.globals().ticks(10)
+check('code Steam : le tunnel est pompe a chaque image', list(G.eval('SNET').values()).count('3:') >= 10)
+G.globals().ticks(70, 0.5)
+check('Steam sans reponse : l\'adresse est essayee ensuite', G.eval('MPZ.Link.sPeer') == '192.168.0.10', G.eval('MPZ.Link.sPeer'))
+G.globals().ui('leave'); G.globals().ticks(2)
+check('quitter : tunnel Steam ferme', '4:' in list(G.eval('SNET').values()) and not G.eval('MPZ.Lobby.bSteamNet'))
+G.execute('MPZ.N.steamnet = nil'); G.globals().ui('join', 'steam:76561190000000002', '')
+check('sans Steam : message clair', 'Steam' in (G.eval('MPZ.Lobby.sError') or ''))
 # a link started by config.lua (launcher command line, automatic tests) keeps the old behaviour
 H.execute('MPZ.Link.Start("host", nil, 47800, "") AT_MENU = true'); H.globals().ticks(40); H.execute('AT_MENU = false MPZ.bSession = true'); H.globals().ticks(40); H.execute('AT_MENU = true MPZ.bSession = false'); H.globals().ticks(400)
+H2 = player(); H2.globals().ui('host', '3', '', 'Challenge'); H2.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true'); H2.globals().ticks(20); H2.globals().ui('start')
+check('franchise en defi : chargee en mode defi', H2.eval('LOADED') == 'userPark_3/Challenge', H2.eval('LOADED'))
 check('lien lance par config.lua : pas de salon, jamais ferme par le retour au menu', H.eval('MPZ.Link.sRole') == 'host')
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

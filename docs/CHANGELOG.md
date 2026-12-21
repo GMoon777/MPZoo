@@ -16,6 +16,12 @@
   it in **Join a game**.
 - A guest who leaves, or whose host closes the game, goes back to the main menu by itself; the window says why.
 - The game's own return to the main menu stops the session first (it could crash the game).
+- **Through Steam's network**, as in MPFever: a guest joins with an invitation or the host's `steam:` code, with no address
+  and no port to open; the link is carried by Steam (direct when possible, else Valve's relays). The whole game goes
+  through it, the zoo included (2.2 MB in about 35 s in our tests).
+- **Other game modes**: challenge zoos are hosted as they are, franchise and career zoos as a challenge or a sandbox, as
+  the game's own menu offers; the guest's game loads the zoo in the same mode.
+- The link ends gracefully: its last frames (end of the game, leaving) always arrive.
 - Launcher: a thank-you window with the ways to support the mod (Ko-fi, Discord, GitHub) opens each time the game
   closes; the same links stay at the bottom of the main window.
 - Launcher, as in MPFever: it updates itself from the GitHub releases (checked at each start, size and SHA-256 of the

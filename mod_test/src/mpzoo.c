@@ -12,6 +12,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 
 #define TV 24
 #define BUFSZ (4 << 20)
@@ -184,12 +185,19 @@ __declspec(dllexport) int mpz_console(void* L) {
 }
 
 // ---------------------------------------------------------------- network link: one TCP peer, length-prefixed frames
-static void nonblock(SOCKET s) { u_long m = 1; ioctlsocket(s, FIONBIO, &m); int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&one, sizeof one); }
+static void nonblock(SOCKET s) { u_long m = 1; ioctlsocket(s, FIONBIO, &m); int one = 1, big = 8 << 20; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&one, sizeof one);
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&big, sizeof big); setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&big, sizeof big); }
+static void sn_unblock(void);   // (Steam tunnel) lets the tunnel move while the link waits to send
 static void close_files(void) {
     if (g_tx != INVALID_HANDLE_VALUE) CloseHandle(g_tx); g_tx = INVALID_HANDLE_VALUE; g_txLeft = 0;
     if (g_rx != INVALID_HANDLE_VALUE) CloseHandle(g_rx); g_rx = INVALID_HANDLE_VALUE;
 }
-static void drop_peer(void) { if (g_peer != INVALID_SOCKET) closesocket(g_peer); g_peer = INVALID_SOCKET; g_inLen = 0; close_files(); }
+// a graceful end: what was sent still arrives (a socket closed with unread data would be reset, losing the last frames, BYE
+// or LOBBY|CLOSED)
+static void drop_peer(void) {
+    if (g_peer != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(g_peer, SD_SEND); while (n++ < 256 && recv(g_peer, b, sizeof b, 0) > 0) { } closesocket(g_peer); }
+    g_peer = INVALID_SOCKET; g_inLen = 0; close_files();
+}
 // sends one whole frame (blocks a little when the socket buffer is full); 0 = link lost
 static int send_frame(const char* head, int nHead, const char* body, int nBody) {
     unsigned int len = (unsigned int)(nHead + nBody); char hdr[4]; memcpy(hdr, &len, 4);
@@ -199,7 +207,7 @@ static int send_frame(const char* head, int nHead, const char* body, int nBody) 
         while (sent < sizes[p]) {
             int k = send(g_peer, parts[p] + sent, sizes[p] - sent, 0);
             if (k > 0) sent += k;
-            else if (WSAGetLastError() == WSAEWOULDBLOCK && tries++ < 5000) Sleep(1);
+            else if (WSAGetLastError() == WSAEWOULDBLOCK && tries++ < 5000) { sn_unblock(); Sleep(1); }
             else { drop_peer(); return 0; }
         }
     }
@@ -746,4 +754,238 @@ __declspec(dllexport) int mpz_steam(void* L) {
         }
         return ret_int(L, 0);
     } __except (1) { return ret_int(L, -2); }
+}
+
+// ---------------------------------------------------------------- the link through Steam's network (P2P and relays)
+// For players who cannot reach each other's address (no forwarded port): the game's own steam_api64.dll (already started and
+// pumped by the game) carries the link. As in MPFever, the Steam connection is tunnelled to a loopback TCP connection, so the
+// link's protocol does not change at all:
+//   host:  listens on Steam (virtual port 0); for the connection it accepts, it dials its own link at 127.0.0.1:<port>;
+//   guest: listens on a loopback port that its link dials; that connection is carried to the host's Steam ID.
+// Everything runs from the mod's per-frame tick (the game's thread): mpz_steamnet(3) pumps the bytes both ways. Only public
+// functions of Steam's API are used; the game's executable is not touched.
+#pragma pack(push, 1)
+typedef struct { unsigned char ip[16]; unsigned short port; } SnIPAddr;
+typedef struct { int type; int size; union { unsigned long long sid; SnIPAddr ip; unsigned int raw[32]; } u; } SnIdentity;
+#pragma pack(pop)
+typedef struct { int id; int type; union { int i; long long l; float f; const char* s; void* p; } v; } SnConfig;
+typedef struct SnMessage {
+    void* data; int size; unsigned int conn; SnIdentity peer; long long connUser; long long usecRecv; long long num;
+    void (*freeData)(struct SnMessage*); void (*release)(struct SnMessage*); int channel; int flags; long long user; unsigned short lane; unsigned short pad;
+} SnMessage;
+typedef struct {
+    SnIdentity remote; long long user; unsigned int listen; SnIPAddr addr; unsigned short pad; unsigned int popRemote, popRelay;
+    int state, endReason; char endDebug[128]; char desc[128]; int flags; unsigned int rsv[63];
+} SnConnInfo;
+typedef struct { unsigned int conn; SnConnInfo info; int oldState; } SnStatusChanged;
+typedef char sn_check1[(sizeof(SnIdentity) == 136 && sizeof(SnConfig) == 16 && sizeof(SnMessage) == 216) ? 1 : -1];
+typedef char sn_check2[(sizeof(SnConnInfo) == 696 && sizeof(SnStatusChanged) == 712 && offsetof(SnStatusChanged, info) == 8) ? 1 : -1];
+typedef char sn_check3[(offsetof(SnConnInfo, listen) == 144 && offsetof(SnConnInfo, state) == 176 && offsetof(SnConnInfo, flags) == 440) ? 1 : -1];
+
+static struct {
+    void* (*sockets)(void); void* (*utils)(void); void* (*user)(void);
+    unsigned long long (*steamId)(void*);
+    unsigned int (*listenP2P)(void*, int, int, const SnConfig*);
+    unsigned int (*connectP2P)(void*, const SnIdentity*, int, int, const SnConfig*);
+    int (*accept)(void*, unsigned int);
+    char (*close)(void*, unsigned int, int, const char*, char);
+    char (*closeListen)(void*, unsigned int);
+    int (*send)(void*, unsigned int, const void*, unsigned int, int, long long*);
+    int (*receive)(void*, unsigned int, SnMessage**, int);
+    char (*info)(void*, unsigned int, SnConnInfo*);
+    void (*runCallbacks)(void*);
+    void (*initRelay)(void*);
+    void (*setSid)(SnIdentity*, unsigned long long);
+    void (*release)(SnMessage*);
+} SF;
+static int g_snReady;                       // 1: every function found, -1: Steam networking unavailable
+static void* g_sn;                          // ISteamNetworkingSockets
+static unsigned int g_snListen;             // host: our Steam listen socket
+static unsigned int g_snConn;               // the Steam connection of the tunnel (one: two players)
+static int g_snRole;                        // 1 host, 2 guest
+static int g_snLinkPort;                    // host: its link's port
+static unsigned long long g_snHost;         // guest: the host's Steam ID
+static SOCKET g_snLoopL = INVALID_SOCKET;   // guest: loopback listener dialled by the link
+static SOCKET g_snTcp = INVALID_SOCKET;     // the loopback side of the tunnel
+static int g_snTcpUp;                       // the loopback connection is established
+static int g_snState;                       // last Steam state of g_snConn (3: connected)
+static char g_snWhy[160];                   // the last end of a Steam connection, for the log
+static unsigned char* g_snToSteam; static int g_snToSteamLen;   // bytes of the link waiting for Steam (before it connects)
+static unsigned char* g_snToTcp; static int g_snToTcpLen;       // bytes from Steam waiting for the loopback socket
+static long long g_snBytesOut, g_snBytesIn;
+#define SN_EV 32
+static struct { unsigned int conn, listen; int state; int endReason; char why[128]; } g_snEv[SN_EV];
+static volatile long g_snEvN;
+
+static void sn_status(SnStatusChanged* p) {   // called by Steam inside RunCallbacks: only noted
+    __try {
+        long i = g_snEvN; if (i >= SN_EV) return;
+        g_snEv[i].conn = p->conn; g_snEv[i].listen = p->info.listen; g_snEv[i].state = p->info.state; g_snEv[i].endReason = p->info.endReason;
+        memcpy(g_snEv[i].why, p->info.endDebug, 127); g_snEv[i].why[127] = 0;
+        g_snEvN = i + 1;
+    } __except (1) { }
+}
+static int sn_load(void) {
+    if (g_snReady) return g_snReady;
+    HMODULE h = GetModuleHandleA("steam_api64.dll"); g_snReady = -1;
+    if (!h) return -1;
+    void** slots[] = { (void**)&SF.sockets, (void**)&SF.utils, (void**)&SF.user, (void**)&SF.steamId, (void**)&SF.listenP2P, (void**)&SF.connectP2P,
+        (void**)&SF.accept, (void**)&SF.close, (void**)&SF.closeListen, (void**)&SF.send, (void**)&SF.receive, (void**)&SF.info,
+        (void**)&SF.runCallbacks, (void**)&SF.initRelay, (void**)&SF.setSid, (void**)&SF.release };
+    const char* names[] = { "SteamAPI_SteamNetworkingSockets_SteamAPI_v012", "SteamAPI_SteamNetworkingUtils_SteamAPI_v004", "SteamAPI_SteamUser_v023",
+        "SteamAPI_ISteamUser_GetSteamID", "SteamAPI_ISteamNetworkingSockets_CreateListenSocketP2P", "SteamAPI_ISteamNetworkingSockets_ConnectP2P",
+        "SteamAPI_ISteamNetworkingSockets_AcceptConnection", "SteamAPI_ISteamNetworkingSockets_CloseConnection", "SteamAPI_ISteamNetworkingSockets_CloseListenSocket",
+        "SteamAPI_ISteamNetworkingSockets_SendMessageToConnection", "SteamAPI_ISteamNetworkingSockets_ReceiveMessagesOnConnection",
+        "SteamAPI_ISteamNetworkingSockets_GetConnectionInfo", "SteamAPI_ISteamNetworkingSockets_RunCallbacks", "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess",
+        "SteamAPI_SteamNetworkingIdentity_SetSteamID64", "SteamAPI_SteamNetworkingMessage_t_Release" };
+    for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++) { *slots[i] = (void*)GetProcAddress(h, names[i]); if (!*slots[i]) return -1; }
+    g_sn = SF.sockets();
+    if (!g_sn) return -1;
+    { void* u = SF.utils(); if (u) SF.initRelay(u); }   // the relays' pings are measured from now on
+    g_snReady = 1;
+    return 1;
+}
+static int sn_options(SnConfig* o) {
+    int n = 0;
+    o[n].id = 201; o[n].type = 5; o[n].v.l = 0; o[n].v.p = (void*)sn_status; n++;        // Callback_ConnectionStatusChanged
+    o[n].id = 24; o[n].type = 1; o[n].v.l = 0; o[n].v.i = 20000; n++;                   // TimeoutInitial
+    o[n].id = 25; o[n].type = 1; o[n].v.l = 0; o[n].v.i = 60000; n++;                   // TimeoutConnected (a zoo loading stops the game's frames)
+    o[n].id = 9; o[n].type = 1; o[n].v.l = 0; o[n].v.i = 32 << 20; n++;                 // SendBufferSize: a whole zoo
+    return n;
+}
+static void sn_drop_tcp(void) {
+    if (g_snTcp != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(g_snTcp, SD_SEND); while (n++ < 256 && recv(g_snTcp, b, sizeof b, 0) > 0) { } closesocket(g_snTcp); }
+    g_snTcp = INVALID_SOCKET; g_snTcpUp = 0; g_snToTcpLen = 0;
+}
+static void sn_drop_conn(const char* why) {
+    if (g_snConn) { SF.close(g_sn, g_snConn, 0, why, 1 /* linger: what was sent still arrives */); g_snConn = 0; }
+    g_snState = 0; g_snToSteamLen = 0;
+}
+static int sn_grow(unsigned char** b, int* n, const void* p, int k) {
+    unsigned char* r = *b ? (unsigned char*)HeapReAlloc(GetProcessHeap(), 0, *b, *n + k + 1) : (unsigned char*)HeapAlloc(GetProcessHeap(), 0, *n + k + 1);
+    if (!r) return 0;
+    memcpy(r + *n, p, k); *b = r; *n += k; return 1;
+}
+static void sn_eat(unsigned char* b, int* n, int k) { if (k >= *n) *n = 0; else { memmove(b, b + k, *n - k); *n -= k; } }
+static void sn_connect_p2p(void) {   // guest: a new Steam connection to the host
+    SnConfig o[8]; SnIdentity id; memset(&id, 0, sizeof id); SF.setSid(&id, g_snHost);
+    g_snConn = SF.connectP2P(g_sn, &id, 0, sn_options(o), o); g_snState = 1;
+}
+static void sn_pump(void) {
+    char buf[65536]; int k, i;
+    SF.runCallbacks(g_sn);
+    for (i = 0; i < g_snEvN && i < SN_EV; i++) {   // the connections' changes
+        unsigned int c = g_snEv[i].conn; int st = g_snEv[i].state;
+        if (st == 1 && g_snRole == 1 && g_snEv[i].listen == g_snListen && g_snListen) {          // a guest calls: the newest one wins
+            if (g_snConn && g_snConn != c) { sn_drop_conn("replaced"); sn_drop_tcp(); }
+            if (SF.accept(g_sn, c) == 1) { g_snConn = c; g_snState = 1; } else SF.close(g_sn, c, 0, "not accepted", 0);
+        } else if (c == g_snConn && c) {
+            g_snState = st;
+            if (st == 4 || st == 5) {
+                sprintf(g_snWhy, "%d %s", g_snEv[i].endReason, g_snEv[i].why);
+                sn_drop_conn("closed"); sn_drop_tcp();   // the link sees the end of its connection, and dials again
+            }
+        } else if (st == 4 || st == 5) SF.close(g_sn, c, 0, "", 0);
+    }
+    g_snEvN = 0;
+    // the loopback side: host dials its own link once Steam is connected; guest accepts its link's call
+    if (g_snRole == 1 && g_snState == 3 && g_snTcp == INVALID_SOCKET) {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); struct sockaddr_in a; memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET; a.sin_port = htons((u_short)g_snLinkPort); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (s != INVALID_SOCKET) { nonblock(s); connect(s, (struct sockaddr*)&a, sizeof a); g_snTcp = s; g_snTcpUp = 0; }
+    }
+    if (g_snRole == 2 && g_snLoopL != INVALID_SOCKET) {
+        SOCKET c = accept(g_snLoopL, NULL, NULL);
+        if (c != INVALID_SOCKET) { sn_drop_tcp(); nonblock(c); g_snTcp = c; g_snTcpUp = 1; if (!g_snConn) sn_connect_p2p(); }
+    }
+    if (g_snTcp != INVALID_SOCKET && !g_snTcpUp) {   // host: is the dial to its own link through?
+        fd_set w, e; struct timeval tv = { 0, 0 }; FD_ZERO(&w); FD_ZERO(&e); FD_SET(g_snTcp, &w); FD_SET(g_snTcp, &e);
+        if (select(0, NULL, &w, &e, &tv) > 0) { if (FD_ISSET(g_snTcp, &e)) sn_drop_tcp(); else g_snTcpUp = 1; }
+    }
+    if (g_snTcp == INVALID_SOCKET || !g_snTcpUp) return;
+    // link -> Steam (kept while the Steam connection is not up yet)
+    int eof = 0;
+    for (i = 0; i < 64; i++) {
+        k = recv(g_snTcp, buf, sizeof buf, 0);
+        if (k > 0) { sn_grow(&g_snToSteam, &g_snToSteamLen, buf, k); continue; }
+        if (k == 0 || WSAGetLastError() != WSAEWOULDBLOCK) eof = 1;   // the link closed its side: after its last bytes, the tunnel closes too
+        break;
+    }
+    if (g_snConn && g_snState == 3) {
+        while (g_snToSteamLen > 0) {
+            int n = g_snToSteamLen > 262144 ? 262144 : g_snToSteamLen;
+            int r = SF.send(g_sn, g_snConn, g_snToSteam, (unsigned int)n, 8 /* reliable */, NULL);
+            if (r != 1) break;   // full (25): the rest waits for the next frame
+            g_snBytesOut += n; sn_eat(g_snToSteam, &g_snToSteamLen, n);
+        }
+        // Steam -> link
+        for (i = 0; i < 16; i++) {
+            SnMessage* m[64]; int got = SF.receive(g_sn, g_snConn, m, 64), j;
+            for (j = 0; j < got; j++) { sn_grow(&g_snToTcp, &g_snToTcpLen, m[j]->data, m[j]->size); g_snBytesIn += m[j]->size; SF.release(m[j]); }
+            if (got < 64) break;
+        }
+    }
+    if (eof) { sn_drop_tcp(); if (g_snRole == 2) sn_drop_conn("link closed"); return; }
+    while (g_snToTcpLen > 0) {
+        k = send(g_snTcp, (const char*)g_snToTcp, g_snToTcpLen, 0);
+        if (k > 0) sn_eat(g_snToTcp, &g_snToTcpLen, k); else break;
+    }
+}
+// the link's sending waits for room in the loopback socket, on the thread that also drains it: the tunnel moves meanwhile
+static int g_snInPump;
+static void sn_unblock(void) { if (g_snReady == 1 && g_snRole && !g_snInPump) { g_snInPump = 1; __try { sn_pump(); } __except (1) { } g_snInPump = 0; } }
+// closing a listen socket cuts the connections it accepted at once: it goes a few seconds after them (mpz_steamnet(3))
+static unsigned int g_snOldListen; static ULONGLONG g_snOldListenAt;
+static void sn_close_old_listen(int now) {
+    if (g_snOldListen && (now || GetTickCount64() >= g_snOldListenAt)) { SF.closeListen(g_sn, g_snOldListen); g_snOldListen = 0; }
+}
+static void sn_stop(void) {
+    if (g_snRole && g_snConn && g_snState == 3 && !g_snInPump) { g_snInPump = 1; __try { sn_pump(); } __except (1) { } g_snInPump = 0; }   // the link's last words (BYE, CLOSED) go first
+    sn_drop_conn("stopped"); sn_drop_tcp();
+    if (g_snListen) { sn_close_old_listen(1); g_snOldListen = g_snListen; g_snOldListenAt = GetTickCount64() + 5000; g_snListen = 0; }
+    if (g_snLoopL != INVALID_SOCKET) { closesocket(g_snLoopL); g_snLoopL = INVALID_SOCKET; }
+    g_snRole = 0; g_snToSteamLen = 0;
+}
+// mpz_steamnet(k, ...):
+//   1, port   host: guests may join through Steam; their connection reaches this link's port -> 1, or <= 0
+//   2, id64   guest: joins the host with this Steam ID -> the loopback port the link must dial, or <= 0
+//   3         pumps the tunnel (every frame) -> Steam state of the connection (0 none, 1-2 connecting, 3 connected)
+//   4         stops everything -> 1
+//   5         this player's Steam ID (text, read with mpz_big_word) -> its length
+//   6         a short status line (text) -> its length
+__declspec(dllexport) int mpz_steamnet(void* L) {
+    __try {
+        long long k = num(arg(L, 1), 0);
+        if (k == 4) { if (g_snReady == 1) sn_stop(); return ret_int(L, 1); }
+        if (k == 6) { char t[320]; sprintf(t, "role=%d state=%d tcp=%d/%d out=%lld in=%lld waiting=%d/%d last=%s", g_snRole, g_snState, g_snTcp != INVALID_SOCKET, g_snTcpUp,
+                g_snBytesOut, g_snBytesIn, g_snToSteamLen, g_snToTcpLen, g_snWhy); big_set(t, strlen(t)); return ret_int(L, (long long)g_bigLen); }
+        if (sn_load() != 1) return ret_int(L, -1);
+        if (k == 5) {
+            char t[32]; void* u = SF.user(); unsigned long long id = u ? SF.steamId(u) : 0;
+            sprintf(t, "%llu", id); big_set(t, id ? strlen(t) : 0); return ret_int(L, (long long)g_bigLen);
+        }
+        if (k == 3) { sn_close_old_listen(0); if (g_snRole && !g_snInPump) { g_snInPump = 1; sn_pump(); g_snInPump = 0; } return ret_int(L, g_snRole ? g_snState : 0); }
+        if (k == 1) {
+            SnConfig o[8]; sn_stop();
+            g_snLinkPort = (int)num(arg(L, 2), 47800);
+            g_snListen = SF.listenP2P(g_sn, 0, sn_options(o), o);
+            if (!g_snListen) return ret_int(L, -2);
+            g_snRole = 1; g_snWhy[0] = 0;
+            return ret_int(L, 1);
+        }
+        if (k == 2) {
+            size_t n = 0; const char* t = str(arg(L, 2), &n); unsigned long long id = 0; size_t i;
+            struct sockaddr_in a; int al = sizeof a; SOCKET s;
+            if (!t || !n || n > 20) return ret_int(L, -2);
+            for (i = 0; i < n; i++) { if (t[i] < '0' || t[i] > '9') return ret_int(L, -2); id = id * 10 + (unsigned long long)(t[i] - '0'); }
+            sn_stop();
+            s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); memset(&a, 0, sizeof a);
+            a.sin_family = AF_INET; a.sin_port = 0; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (s == INVALID_SOCKET || bind(s, (struct sockaddr*)&a, sizeof a) != 0 || listen(s, 1) != 0 || getsockname(s, (struct sockaddr*)&a, &al) != 0) {
+                if (s != INVALID_SOCKET) closesocket(s); return ret_int(L, -3); }
+            nonblock(s); g_snLoopL = s; g_snHost = id; g_snRole = 2; g_snWhy[0] = 0;
+            return ret_int(L, ntohs(a.sin_port));
+        }
+        return ret_int(L, 0);
+    } __except (1) { return ret_int(L, -9); }
 }

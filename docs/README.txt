@@ -22,9 +22,12 @@ PLAY
 1. Click "Play Planet Zoo 2" in the launcher (or start the game from Steam).
 2. On the game's main menu, click the "Multiplayer" card. A window opens, with two tabs and your
    player name (your Steam name by default).
-  - "Host a game": optionally type a password, pick one of your sandbox saves and click "Host".
+  - "Host a game": optionally type a password, pick one of your saves and click "Host". A franchise
+    or career zoo opens as a challenge or a sandbox, as in the game's menu.
     Your LOBBY opens: it shows the address to give to the other player, the players and a chat.
-    "Invite Steam friends" sends an invitation that carries this address.
+    "Invite Steam friends" sends an invitation: the friend then joins THROUGH STEAM'S NETWORK, with
+    no address and no port to open. The lobby also shows the host's "steam:..." code, which can be
+    typed instead of an address.
   - "Join a game": type the address the host gave you (192.168.1.20, or address:port), the password
     if they set one, then "Join". An address copied to the clipboard (Ctrl+C) or the last one used
     is already filled in. Accepting a Steam invitation does the same without typing.
@@ -69,12 +72,10 @@ KNOWN LIMITS (version 0.3)
     reaches the guest through the resynchronisation.
   - Only the host saves the shared zoo. When the guest leaves the zoo (menu, hub), co-op is paused
     for them and resumes when they come back.
-  - Tested in sandbox mode. The other modes are not validated yet.
+  - Tested in sandbox and challenge modes. A franchise or career zoo is played as a challenge or a
+    sandbox (not online, not as a step of the career).
   - When the connection drops, the guest reconnects by itself and receives the host's zoo again.
     A guest who went back to the main menu joins again with "Join a game".
-  - A Steam invitation carries the host's address: the guest's PC must still be able to reach it
-    (same network, forwarded port or private network). A relay through Steam's network is not
-    there yet. Hosting uses a sandbox save.
   - After a game update the mod may stop working until it is updated too.
 
 IF SOMETHING GOES WRONG

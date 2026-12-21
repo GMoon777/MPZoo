@@ -156,10 +156,14 @@ hostPass.addEventListener('input', function () { typing.hostpass = true; });
 var pHost = h('div', 'mpz-col mpz-grow', null,
   h('div', 'mpz-row', null, h('div', 'mpz-h mpz-grow', T('Choisissez la sauvegarde à partager', 'Choose the savegame to share')), (function () { var l = h('div', 'mpz-small mpz-mut', T('Mot de passe (facultatif)', 'Password (optional)')); l.style.marginRight = '1vh'; return l; })(), hostPass,
     (function () { var l = h('div', 'mpz-small mpz-mut', T('Filtrer', 'Filter')); l.style.marginRight = '1vh'; return l; })(), filterIn),
-  h('div', 'mpz-mut mpz-small', T('L\'autre joueur n\'a pas besoin de cette sauvegarde : votre zoo lui est envoyé au lancement. Seuls les zoos en bac à sable peuvent être hébergés pour le moment.',
-    'The other player does not need this savegame: your zoo is sent to them at the start. Only sandbox zoos can be hosted for now.')),
+  h('div', 'mpz-mut mpz-small', T('L\'autre joueur n\'a pas besoin de cette sauvegarde : votre zoo lui est envoyé au lancement. Un zoo de franchise ou de carrière s\'ouvre en défi ou en bac à sable, comme dans le menu du jeu.',
+    'The other player does not need this savegame: your zoo is sent to them at the start. A franchise or career zoo opens as a challenge or a sandbox, as in the game\'s menu.')),
   grid);
 pHost.style.overflow = 'hidden';
+function modeName(m) {
+  return ({ Sandbox: T('Bac à sable', 'Sandbox'), Challenge: T('Défi', 'Challenge'), Franchise: T('Franchise', 'Franchise'),
+    ScenarioCareer: T('Carrière', 'Career'), ScenarioChallenge: T('Défi de scénario', 'Scenario challenge') })[m] || m;
+}
 function paintSaves() {
   while (grid.firstChild) grid.removeChild(grid.firstChild);
   var n = 0;
@@ -167,17 +171,23 @@ function paintSaves() {
     var name = s.park || s.save || ('#' + s.i);
     if (filter && (name + ' ' + s.save).toLowerCase().indexOf(filter) < 0) return;
     n++;
-    var b = btn(s.ok ? '' : 'mpz-off', T('Héberger', 'Host'), function () { send('host', String(s.i), hostPass.value.replace(/^\s+|\s+$/g, '')); });
-    grid.appendChild(h('div', 'mpz-tile', null, h('div', 'mpz-name', name),
+    var tile = h('div', 'mpz-tile', null, h('div', 'mpz-name', name),
       h('div', 'mpz-mut mpz-small', (s.save && s.save !== name ? s.save + ' · ' : '') + s.date),
-      h('div', 'mpz-small', s.animals + T(' animaux · ', ' animals · ') + s.guests + T(' visiteurs', ' guests') + (s.ok ? '' : ' · ' + s.mode)), b));
+      h('div', 'mpz-small', modeName(s.mode) + ' · ' + s.animals + T(' animaux · ', ' animals · ') + s.guests + T(' visiteurs', ' guests')));
+    var as = s.as || [];
+    if (!as.length) tile.appendChild(btn('mpz-off', T('Héberger', 'Host'), function () { }));
+    as.forEach(function (m) {
+      var label = as.length === 1 && m === s.mode ? T('Héberger', 'Host') : m === 'Challenge' ? T('Héberger en défi', 'Host as a challenge') : T('Héberger en bac à sable', 'Host as a sandbox');
+      tile.appendChild(btn(m === 'Sandbox' && as.length > 1 ? 'mpz-sec' : '', label, function () { send('host', String(s.i), hostPass.value.replace(/^\s+|\s+$/g, ''), m); }));
+    });
+    grid.appendChild(tile);
   });
   if (!n) grid.appendChild(h('div', 'mpz-mut', saves.length ? T('Aucune sauvegarde ne correspond.', 'No savegame matches.')
     : T('Aucune sauvegarde trouvée. Créez un zoo en bac à sable et sauvegardez-le pour pouvoir l\'héberger.', 'No savegame found. Create a sandbox zoo and save it to host it.')));
 }
 
 // join tab
-var addrIn = input('192.168.1.20:47800', 200), passIn = input(T('seulement si l\'hôte en a mis un', 'only if the host set one'), 60);
+var addrIn = input('192.168.1.20:47800  ou  steam:7656…', 200), passIn = input(T('seulement si l\'hôte en a mis un', 'only if the host set one'), 60);
 addrIn.style.width = passIn.style.width = '60vh';
 function join() { var v = addrIn.value.replace(/\s/g, ''); if (v) send('join', v, passIn.value); }
 onEnter(addrIn, join); onEnter(passIn, join);
@@ -186,7 +196,7 @@ var pJoin = h('div', 'mpz-col', null,
   h('div', 'mpz-h', T('Rejoindre une partie', 'Join a game')),
   h('div', 'mpz-mut', T('Entrez l\'adresse que l\'hôte vous a donnée. Il ouvre d\'abord un salon, puis lance la partie quand tout le monde est là.',
     'Enter the address the host gave you. The host first opens a lobby, then starts the game when everybody is here.')),
-  h('div', 'mpz-small', T('Adresse de l\'hôte (exemple : 192.168.1.20 ou 192.168.1.20:47800)', 'Host address (example: 192.168.1.20 or 192.168.1.20:47800)')), addrIn,
+  h('div', 'mpz-small', T('Adresse de l\'hôte (exemple : 192.168.1.20 ou 192.168.1.20:47800), ou son code Steam (steam:…)', 'Host address (example: 192.168.1.20 or 192.168.1.20:47800), or their Steam code (steam:…)')), addrIn,
   h('div', 'mpz-small', T('Mot de passe (seulement si l\'hôte en a mis un)', 'Password (only if the host set one)')), passIn,
   h('div', 'mpz-row', null, btn('', T('Rejoindre', 'Join'), join)),
   h('div', 'mpz-mut mpz-small', T('Avec Steam, vous pouvez aussi rejoindre un ami depuis votre liste d\'amis (« Rejoindre la partie ») ou accepter son invitation.',
@@ -287,6 +297,7 @@ function paint() {
       lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Adresse à donner à l\'autre joueur', 'Address to give to the other player')));
       lobInfo.appendChild(h('div', 'mpz-addr', S.addrs.length ? S.addrs[0] + port : T('aucun réseau', 'no network')));
       if (S.addrs.length > 1) lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Autres réseaux (VPN…) : ', 'Other networks (VPN…): ') + S.addrs.slice(1, 4).map(function (a) { return a + port; }).join(', ')));
+      if (S.steamid) lobInfo.appendChild(h('div', 'mpz-small', T('Par Steam, sans adresse ni port : « Inviter des amis Steam », ou donnez le code ', 'Through Steam, with no address or port: "Invite Steam friends", or give the code ') + 'steam:' + S.steamid));
       lobInfo.appendChild(h('div', 'mpz-small', T('Zoo : ', 'Zoo: ') + S.save + ' · ' + (S.hostpass ? T('mot de passe demandé', 'password required') : T('sans mot de passe', 'no password'))));
       lobHint.textContent = T('Même réseau local : l\'adresse suffit. Par Internet : redirigez le port TCP ' + S.port + ' de votre box vers ce PC, ou utilisez tous les deux un réseau privé (Hamachi, ZeroTier, Radmin VPN…).',
         'Same local network: the address is enough. Over the Internet: forward TCP port ' + S.port + ' of your router to this PC, or both use a private network (Hamachi, ZeroTier, Radmin VPN…).');
