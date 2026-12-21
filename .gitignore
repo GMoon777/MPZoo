@@ -37,3 +37,4 @@ tools/launch_copy_env.py
 tools/launch_watch.py
 tools/proc_env.py
 tools/v8_exports.txt
+mod_test/dev/js_out.txt
