@@ -1,0 +1,285 @@
+-- Game-level link between the two games. Loaded once by boot.lua; it survives the loading of a zoo.
+--   * owns the connection (host listens, guest connects and reconnects);
+--   * starts the session modules (session.lua) when a zoo is loaded, stops them before the zoo is unloaded;
+--   * full synchronisation: the host saves its zoo to a file with the game's own function, sends the file, the guest
+--     loads it. Used when a guest joins (even from the main menu), when either side comes back from another world,
+--     and on demand (MPZ.Link.Resync()). After it both games hold the same zoo, with the same entity ids.
+-- The host only listens to a guest that said HELLO with the same version of the mod and the same password (config.lua).
+-- Messages: HELLO|version|password|size of the game's executable, RESYNC|BEGIN, FILE|BEGIN|size, <file frames>, FILE|END|size|sent, RESYNC|DONE, RESYNC|FAILED|why,
+--           RESYNC|ASK (guest asks for a full synchronisation), BYE|why, KA (sign of life, every 5 s).
+-- A link that stays silent for 45 s is closed (cable pulled, game frozen): the guest then tries again, the host listens again.
+local global = _G
+local api, pcall, tostring, tonumber, coroutine, table, string = global.api, global.pcall, global.tostring, global.tonumber, global.coroutine, global.table, global.string
+local MPZ = global.MPZ
+local N = MPZ.N
+if MPZ.Link and MPZ.Link.nGen then MPZ.Link.nGen = MPZ.Link.nGen + 1 end
+local M = { nGen = MPZ.Link and MPZ.Link.nGen or 1, sRole = MPZ.Link and MPZ.Link.sRole, sPeer = MPZ.Link and MPZ.Link.sPeer, nPort = MPZ.Link and MPZ.Link.nPort or 47800,
+  bUp = MPZ.Link and MPZ.Link.bUp or false, sState = "idle", tBuf = {}, nSyncs = 0, tReady = nil, tRetry = 0, bPeerHello = MPZ.Link and MPZ.Link.bPeerHello or false }
+MPZ.Link = M
+local sFileVfs = "/run/MPZoo/sync.bin"
+local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
+local function L(s) MPZ.log("LINK " .. tostring(s)) end
+local function now() return api.time.GetTotalTimeUnscaled() end
+local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
+local tStream = { ANIM = true, APOS = true, SIM = true, RATING = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+
+-- true when a zoo is loaded, active and no load is pending
+local function worldReady()
+  local ok, r = pcall(function()
+    if api.world.GetActive() ~= "sandbox" then return false end
+    if lsm():HasPendingParkLoad() then return false end
+    local W = api.world.GetWorldAPIs()
+    return W ~= nil and W.park ~= nil and W.placement ~= nil and W.park:GetParkName() ~= nil
+  end)
+  return ok and r == true
+end
+M.WorldReady = worldReady
+
+---------------------------------------------------------------- session modules
+M.StopSession = function(sWhy)
+  if not MPZ.bSession then return end
+  L("session stop (" .. tostring(sWhy) .. ")")
+  MPZ.bSession = false
+  if MPZ.SessionStop then local ok, err = pcall(MPZ.SessionStop) if not ok then L("session stop error " .. tostring(err)) end end
+end
+local function startSession()
+  MPZ.sCoopPeer = M.sRole == "guest" and M.sPeer or nil
+  local ok, r = pcall(global.dofile, MPZ.sBase .. "session.lua")
+  L("session start -> " .. tostring(ok) .. " " .. tostring(r))
+  MPZ.bSession = ok
+  return ok
+end
+-- every world change goes through api.game.RequestTransition: the session is stopped first, because its modules hold
+-- objects of the world that is about to be unloaded (a module left running crashed the game on 21/12/2026)
+if not MPZ.fnRequestTransition then
+  MPZ.fnRequestTransition = api.game.RequestTransition
+  global.rawset(api.game, "RequestTransition", function(...)
+    MPZ.log("LINK world transition requested: " .. tostring((...)))
+    if MPZ.Link then
+      pcall(MPZ.Link.StopSession, "world transition")
+      MPZ.Link.tReady = nil
+      if MPZ.Link.sState ~= "loading" then MPZ.Link.bAsked = false end   -- back in a zoo later: ask the host for the current one
+    end
+    return MPZ.fnRequestTransition(...)
+  end)
+end
+
+---------------------------------------------------------------- frames
+local function readFrame(n)
+  local t = {}
+  for i = 0, (n - 1) // 8 do t[#t + 1] = string.pack("<i8", N.word(i)) end
+  return table.concat(t):sub(1, n)
+end
+local function split(s) local a = {} for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end return a end
+local function send(s, sShown) local r = N.send(s) if s:sub(1, 5) ~= "FILE|" then L("send " .. (sShown or s) .. " -> " .. tostring(r)) end return r end
+local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- the password as it travels: one field of a frame
+
+---------------------------------------------------------------- full synchronisation, host side
+local function hostSync()
+  M.sState = "saving"
+  M.bHostSyncing = true
+  send("RESYNC|BEGIN")
+  N.mkdir(MPZ.sGame .. "MPZoo")
+  local t0 = now()
+  local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
+  local nSize = N.fsize(sFileOs())
+  L(string.format("zoo saved -> %s %s %s, %s bytes, %.2f s", tostring(okS), tostring(bOk), tostring(sErr), tostring(nSize), now() - t0))
+  if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") M.sState = "idle" M.bHostSyncing = false return end
+  -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
+  if MPZ.bSession and not MPZ.bNoRebase then M.StopSession("resync") startSession() end
+  M.sState = "sending"
+  local n = N.file_send(sFileOs())
+  if n < 0 then L("file_send failed") send("RESYNC|FAILED|host could not send") M.sState = "idle" M.bHostSyncing = false return end
+  while N.file_progress() > 0 do coroutine.yield() end   -- the session's own polling pushes the file
+  M.sState = "waiting for guest"
+  M.tWaitStart = now()
+  L("file sent, " .. tostring(n) .. " bytes")
+end
+-- host: answers a HELLO or a RESYNC|ASK
+M.HostSyncSoon = function() if M.sRole == "host" then M.bWantSync = true end end
+M.Resync = function()
+  if M.sRole == "host" then M.bWantSync = true return "queued"
+  elseif M.sRole == "guest" then return "asked " .. tostring(send("RESYNC|ASK")) end
+  return "no link"
+end
+
+---------------------------------------------------------------- full synchronisation, guest side
+local function guestBegin()
+  L("resync begins")
+  M.bHold = true
+  M.tBuf = {}
+  M.sState = "receiving"
+  M.StopSession("resync")
+end
+local function guestLoad()
+  local nGot = N.file_done()
+  if nGot ~= M.nFileSize then L("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) send("RESYNC|FAILED|file incomplete") M.sState = "idle" M.bHold = false return end
+  M.sState = "loading"
+  M.tReady = nil
+  M.tLoadStart = now()
+  local ok, a, b = pcall(function() return lsm():RequestLoadParkFromFile(sFileVfs) end)
+  L("load requested -> " .. tostring(ok) .. " " .. tostring(a) .. " " .. tostring(b))
+  if not ok or a ~= true then send("RESYNC|FAILED|guest could not load: " .. tostring(ok and b or a)) M.sState = "idle" M.bHold = false return end
+end
+-- a frame that arrives while no session is running, or during a synchronisation
+local function onFrame(s)
+  local a = split(s)
+  local c = a[1]
+  if M.sRole == "host" and not M.bPeerHello and c ~= "HELLO" then return end   -- nothing is listened to before a valid HELLO
+  if c == "HELLO" then
+    L("recv HELLO|" .. tostring(a[2]))
+    M.bPeerHello = false
+    if a[2] ~= tostring(MPZ.sVersion) then send("BYE|version " .. tostring(MPZ.sVersion) .. " here, " .. tostring(a[2]) .. " there") M.sLastError = "version mismatch: " .. tostring(a[2]) return end
+    if M.sRole == "host" and (a[3] or "") ~= pass(M.sPassword) then send("BYE|wrong password") M.sLastError = "a guest gave a wrong password" return end
+    M.bPeerHello = true
+    -- the size of the game's executable stands for the game's version: a zoo saved by one version may not load in another
+    local sMine = tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe"))
+    if a[4] and a[4] ~= sMine then L("game versions differ: executable of " .. sMine .. " bytes here, " .. tostring(a[4]) .. " bytes for the guest") end
+    if M.sRole == "host" then M.bWantSync = true end
+  elseif c == "KA" then return
+  elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
+  elseif c == "RESYNC" then
+    L("recv " .. s)
+    if a[2] == "BEGIN" and M.sRole == "guest" then guestBegin()
+    elseif a[2] == "ASK" and M.sRole == "host" then M.bWantSync = true
+    elseif a[2] == "DONE" then M.sState = "idle" M.bHostSyncing = false M.nSyncs = M.nSyncs + 1
+    elseif a[2] == "FAILED" then M.sState = "idle" M.bHostSyncing = false M.bHold = false M.sLastError = a[3] end
+  elseif c == "FILE" then
+    L("recv " .. s)
+    if a[2] == "BEGIN" then
+      M.nFileSize = tonumber(a[3])
+      N.mkdir(MPZ.sGame .. "MPZoo")
+      L("receiving into " .. sFileOs() .. " -> " .. tostring(N.file_recv(sFileOs())))
+    elseif a[2] == "END" and M.sState == "receiving" then guestLoad() end
+  elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
+  elseif M.bHold then M.tBuf[#M.tBuf + 1] = s   -- an action of the host made after its save: replayed after the load
+  end
+end
+M.OnFrame = onFrame
+-- result of a N.poll(), whoever made it (this file or the session's pump): keeps track of the connection
+M.Seen = function(n)
+  if n >= 0 then M.tLastRx = now() end
+  if n == -2 then
+    if M.bUp then
+      L("peer lost")
+      M.bUp = false M.bPeerHello = false M.bAsked = false
+      if M.sState ~= "idle" and M.sState ~= "loading" then M.sState = "idle" M.bHold = false end
+      M.bHostSyncing = false
+    end
+  elseif not M.bUp then
+    M.bUp = true
+    M.tLastRx = now()
+    M.nTries = 0
+    L("peer connected")
+    if M.sRole == "guest" then M.bAsked = true send("HELLO|" .. tostring(MPZ.sVersion) .. "|" .. pass(M.sPassword) .. "|" .. tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe")), "HELLO|" .. tostring(MPZ.sVersion)) end
+  end
+end
+
+---------------------------------------------------------------- per-frame work
+M.Start = function(sRole, sPeer, nPort, sPassword)
+  M.sRole, M.sPeer, M.nPort, M.sPassword = sRole, sPeer, nPort or M.nPort, sPassword
+  M.bUp = false
+  M.tRetry = 0
+  M.nTries = 0
+  M.bAsked = false
+  M.bPeerHello = false
+  M.sLastError = nil
+  if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
+  return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
+end
+M.Stop = function() M.StopSession("link stop") M.sRole = nil pcall(N.close) M.bUp = false return "link stopped" end
+M.State = function()
+  return string.format("link role=%s up=%s state=%s session=%s syncs=%d hold=%s buf=%d err=%s", tostring(M.sRole), tostring(M.bUp), M.sState,
+    tostring(MPZ.bSession), M.nSyncs, tostring(M.bHold), #M.tBuf, tostring(M.sLastError))
+end
+local nGen = M.nGen
+M.Tick = function()
+  if M.nGen ~= nGen or not M.sRole then return end
+  local t = now()
+  -- 1. the zoo: start the session modules once a zoo has been ready for 3 s (never while a guest is receiving / loading one)
+  local bReady = worldReady()
+  if not bReady then M.tReady = nil
+  elseif not M.tReady then M.tReady = t end
+  local bStable = bReady and (t - M.tReady) > 3
+  if M.sState == "loading" then
+    if bStable then
+      local okF, bFailed = pcall(function() return lsm():GetLastLoadFailed() end)
+      L(string.format("zoo loaded in %.1f s, load failed=%s", t - M.tLoadStart, tostring(okF and bFailed)))
+      if okF and bFailed == true then
+        -- the game could not load the host's zoo (other game version, content this player does not own...): no session on it
+        L("the host's zoo could not be loaded")
+        M.tBuf = {} M.bHold = false M.sState = "idle"
+        send("RESYNC|FAILED|the guest's game could not load the zoo")
+        return
+      end
+      startSession()
+      -- the host's actions made after its save are handed to the session, in order
+      if MPZ.Coop and MPZ.Coop.tInject then for _, s in global.ipairs(M.tBuf) do MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = s end end
+      L("replaying " .. #M.tBuf .. " buffered frames")
+      M.tBuf = {}
+      M.bHold = false
+      M.sState = "idle"
+      M.nSyncs = M.nSyncs + 1
+      send("RESYNC|DONE")
+    elseif t - M.tLoadStart > 300 then L("load timeout") M.sState = "idle" M.bHold = false send("RESYNC|FAILED|guest load timeout") end
+  elseif bStable and not MPZ.bSession and M.sState == "idle" and not M.bHold then
+    if M.sRole == "host" then
+      startSession()
+      if M.bUp and M.bPeerHello then M.bWantSync = true end
+    elseif M.sRole == "guest" and M.bUp and not M.bAsked then
+      -- a guest never plays a zoo of its own: it asks the host for the current one
+      M.bAsked = true
+      send("RESYNC|ASK")
+    end
+  end
+  -- 2. the connection
+  local bPumpAlive = MPZ.bSession and MPZ.nCoopBeat and (MPZ.nTicks - MPZ.nCoopBeat) < 20
+  if M.bHold or not bPumpAlive then
+    for i = 1, 200 do
+      local n = N.poll()
+      M.Seen(n)
+      if n < 0 then break end
+      local ok, err = pcall(onFrame, readFrame(n))
+      if not ok then L("frame error " .. tostring(err)) end
+    end
+  end
+  -- the guest (re)connects whoever reads the link, session running or not; attempts 5, 10, 20 then every 30 s
+  if not M.bUp and M.sRole == "guest" and t >= M.tRetry then
+    M.nTries = (M.nTries or 0) + 1
+    M.tRetry = t + global.math.min(30, 5 * 2 ^ (M.nTries - 1))
+    local r = N.connect(M.sPeer, M.nPort)
+    L("connect " .. tostring(M.sPeer) .. ":" .. tostring(M.nPort) .. " -> " .. tostring(r))
+  end
+  -- sign of life every 5 s; a link silent for 45 s is dead (never judged during a transfer or a load, which stop the game's frames)
+  if M.bUp then
+    if t - (M.tKa or 0) > 5 then M.tKa = t N.send("KA") end
+    if M.sState == "waiting for guest" and t - (M.tWaitStart or t) > 600 then
+      L("the guest never finished loading: synchronisation given up")
+      M.sState = "idle" M.bHostSyncing = false
+    end
+    if M.sState ~= "idle" then M.tLastRx = t
+    elseif M.tLastRx and t - M.tLastRx > 45 then
+      L("peer silent for 45 s: link closed")
+      pcall(N.close)
+      if M.sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
+      M.Seen(-2)
+    end
+  end
+  -- 3. host: run the synchronisation as a coroutine over several frames
+  if M.co then
+    local ok, err = coroutine.resume(M.co)
+    if not ok then L("sync error " .. tostring(err)) M.sState = "idle" M.bHostSyncing = false end
+    if coroutine.status(M.co) == "dead" then M.co = nil end
+  elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" then
+    M.bWantSync = false
+    M.co = coroutine.create(hostSync)
+  end
+end
+-- config.lua (written by the launcher) returns { role = "host" | "guest", peer = "address", port = 47800, password = "" }
+-- without a role the mod does nothing (the player chose to play alone)
+local okC, tC = pcall(global.dofile, MPZ.sBase .. "config.lua")
+if okC and global.type(tC) == "table" then MPZ.tConfig = MPZ.tConfig or tC end
+if okC and global.type(tC) == "table" and tC.role and not M.sRole then
+  return M.Start(tC.role, tC.peer, tonumber(tC.port), tC.password)
+end
+return "link ready" .. (M.sRole and (" (" .. M.sRole .. ")") or "")

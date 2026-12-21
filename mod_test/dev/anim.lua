@@ -1,0 +1,84 @@
+-- Animal position stream (prototype). Host side: MPZ.Anim.Start(nFramesBetween) sends
+--   ANIM|time|guid,x,y,z;guid,x,y,z;...
+-- Client side: APOS|guid,x,y,z;... orders each animal to walk/swim to the given point and answers
+--   OK|APOS|guid=distance between where the animal was and where it was told to be;...
+local Vector3 = require("Vector3")
+local W = api.world.GetWorldAPIs()
+local A, H, T, N, NW = W.animals, W.habitat, W.transform, W.navigationrequests, W.navigationworld
+local net = MPZ.Coop.N
+MPZ.Anim = MPZ.Anim or {}
+local M = MPZ.Anim
+M.nGen = (M.nGen or 0) + 1
+local nGen = M.nGen
+local function scan()
+  local t = {}
+  for _, h in ipairs(H:GetHabitats()) do
+    local bAqua = H:IsAquarium(h)
+    for _, id in ipairs(H:GetAnimalsInHabitat(h) or {}) do
+      t[tostring(A:EntityIDToAnimalGUID(id))] = { id = id, vis = A:GetAnimalVisual(id), bAqua = bAqua, sSpecies = A:GetSpecies(id) }
+    end
+  end
+  M.tByGuid = t
+  return t
+end
+scan()
+local nMode, nCost = NW:GetNavigationModeFilter("Default"), NW:GetAreaCostsFilterID("Default")
+local nSwim = NW:GetNavigationModeFilter("VolumeSwim")
+M.Start = function(nEvery)
+  M.bSend = true
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while M.bSend and M.nGen == nGen do
+      local r = {}
+      scan() -- visuals come and go (an aquarium animal's visual read as 0,0,0 on 20/12), so look them up at every send
+      for g, a in pairs(M.tByGuid) do
+        local ok, p = pcall(function() return T:CalculateWorldPosition(a.vis) end)
+        if ok and p and (math.abs(p:GetX()) + math.abs(p:GetZ())) > 1 then
+          r[#r + 1] = string.format("%s,%.3f,%.3f,%.3f", g, p:GetX(), p:GetY(), p:GetZ())
+        else M.nSkipped = (M.nSkipped or 0) + 1 end
+      end
+      net.send(string.format("ANIM|%.3f|%s", api.time.GetTotalTime(), table.concat(r, ";")))
+      for i = 1, nEvery or 30 do if api.task.YieldFrame() then return end end
+    end
+  end)
+end
+M.Stop = function() M.bSend = false end
+M.sFishMode = M.sFishMode or "TravelTo"
+MPZ.Coop.H.APOS = function(a)
+  local r = {}
+  for g, x, y, z in a[2]:gmatch("([^,;]+),([^,;]+),([^,;]+),([^,;]+)") do
+    local an = M.tByGuid[g]
+    if an and an.bAqua and not M.bFish then an = nil end -- aquarium animals are left alone unless M.bFish (PC 2 hung on 20/12 with them steered)
+    if an then
+      local v = Vector3:new(tonumber(x), tonumber(y), tonumber(z))
+      an.vis = A:GetAnimalVisual(an.id) or an.vis
+      local p = T:CalculateWorldPosition(an.vis)
+      local d = (p - v):Length()
+      local ok, err
+      if an.bAqua and M.sFishMode == "DeepSwim" then
+        ok, err = pcall(function() return N:TravelTo_DeepSwim(an.vis, v, M.nLake, nSwim, true, nil) end)
+      else
+        ok, err = pcall(function() return N:TravelTo(an.vis, v, false, an.bAqua and (nMode | nSwim) or nMode, nCost) end)
+      end
+      if M.bRun then pcall(function() N:SetDesiredLocomotionState(an.vis, d > (M.nRunDist or 2) and "Fast" or "Normal") end) end
+      local e = M.tErr[g] or { n = 0, sum = 0, max = 0, last = 0, sSpecies = an.sSpecies }
+      e.n, e.sum, e.max, e.last = e.n + 1, e.sum + d, math.max(e.max, d), d
+      M.tErr[g] = e
+      r[#r + 1] = g:sub(1, 8) .. "=" .. string.format("%.2f", d) .. (ok and "" or "!" .. tostring(err):sub(-40))
+    else r[#r + 1] = g:sub(1, 8) .. "=unknown" end
+  end
+  return "OK|APOS|" .. table.concat(r, ";")
+end
+-- Direct link between two games: the host's ANIM frame is applied as it arrives; errors are kept in M.tErr.
+M.tErr = {}
+MPZ.Coop.H.ANIM = function(a) MPZ.Coop.H.APOS({ "APOS", a[3] }) return "OK|ANIM" end
+M.Reset = function() M.tErr = {} end
+M.Stats = function()
+  local r = {}
+  for g, e in pairs(M.tErr) do
+    r[#r + 1] = string.format("%s %s n=%d mean=%.2f max=%.2f last=%.2f", g:sub(1, 8), tostring(e.sSpecies), e.n, e.sum / e.n, e.max, e.last)
+  end
+  table.sort(r)
+  return table.concat(r, " | ")
+end
+local n = 0 for _ in pairs(M.tByGuid) do n = n + 1 end
+return "anim ready, animals=" .. n .. " mode=" .. tostring(nMode) .. " swim=" .. tostring(nSwim)

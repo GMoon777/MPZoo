@@ -1,0 +1,38 @@
+# Game-derived material: never published (decompiled scripts, dumps, binaries)
+lua_extract/
+lua_src/
+tools/*.bin
+tools/*.txt
+mod_test/api_dump.txt
+mod_test/exe_api_names.txt
+mod_test/dev/animals_api_names.txt
+# Third-party tools (Cobra Tools, venv)
+third_party/
+research_notes/
+# Build outputs
+*.dll
+*.exp
+*.lib
+*.obj
+*.ovl
+mod_test/pack/
+bin/
+obj/
+dist/
+__pycache__/
+# Local / private
+mod_test/dev/token.txt
+mod_test/dev/cmd.lua
+mod_test/logs/
+*.log
+mod_test/dev/anim_rec.txt
+
+# Release
+release/
+!mod/pack/MPZoo/Main.ovl
+launcher/app.png
+mod_test/lan_local.json
+reports/
+tools/launch_copy_env.py
+tools/launch_watch.py
+tools/proc_env.py

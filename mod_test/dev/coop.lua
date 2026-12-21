@@ -1,0 +1,994 @@
+-- Co-op prototype, scenery only: sends the local player's committed build actions to the peer
+-- and applies the peer's actions in the running zoo. Loopback TCP, text frames "CMD|a|b|...".
+if MPZ.bCoop then return "coop already started" end
+-- the link functions come from boot.lua (MPZ.N, one library for everything)
+local N = {}
+for k, f in pairs(MPZ.N) do N[k] = f end
+local Vector3, TransformQ, Quaternion = require("Vector3"), require("TransformQ"), require("Quaternion")
+local select, rawget, rawset, getmetatable, pcall, tostring, type, tonumber = select, rawget, rawset, getmetatable, pcall, tostring, type, tonumber
+local function L(s) MPZ.log("COOP " .. tostring(s)) end
+local function f9(x) return string.format("%.9g", x) end
+local function wait(fn) while not fn() do coroutine.yield() end end
+local PL = api.world.GetWorldAPIs().placement
+-- id -> resource name of every placed part; ids up to nBase come from the save and are the same in both games
+local function snapshot() local t, n = {}, 0 for id = 1, 30000 do local s = PL:GetPartResourceName(id) if s then t[id] = s n = id end end return t, n end
+local _, nBase = snapshot()
+local TRF = api.world.GetWorldAPIs().transform
+local tDestroyed = setmetatable({}, { __mode = "k" })
+local tLastRay = {}
+local bRemote = false   -- true while a peer action is being applied (so it is not sent back)
+
+---------------------------------------------------------------- outgoing: record local actions
+local weakK = { __mode = "k" }
+local tHier, tOwner = setmetatable({}, weakK), setmetatable({}, weakK)
+local tWant = { CreateNewPart = true, CloneExistingPart = true, EditExistingPart = true, DestroyExistingPart = true,
+  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true }
+local sLastBlueprint
+local function onCall(rec, name, a1, r1)
+  if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
+  elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
+  elseif name == "CloneExistingPart" then
+    rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1) }
+  elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" }
+  elseif name == "DestroyExistingPart" then rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
+  elseif name == "DestroyExistingParts" then
+    local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
+    if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) end
+    else rec.tDel[#rec.tDel + 1] = "?" .. tostring(ids) end
+  elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
+  elseif name == "StartEditingPart_Scenery" then
+    local p = rec.tPending[a1]
+    if p and r1 ~= nil then p.obj = r1 rec.tObjs[#rec.tObjs + 1] = p end
+  end
+end
+-- The metatables of the game's change-list objects are wrapped once for the whole run of the game. The wrappers call
+-- the functions in MPZ.tCoopCb, which every (re)installation of this file replaces: wrappers must never stack, a second
+-- layer left the paths of the two games different after a restart of the session (21/12/2026).
+MPZ.tCoopCb = MPZ.tCoopCb or {}
+local C = MPZ.tCoopCb
+local sMark = "MPZ_COOP_HOOK"
+C.chunk = function(self, comp, id, bClone)
+  local rec = tHier[self]
+  if rec and not bRemote then
+    local ok, err = pcall(function()
+      local v = TRF:CalculateWorldPosition(id)
+      rec.tChunks[#rec.tChunks + 1] = { comp = comp, sPos = f9(v:GetX()) .. "," .. f9(v:GetY()) .. "," .. f9(v:GetZ()), bClone = bClone }
+      local cm = getmetatable(comp)
+      if type(cm) == "table" and not rawget(cm, sMark) then
+        rawset(cm, sMark, true)
+        local d = rawget(cm, "Destroy")
+        L("composite Destroy hook -> " .. type(d))
+        if type(d) == "function" then rawset(cm, "Destroy", function(c, ...) if C.destroyed then C.destroyed(c) end return d(c, ...) end) end
+      end
+    end)
+    if not ok then L("chunk record error " .. tostring(err)) end
+  end
+end
+C.destroyed = function(c) tDestroyed[c] = true end
+C.remVol = function(self, id)
+  local rec = tHier[self]
+  if rec and not bRemote then
+    if tLastRay.nVol == id and tLastRay.sHit then rec.tVolDel[#rec.tVolDel + 1] = tLastRay.sHit
+    else L("NOT SENT: removal of volume " .. tostring(id) .. ", no cursor hit known for it") end
+  end
+end
+C.after = function(self, name, a1, r1)
+  local rec = tHier[self]
+  if rec then local ok, err = pcall(onCall, rec, name, a1, r1) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
+end
+C.bcl = function(self, b) local rec = tHier[self] if rec then rec.bcl = b end end
+local function patch(h)
+  local mt = getmetatable(h)
+  if type(mt) ~= "table" or rawget(mt, sMark) then return end
+  rawset(mt, sMark, true)
+  -- path demolition: chunks are added to a composite that is then destroyed; whole-volume removal goes through RemoveVolume
+  local fChunk = rawget(mt, "AddVolumeChunkToCompositeObject")
+  if type(fChunk) == "function" then
+    rawset(mt, "AddVolumeChunkToCompositeObject", function(self, comp, id, bClone, ...)
+      if C.chunk then C.chunk(self, comp, id, bClone) end
+      return fChunk(self, comp, id, bClone, ...)
+    end)
+  end
+  local fRem = rawget(mt, "RemoveVolume")
+  if type(fRem) == "function" then
+    rawset(mt, "RemoveVolume", function(self, id, ...)
+      if C.remVol then C.remVol(self, id) end
+      return fRem(self, id, ...)
+    end)
+  end
+  for name in pairs(tWant) do
+    local fn = rawget(mt, name)
+    if type(fn) == "function" then
+      local function after(self, a1, ...)
+        if C.after then C.after(self, name, a1, (...)) end
+        return ...
+      end
+      rawset(mt, name, function(self, a1, ...) return after(self, a1, fn(self, a1, ...)) end)
+    end
+  end
+  local g = rawget(mt, "GetHabitatBoundaryChangeList")
+  if type(g) == "function" then
+    rawset(mt, "GetHabitatBoundaryChangeList", function(self, ...)
+      local b = g(self, ...)
+      if C.bcl then C.bcl(self, b) end
+      return b
+    end)
+  end
+end
+local ed = api.world.GetWorldAPIs().editors
+local prevCreate = ed.CreateUndoOperationsHierarchy
+rawset(ed, "CreateUndoOperationsHierarchy", function(self, ...)
+  local h = prevCreate(self, ...)
+  tHier[h] = nil local okP, eP = pcall(function() patch(h) tHier[h] = { tPending = {}, tObjs = {}, tDel = {}, tDelName = {}, tOutlines = {}, tChunks = {}, tVolDel = {}, tSplines = {}, tTerOps = {} } end) if not okP then L("patch error " .. tostring(eP)) end
+  return h
+end)
+-- value <-> text for flat tables and scalars (no '|', ';', ',' or '=' expected in game identifiers)
+local function enc(v)
+  local t = type(v)
+  if t == "string" then return "s" .. v elseif t == "boolean" then return v and "b1" or "b0"
+  elseif t == "number" then return (math.type(v) == "integer" and "i" or "n") .. f9(v) elseif t == "nil" then return "z"
+  elseif t == "vector3" then return "v" .. f9(v:GetX()) .. "," .. f9(v:GetY()) .. "," .. f9(v:GetZ())
+  elseif t == "table" then
+    local r = {} for k, x in pairs(v) do r[#r + 1] = tostring(k) .. "=" .. enc(x) end
+    table.sort(r) return "t" .. table.concat(r, ";")
+  end
+  return "u" .. tostring(v)
+end
+local function dec(s)
+  local c, r = s:sub(1, 1), s:sub(2)
+  if c == "s" then return r elseif c == "b" then return r == "1" elseif c == "i" then return math.tointeger(tonumber(r)) or tonumber(r)
+  elseif c == "v" then local x, y, z = r:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z))
+  elseif c == "n" then return tonumber(r) elseif c == "t" then
+    local t = {} for k, x in r:gmatch("([^=;]+)=([^;]*)") do t[k] = dec(x) end return t
+  end
+  return nil
+end
+local function v3(v) return f9(v:GetX()) .. "," .. f9(v:GetY()) .. "," .. f9(v:GetZ()) end
+local function encList(n, ...) local r = {} for i = 1, n do r[i] = enc((select(i, ...))) end return table.concat(r, "~") end
+local vol = api.world.GetWorldAPIs().volumes
+local tSpline = setmetatable({}, weakK)   -- spline move object -> record
+local tVolPrev = {}
+local function wrapVol(name, fn)
+  local prev = vol[name]
+  if type(prev) ~= "function" then return end
+  tVolPrev[name] = prev
+  rawset(vol, name, function(self, ...)
+    if not bRemote then local ok, err = pcall(fn, ...) if not ok then L("vol record error " .. name .. " " .. tostring(err)) end end
+    return prev(self, ...)
+  end)
+end
+do
+  local prev = vol.CreateMoveObjectForVolumeSpline
+  tVolPrev.CreateMoveObjectForVolumeSpline = prev
+  rawset(vol, "CreateMoveObjectForVolumeSpline", function(self, hier, tr, ...)
+    local mo = prev(self, hier, tr, ...)
+    local sFl = encList(select("#", ...), ...)
+    if not bRemote then local okR, errR = pcall(function()
+      local rec = tHier[hier]
+      L("spline created rec=" .. tostring(rec ~= nil) .. " mo=" .. tostring(mo))
+      if rec and mo ~= nil then
+        local sp = { obj = mo, sStart = v3(tr:GetPos()), sFlags = sFl, tCps = {} }
+        tSpline[mo] = sp
+        rec.tSplines[#rec.tSplines + 1] = sp
+      end
+    end) if not okR then L("spline record error " .. tostring(errR)) end end
+    return mo
+  end)
+end
+wrapVol("SetSplinePathData", function(mo, ...) local sp = tSpline[mo] if sp then sp.sData = encList(select("#", ...), ...) end end)
+wrapVol("SetSplineBorderData", function(mo, ...) local sp = tSpline[mo] if sp then sp.sBorder = encList(select("#", ...), ...) end end)
+wrapVol("SetSplineBuildingOptions", function(mo, ...) local sp = tSpline[mo] if sp then sp.sOpts = encList(select("#", ...), ...) end end)
+wrapVol("SetSplineControlPoint", function(mo, v) local sp = tSpline[mo] if sp then sp.tCps[#sp.tCps + 1] = v3(v) end end)
+-- deep value <-> text for nested tables (volume outlines): no '|' in the result
+local function ser(v, d)
+  local t = type(v)
+  if t == "string" then local x = v:gsub("|", "\1") return "s" .. #x .. ":" .. x
+  elseif t == "boolean" then return v and "b1" or "b0"
+  elseif t == "number" then return (math.type(v) == "integer" and "i" or "n") .. f9(v) .. ";"
+  elseif t == "vector3" then return "v" .. f9(v:GetX()) .. "," .. f9(v:GetY()) .. "," .. f9(v:GetZ()) .. ";"
+  elseif t == "vector2" then return "w" .. f9(v:GetX()) .. "," .. f9(v:GetY()) .. ";"
+  elseif t == "table" and (d or 0) < 8 then
+    local r, n = {}, 0
+    for k, x in pairs(v) do n = n + 1 r[#r + 1] = ser(k, (d or 0) + 1) .. ser(x, (d or 0) + 1) end
+    return "t" .. n .. ":" .. table.concat(r)
+  end
+  return "z" .. (t == "nil" and "" or t) .. ";"
+end
+local Vector2ok, Vector2 = pcall(require, "Vector2")
+local function deser(s, i)
+  local c = s:sub(i, i)
+  if c == "s" then local j = s:find(":", i, true) local n = tonumber(s:sub(i + 1, j - 1)) return (s:sub(j + 1, j + n):gsub("\1", "|")), j + n + 1
+  elseif c == "b" then return s:sub(i + 1, i + 1) == "1", i + 2 end
+  local j = s:find("[;:]", i)
+  local body = s:sub(i + 1, j - 1)
+  if c == "i" then return math.tointeger(tonumber(body)) or tonumber(body), j + 1
+  elseif c == "n" then return tonumber(body), j + 1
+  elseif c == "v" then local x, y, z = body:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)), j + 1
+  elseif c == "w" then local x, y = body:match("([^,]+),([^,]+)") return (Vector2ok and Vector2:new(tonumber(x), tonumber(y)) or nil), j + 1
+  elseif c == "t" then
+    local t, k, x = {}, nil, nil
+    i = j + 1
+    for _ = 1, tonumber(body) do k, i = deser(s, i) x, i = deser(s, i) if k ~= nil then t[k] = x end end
+    return t, i
+  end
+  return nil, j + 1
+end
+MPZ.CoopSer = { ser = ser, deser = deser }
+-- shape / free-drawn paths: volumes:CreateMoveObjectForVolumeOutline(composite, hierarchy, tOutline, nClip, nGrounded, bSticks)
+do
+  local prev = vol.CreateMoveObjectForVolumeOutline
+  L("CreateMoveObjectForVolumeOutline is a " .. type(prev))
+  tVolPrev.CreateMoveObjectForVolumeOutline = prev
+  if type(prev) == "function" then rawset(vol, "CreateMoveObjectForVolumeOutline", function(self, comp, hier, tOutline, nClip, nGround, ...)
+    local mo = prev(self, comp, hier, tOutline, nClip, nGround, ...)
+    if not bRemote then local okR, errR = pcall(function()
+      local rec = tHier[hier]
+      L("outline created rec=" .. tostring(rec ~= nil) .. " mo=" .. tostring(mo) .. " type=" .. tostring(type(tOutline) == "table" and tOutline.sOutlineType))
+      if rec then
+        local o = { mo = mo, comp = comp, sOutline = ser(tOutline), nClip = nClip, nGround = nGround }
+        tSpline[mo or comp] = o
+        rec.tOutlines[#rec.tOutlines + 1] = o
+      end
+    end) if not okR then L("outline record error " .. tostring(errR)) end end
+    return mo
+  end) end
+end
+do
+  local prev = vol.Raycast
+  tVolPrev.Raycast = prev
+  if type(prev) == "function" then rawset(vol, "Raycast", function(self, vS, vD, ...)
+    local nDist, nVol, nEdge = prev(self, vS, vD, ...)
+    if not bRemote and nDist and nVol then pcall(function() tLastRay.nVol = nVol tLastRay.sHit = v3(vS + vD * nDist) end) end
+    return nDist, nVol, nEdge
+  end) end
+end
+wrapVol("SetStampInfoOnMoveObject", function(mo, a, b, c) local o = tSpline[mo] if o then o.sStamp = f9(a) .. "," .. f9(b) .. "," .. f9(c) end end)
+wrapVol("ClearSplineControlPoint", function(mo) local sp = tSpline[mo] if sp then sp.tCps[#sp.tCps] = nil end end)
+-- terrain brushes: gameterrain:Add...ToChangeList(changeList, ...) on a terrain hierarchy's change list
+local gt = api.world.GetWorldAPIs().gameterrain
+local tTer = setmetatable({}, weakK)      -- change list / preview token -> { sFlags, tOps }
+local tGtPrev, sLastTerFlags = {}, ""
+local function wrapTerrainAdd(name)
+  local prev = gt[name]
+  tGtPrev[name] = prev
+  rawset(gt, name, function(self, cl, ...)
+    if not bRemote and cl ~= nil then
+      local sArgs = encList(select("#", ...), ...)
+      local rec = tHier[cl] or tOwner[cl]
+      if rec then rec.sTerFlags = sLastTerFlags rec.tTerOps[#rec.tTerOps + 1] = name .. "|" .. sArgs .. "|" .. (tHier[cl] and "h" or "c")
+      else L("terrain op on unknown list " .. name) end
+    end
+    return prev(self, cl, ...)
+  end)
+end
+-- pairs() only shows the functions of an API table that were already used once (seen 21/12/2026: the brushes were not
+-- wrapped and no terrain stroke was sent), so the brushes are named here; the ones this game does not have are skipped.
+local tBrushes = {
+  "AddAttractBrushToChangeList", "AddAttractBrushWithLakeSupportToChangeList", "AddAutoPaintToChangeList",
+  "AddAutoPaintVoxelColoursToChangeList", "AddBuildingAudioToChangeList", "AddChildrenToChangeList",
+  "AddCloseLakePinchPointToChangeList", "AddCloseTrivialLakePinchPointToChangeList", "AddCompoundAutoPaintToChangeList",
+  "AddCurlBrushToChangeList", "AddCurlBrushWithLakeSupportToChangeList", "AddDrawWithTestBrushToChangeList",
+  "AddErodeBrushToChangeList", "AddExpandLakeBrushToChangeList", "AddFlattenToChangeList",
+  "AddGradientConstrainedBrushToChangeList", "AddGradientConstrainedModifiersToChangeList",
+  "AddGradientConstrainedPaintToChangeList", "AddLakeRemoveToChangeList", "AddLowerToPlaneToChangeList",
+  "AddLowerToPlaneWithLakeSupportToChangeList", "AddMaskedBrushToChangeList",
+  "AddMaskedBrushWithLakeSupportToChangeList", "AddNoisyBrushToChangeList", "AddNoisyBrushWithLakeSupportToChangeList",
+  "AddOpenLakeJoinToChangeList", "AddPaintVoxelColoursToChangeList", "AddPaintVoxelColoursTowardsDataToChangeList",
+  "AddPaintVoxelModifiersToChangeList", "AddPinchBrushToChangeList", "AddPlaneFlattenToChangeList",
+  "AddPlaneFlattenWithLakeSupportToChangeList", "AddPushPullToChangeList", "AddPushPullWithLakeSupportToChangeList",
+  "AddRaiseToPlaneToChangeList", "AddRemoveCapsuleToChangeList", "AddRemoveSphereToChangeList",
+  "AddRemoveTestHullToChangeList", "AddRoughenToChangeList", "AddRoughenWithLakeSupportToChangeList",
+  "AddSharpenBrushToChangeList", "AddSharpenBrushWithLakeSupportToChangeList", "AddShrinkLakeBrushToChangeList",
+  "AddSkirtRevealFillToChangeList", "AddSkirtRevealToChangeList", "AddSmoothBrushToChangeList",
+  "AddSmoothBrushWithLakeSupportToChangeList", "AddSmoothLakeBrushToChangeList", "AddSmoothToChangeList",
+  "AddSmoothVoxelColoursToChangeList", "AddSmoothWithLakeSupportToChangeList", "AddSplineAudioToChangeList",
+  "AddTerraceToChangeList", "AddTerraceWithLakeSupportToChangeList", "AddTransportRideStationAudioToChangeList",
+  "AddTriPlanarAutoPaintToChangeList",
+}
+local nBrushes = 0
+for _, name in ipairs(tBrushes) do
+  local ok, f = pcall(function() return gt[name] end)
+  if ok and type(f) == "function" then wrapTerrainAdd(name) nBrushes = nBrushes + 1 end
+end
+L("terrain brushes wrapped: " .. nBrushes)
+do
+  local prev = gt.SetTerrainEditOpCollisionFlags
+  tGtPrev.SetTerrainEditOpCollisionFlags = prev
+  rawset(gt, "SetTerrainEditOpCollisionFlags", function(self, op, ...)
+    if not bRemote then sLastTerFlags = encList(select("#", ...), ...) end
+    return prev(self, op, ...)
+  end)
+end
+local prevCreateTer = ed.CreateTerrainUndoOperationsHierarchy
+rawset(ed, "CreateTerrainUndoOperationsHierarchy", function(self, ...)
+  local h = prevCreateTer(self, ...)
+  if not bRemote then tHier[h] = nil local okP, eP = pcall(function() patch(h) tHier[h] = { tPending = {}, tObjs = {}, tDel = {}, tDelName = {}, tOutlines = {}, tChunks = {}, tVolDel = {}, tSplines = {}, tTerOps = {} } end) if not okP then L("patch error " .. tostring(eP)) end end
+  return h
+end)
+local function xform(o)
+  local p, q = o:GetPosition(), o:GetQuaternion()
+  local f, u = q:GetF(), q:GetU()
+  return table.concat({ f9(p:GetX()), f9(p:GetY()), f9(p:GetZ()), f9(f:GetX()), f9(f:GetY()), f9(f:GetZ()),
+    f9(u:GetX()), f9(u:GetY()), f9(u:GetZ()), f9(o.GetScale and o:GetScale() or 1) }, "|")
+end
+-- part ids differ between the two games for parts built after loading: tPeerId[my id] = the peer's id
+local tPeerId = {}
+local tStats = { nSent = 0, nRecv = 0, nOk = 0, nRefused = 0, nError = 0 }
+local function pid(id) return tostring(tPeerId[id] or id) end
+local function known(id) return type(id) == "number" and (tPeerId[id] ~= nil or id <= nBase) end
+local tBpMine, tBpTheirs = {}, {}   -- new parts of each blueprint placed here / reported by the peer, oldest first
+local function matchBlueprints()
+  while #tBpMine > 0 and #tBpTheirs > 0 do
+    local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
+    local g, r, nSkip = {}, {}, 0
+    for id, sName in pairs(theirs) do g[sName] = g[sName] or { m = {}, t = {} } table.insert(g[sName].t, id) end
+    for id, sName in pairs(mine) do g[sName] = g[sName] or { m = {}, t = {} } table.insert(g[sName].m, id) end
+    for sName, x in pairs(g) do
+      table.sort(x.m) table.sort(x.t)
+      if #x.m == #x.t then for i, id in ipairs(x.m) do tPeerId[id] = x.t[i] r[#r + 1] = x.t[i] .. ":" .. id end
+      else nSkip = nSkip + #x.m end
+    end
+    L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip)
+    if #r > 0 then N.send("IDMAP|" .. table.concat(r, ",")) end
+  end
+end
+local function out(s)
+  if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
+  tStats.nSent = tStats.nSent + 1
+  L("send " .. s .. " -> " .. tostring(N.send(s)))
+end
+local undo = api.undo
+local fnAfterCommit
+local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo.CommitPreview, undo.Undo, undo.Redo
+local function afterPreview(cl, wt, pt, ...)
+  local rec = tOwner[cl] if rec and pt ~= nil then tOwner[pt] = rec end
+  local ter = tTer[cl] if ter and pt ~= nil then tTer[pt] = ter end
+  return wt, pt, ...
+end
+-- The game allows one preview at a time, and an open tool keeps its preview for as long as it is open.
+-- To apply a peer action meanwhile, the local preview is cancelled (the tool keeps its token), the action is
+-- applied, then the same change list is previewed again and the tool's token is mapped to the new one.
+local tAlias = setmetatable({}, weakK)   -- token the game holds -> slot { cl, ptReal }
+local tLoc, bSusp = nil, false
+local tUndoPrev = {}
+for _, k in ipairs({ "CancelPreview", "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons", "IsPreviewingChangeList" }) do tUndoPrev[k] = undo[k] end
+rawset(undo, "PreviewChangeList", function(cl, ...)
+  if bRemote then return prevPreview(cl, ...) end
+  if bSusp then return nil, nil end   -- same answer as when the undo system is busy: the game tries again next frame
+  local wt, pt = prevPreview(cl, ...)
+  if pt ~= nil then tLoc = { cl = cl, ptReal = pt } tAlias[pt] = tLoc end
+  return afterPreview(cl, wt, pt)
+end)
+rawset(undo, "CancelPreview", function(pt, ...)
+  local sl = not bRemote and tAlias[pt]
+  if not sl then return tUndoPrev.CancelPreview(pt, ...) end
+  tAlias[pt] = nil
+  if tLoc == sl then tLoc = nil end
+  if sl.ptReal then return tUndoPrev.CancelPreview(sl.ptReal, ...) end
+  sl.bDropped = true
+  return sl.wtDone   -- already cancelled by the suspension
+end)
+for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons" }) do
+  rawset(undo, k, function(pt, ...)
+    local sl = not bRemote and tAlias[pt]
+    if not sl then return tUndoPrev[k](pt, ...) end
+    if not sl.ptReal then return nil end   -- suspended: "not known yet"
+    return tUndoPrev[k](sl.ptReal, ...)
+  end)
+end
+rawset(undo, "IsPreviewingChangeList", function(...)
+  if bRemote then return tUndoPrev.IsPreviewingChangeList(...) end
+  return bSusp or tUndoPrev.IsPreviewingChangeList(...)
+end)
+-- called by a peer-action handler before it previews: takes the preview away from the local tool
+local function acquire()
+  bSusp = true
+  local sl = tLoc
+  if sl and sl.ptReal then
+    sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
+    sl.ptReal = nil
+    tStats.nSusp = (tStats.nSusp or 0) + 1
+    wait(function() return api.undo.IsOperationComplete(sl.wtDone) end)
+  end
+  wait(function() return not tUndoPrev.IsPreviewingChangeList() end)
+end
+-- called when the handler is over: gives the local tool its preview back
+local function release()
+  if not bSusp then return end
+  local sl = tLoc
+  if sl and not sl.ptReal and not sl.bDropped then
+    local wt, pt = prevPreview(sl.cl)
+    local n = 0
+    while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
+    if pt ~= nil and tLoc == sl then
+      sl.ptReal = pt
+      if sl.bCommit then
+        L("commit asked during a suspension: done now")
+        prevCommit(pt)
+        if tLoc == sl then tLoc = nil end
+      end
+    elseif pt ~= nil then tUndoPrev.CancelPreview(pt)
+    else L("could not restore the local preview") end
+  end
+  bSusp = false
+end
+rawset(undo, "CommitPreview", function(pt, ...)
+  if not bRemote then
+    local ok, err = pcall(function()
+      local rec = tOwner[pt]
+      if not rec then L("commit of unknown change list") return end
+      for _, op in ipairs(rec.tTerOps) do out("TERRAIN|" .. tostring(rec.sTerFlags) .. "|" .. op) end
+      if #rec.tTerOps > 0 then return end
+      if rec.bcl then
+        local ok, err = pcall(function()
+          local b = rec.bcl
+          local function data(o)
+            local t = {}
+            for k, v in pairs(o:GetAllData()) do
+              local ty = type(v)
+              if ty == "number" or ty == "string" or ty == "boolean" or ty == "vector3" then t[k] = v
+              elseif k == "oStartControlPost" or k == "oEndControlPost" then t["id" .. k] = v:GetAllData().nEntityID end
+            end
+            return enc(t)
+          end
+          local function list(g, f) local r = {} for _, o in pairs(b[g](b) or {}) do r[#r + 1] = f(o) end return table.concat(r, "~") end
+          local function id(o) return enc(o:GetAllData().nEntityID) end
+          -- removed objects carry committed ids now; added ones only get theirs once the commit has completed
+          local sRemPosts, sRemPanels = list("GetRemovedControlPosts", id), list("GetRemovedPanels", id)
+          local tP, tQ = {}, {}
+          for _, o in pairs(b:GetAddedControlPosts() or {}) do tP[#tP + 1] = o end
+          for _, o in pairs(b:GetAddedPanels() or {}) do tQ[#tQ + 1] = o end
+          if #tP + #tQ > 0 or sRemPosts .. sRemPanels ~= "" then
+            fnAfterCommit = function()
+              local r1, r2 = {}, {}
+              for i, o in ipairs(tP) do r1[i] = data(o) end
+              for i, o in ipairs(tQ) do r2[i] = data(o) end
+              out("BARRIER|" .. table.concat(r1, "~") .. "|" .. table.concat(r2, "~") .. "|" .. sRemPosts .. "|" .. sRemPanels)
+            end
+          end
+        end)
+        if not ok then L("barrier send error " .. tostring(err)) end
+      end
+      L("commit objs=" .. #rec.tObjs .. " del=" .. #rec.tDel .. " splines=" .. #rec.tSplines .. " bp=" .. tostring(rec.tBlueprint ~= nil))
+      for _, p in ipairs(rec.tObjs) do
+        local id = p.obj:GetPlacementPartID()
+        if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj))
+        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj))
+        else L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
+      end
+      if #rec.tChunks > 0 then
+        local t, nMoved = {}, 0
+        for _, c in ipairs(rec.tChunks) do if tDestroyed[c.comp] then t[#t + 1] = c.sPos else nMoved = nMoved + 1 end end
+        if #t > 0 then out("DELCHUNK|" .. table.concat(t, ";")) end
+        if nMoved > 0 then L("NOT SENT: move of " .. nMoved .. " path chunk(s)") end
+      end
+      for _, sHit in ipairs(rec.tVolDel) do out("DELVOL|" .. sHit) end
+      for _, o in ipairs(rec.tOutlines) do
+        local okX, sX = pcall(xform, o.mo or o.comp)
+        local okC, sC = pcall(xform, o.comp)
+        L("outline commit mo=" .. tostring(okX and sX) .. " comp=" .. tostring(okC and sC))
+        out("OUTLINE|" .. o.sOutline .. "|" .. tostring(o.nClip) .. "|" .. tostring(o.nGround) .. "|" .. tostring(o.sStamp) .. "|" .. (okX and sX or sC))
+      end
+      for _, sp in ipairs(rec.tSplines) do
+        out("PATH|" .. sp.sStart .. "|" .. v3(sp.obj:GetPosition()) .. "|" .. sp.sFlags .. "|" .. tostring(sp.sData) .. "|" .. tostring(sp.sOpts)
+          .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder))
+      end
+      if rec.tBlueprint then
+        out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj))
+        local before, prevAfter = snapshot(), fnAfterCommit
+        fnAfterCommit = function()
+          if prevAfter then prevAfter() end
+          local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
+          tBpMine[#tBpMine + 1] = new
+          matchBlueprints()
+        end
+      end
+      if #rec.tDel > 0 then
+        local t, nLost = {}, 0
+        for _, id in ipairs(rec.tDel) do
+          if known(id) then t[#t + 1] = pid(id) .. "~" .. tostring(rec.tDelName[id] or "") else nLost = nLost + 1 end
+        end
+        if nLost > 0 then L("NOT SENT: delete of " .. nLost .. " part(s), the peer's ids for them are unknown") end
+        if #t > 0 then out("DELETE|" .. table.concat(t, ",")) end
+      end
+    end)
+    if not ok then L("commit error " .. tostring(err)) end
+  end
+  local fn = fnAfterCommit
+  fnAfterCommit = nil
+  local sl = not bRemote and tAlias[pt]
+  if sl then
+    tAlias[pt] = nil
+    if sl.ptReal then pt = sl.ptReal if tLoc == sl then tLoc = nil end
+    else sl.bCommit = true if not fn then return sl.wtDone end pt = nil end
+  end
+  if not fn then return prevCommit(pt, ...) end
+  local wt = pt ~= nil and prevCommit(pt, ...) or sl.wtDone
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() then return end end
+    api.task.YieldFrame()
+    local ok, err = pcall(fn) if not ok then L("deferred send error " .. tostring(err)) end
+  end)
+  return wt
+end)
+local ws = api.world.GetWorldAPIs().worldserialisation
+local prevLoadBp = ws.LoadBlueprintFromFile
+rawset(ws, "LoadBlueprintFromFile", function(self, sPath, ...)
+  if not bRemote then sLastBlueprint = sPath end
+  return prevLoadBp(self, sPath, ...)
+end)
+rawset(undo, "Undo", function(...) if not bRemote then out("UNDO") end return prevUndo(...) end)
+rawset(undo, "Redo", function(...) if not bRemote then out("REDO") end return prevRedo(...) end)
+
+---------------------------------------------------------------- incoming: apply peer actions
+local function setXform(obj, a, i)
+  local n = function(k) return tonumber(a[i + k]) end
+  local vPos = Vector3:new(n(0), n(1), n(2))
+  local q = Quaternion.FromFU(Vector3:new(n(3), n(4), n(5)), Vector3:new(n(6), n(7), n(8)))
+  obj:SetTransform(TransformQ.FromOrPos(q, vPos), {})
+  local s = n(9)
+  if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
+  return vPos
+end
+local function commit(clh, vPos)
+  if vPos then clh:SetCashPos(vPos) end
+  acquire()
+  local cl = clh:GetFullUndoChangeList()
+  local wt, pt = prevPreview(cl)
+  while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  local b, nWait = api.undo.CanCommitPreview(pt), 0
+  while b == nil and nWait < 300 do coroutine.yield() nWait = nWait + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return false
+  end
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint({})
+  return true
+end
+local function newHier() return prevCreate(ed) end   -- unrecorded hierarchy
+local H = {}
+MPZ.Coop = { H = H, N = N, tPeerId = tPeerId, tStats = tStats, nBase = nBase }
+MPZ.tTasks = MPZ.tTasks or {}
+-- PLACE|peerId|name|px|py|pz|fx|fy|fz|ux|uy|uz|scale
+H.PLACE = function(a)
+  local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
+  local c = clh:CreateNewPart(a[3], tok)
+  wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+  local obj = clh:StartEditingPart_Scenery(c)
+  local vPos = setXform(obj, a, 4)
+  local id = obj:GetPlacementPartID()
+  local bOk = commit(clh, vPos)
+  if bOk then tPeerId[id] = tonumber(a[2]) end
+  return (bOk and "OK" or "REFUSED") .. "|PLACE|" .. a[2] .. "|" .. tostring(id)
+end
+-- MOVE|localId|px|...|scale
+-- a part that does not exist here must never reach the game: DestroyExistingPart on a missing id crashed it (20/12/2026)
+local placementAPI = api.world.GetWorldAPIs().placement
+local function exists(id) return id ~= nil and placementAPI:GetPartResourceName(id) ~= nil end
+MPZ.Coop.Exists = exists
+H.MOVE = function(a)
+  if not exists(tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
+  local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
+  local c = clh:EditExistingPart(tonumber(a[2]), 0, tok)
+  wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+  local obj = clh:StartEditingPart_Scenery(c)
+  local vPos = setXform(obj, a, 3)
+  return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
+end
+-- DELETE|id,id,...
+H.DELETE = function(a)
+  local clh = newHier()
+  local comp = clh:CreateCompositeObject({})
+  local t = {}
+  local ids = {}
+  for s in a[2]:gmatch("[^,]+") do
+    local sId, sName = s:match("^([^~]+)~?(.*)$")
+    local id = tonumber(sId)
+    if not exists(id) then return "REFUSED|DELETE|" .. sId .. "|missing " .. sId end
+    if sName ~= "" and placementAPI:GetPartResourceName(id) ~= sName then return "REFUSED|DELETE|" .. sId .. "|is " .. tostring(placementAPI:GetPartResourceName(id)) .. " here, not " .. sName end
+    ids[#ids + 1] = id
+  end
+  for _, id in ipairs(ids) do t[#t + 1] = clh:DestroyExistingPart(id) end
+  local e = clh:StartEditingParts_Scenery(t)
+  clh:AddPartsToCompositeObject(comp, e)
+  local obb = comp:GetOBB()
+  local vPos = obb and obb:Pos() or nil
+  comp:Destroy()
+  return (commit(clh, vPos) and "OK" or "REFUSED") .. "|DELETE|" .. a[2]
+end
+-- BLUEPRINT|file|px|...|scale  (game-provided blueprint files only)
+H.BLUEPRINT = function(a)
+  if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
+  local tBefore = snapshot()
+  local clh = newHier()
+  clh:SetPerformTerrainModificationsModifyVolumes(false)
+  wait(function() return clh:IsLoadedBlueprintReadyForEditing() end)
+  local comp = clh:CreateCompositeObject({})
+  clh:AddBlueprintToCompositeObject(comp)
+  comp:DecayCompositeAlignmentType(comp.CompositeAlignmentType_ItemAligned)
+  if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
+  comp:SetCompositeOriginToOBBCentre()
+  comp:AlignCompositeRotation()
+  local vPos = setXform(comp, a, 3)
+  clh:SetCashPos(vPos)
+  local puppets = api.world.GetWorldAPIs().scenery_puppets
+  acquire()
+  local cl = clh:GetFullUndoChangeList()
+  local wt, pt = prevPreview(cl)
+  while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  local bApprox
+  for i = 1, 300 do
+    wait(function() return not puppets:HasPartsRequiringUpdate() end)
+    bApprox = api.undo.CanCommitPreviewApprox(pt)
+    if bApprox ~= nil then clh:SetCanCommitResultModifyVolumes(bApprox) end
+    if bApprox then break end
+    coroutine.yield()
+  end
+  clh:BeginVolumeModificationsBlock()
+  clh:SetPerformTerrainModificationsModifyVolumes(true)
+  clh:EndVolumeModificationsBlock()
+  local b, n = api.undo.CanCommitPreview(pt), 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return "REFUSED|BLUEPRINT|approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
+  end
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
+  local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[#r + 1] = id .. "~" .. sName end end
+  return "OK|BLUEPRINT|" .. table.concat(r, ",")
+end
+-- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
+H.IDMAP = function(a)
+  local n = 0
+  for mine, theirs in a[2]:gmatch("(%d+):(%d+)") do tPeerId[tonumber(mine)] = tonumber(theirs) n = n + 1 end
+  return "OK|IDMAP|" .. n
+end
+local function pv(s) local x, y, z = s:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)) end
+local function decList(s) local r, n = {}, 0 for part in (s .. "~"):gmatch("(.-)~") do n = n + 1 r[n] = dec(part) end return r, n end
+-- preview + commit for hierarchies that modify volumes (paths, blueprints): the Lua side must feed the approx result back
+local function commitVol(clh, tCheckpoint)
+  local puppets = api.world.GetWorldAPIs().scenery_puppets
+  acquire()
+  local cl = clh:GetFullUndoChangeList()
+  local wt, pt = prevPreview(cl)
+  while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  local bApprox
+  for i = 1, 300 do
+    wait(function() return not puppets:HasPartsRequiringUpdate() end)
+    bApprox = api.undo.CanCommitPreviewApprox(pt)
+    if bApprox ~= nil then clh:SetCanCommitResultModifyVolumes(bApprox) end
+    if bApprox then break end
+    coroutine.yield()
+  end
+  clh:BeginVolumeModificationsBlock()
+  clh:SetPerformTerrainModificationsModifyVolumes(true)
+  clh:EndVolumeModificationsBlock()
+  local b, n = api.undo.CanCommitPreview(pt), 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return false, "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
+  end
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint(tCheckpoint or {})
+  return true
+end
+-- PATH|start|end|flags|pathdata|options|controlpoints|border
+H.PATH = function(a)
+  local vStart, vEnd = pv(a[2]), pv(a[3])
+  local fl = decList(a[4])
+  local clh = newHier()
+  clh:BeginVolumeModificationsBlock()
+  local mo = tVolPrev.CreateMoveObjectForVolumeSpline(vol, clh, TransformQ.FromOrPos(Quaternion.Identity, vStart), fl[1], fl[2], fl[3], fl[4])
+  clh:SetPerformTerrainModificationsModifyVolumes(false)
+  clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
+  local d = decList(a[5])
+  tVolPrev.SetSplinePathData(vol, mo, d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8])
+  if a[8] and a[8] ~= "nil" and tVolPrev.SetSplineBorderData then
+    local b = decList(a[8])
+    tVolPrev.SetSplineBorderData(vol, mo, b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8])
+  end
+  if a[6] ~= "nil" then
+    local o = decList(a[6])
+    tVolPrev.SetSplineBuildingOptions(vol, mo, o[1], o[2], o[3], o[4], o[5], o[6])
+  end
+  for cp in (a[7] or ""):gmatch("[^;]+") do
+    mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, pv(cp)), {})
+    tVolPrev.SetSplineControlPoint(vol, mo, pv(cp))
+  end
+  mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, vEnd), {})
+  clh:EndVolumeModificationsBlock()
+  clh:SetCashPos(vEnd)
+  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
+  return (ok and "OK" or "REFUSED") .. "|PATH|" .. tostring(why)
+end
+-- path chunk entities and volume ids differ between the games: both are found again from a position
+local SPA, PIH = api.world.GetWorldAPIs().spatial, api.world.GetWorldAPIs().PlayerInteractionHandler
+local function chunkAt(v)
+  local best, bestD
+  for _, id in ipairs(SPA:CylinderQuery(v:PlusY(-1), v:PlusY(2), 0.6, SPA.Flag_Path, 0, 32) or {}) do
+    local e = id
+    for _ = 1, 6 do
+      local okC, b = pcall(function() return vol:IsEditableChunk(e) end)
+      if okC and b then break end
+      local okP, par = pcall(function() if PIH:HasParentEntityID(e) then return PIH:GetParentID(e) end return TRF:GetParent(e) end)
+      if not okP or par == nil or par == e then e = nil break end
+      e = par
+    end
+    if e then local d = (TRF:CalculateWorldPosition(e) - v):Length() if not bestD or d < bestD then best, bestD = e, d end end
+  end
+  return best, bestD
+end
+MPZ.Coop.ChunkAt = chunkAt
+-- DELCHUNK|x,y,z;x,y,z;...  positions of the demolished path chunks
+H.DELCHUNK = function(a)
+  local ids, seen = {}, {}
+  for sPos in a[2]:gmatch("[^;]+") do
+    local id, d = chunkAt(pv(sPos))
+    if not id or d > 0.3 then return "REFUSED|DELCHUNK|no chunk at " .. sPos .. " (nearest " .. tostring(d) .. ")" end
+    if not seen[id] then seen[id] = true ids[#ids + 1] = id end
+  end
+  local clh = newHier()
+  local comp = clh:CreateCompositeObject({})
+  clh:BeginVolumeModificationsBlock()
+  for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, false, false) end
+  clh:EndVolumeModificationsBlock()
+  comp:Destroy()
+  local ok, why = commitVol(clh, {})
+  return (ok and "OK" or "REFUSED") .. "|DELCHUNK|" .. #ids .. "|" .. tostring(why)
+end
+-- DELVOL|x,y,z  point of the path the sender removed whole (right click with a path tool)
+H.DELVOL = function(a)
+  local v = pv(a[2])
+  local nDist, nVol = tVolPrev.Raycast(vol, v:PlusY(3), Vector3:new(0, -1, 0))
+  if not nVol or not vol:IsEditableVolume(nVol) then return "REFUSED|DELVOL|no path under " .. a[2] end
+  local clh = newHier()
+  clh:BeginVolumeModificationsBlock()
+  clh:RemoveVolume(nVol, false)
+  clh:EndVolumeModificationsBlock()
+  local ok, why = commitVol(clh, {})
+  return (ok and "OK" or "REFUSED") .. "|DELVOL|" .. tostring(why)
+end
+-- OUTLINE|outline table|clip priority|grounded request|stamp min,max,init|px|...|scale
+H.OUTLINE = function(a)
+  local tOutline = deser(a[2], 1)
+  local clh = newHier()
+  clh:BeginVolumeModificationsBlock()
+  local comp = clh:CreateCompositeObject({})
+  clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
+  local mo = tVolPrev.CreateMoveObjectForVolumeOutline(vol, comp, clh, tOutline, tonumber(a[3]), tonumber(a[4]), false)
+  if a[5] ~= "nil" and mo ~= nil then
+    local x, y, z = a[5]:match("([^,]+),([^,]+),([^,]+)")
+    tVolPrev.SetStampInfoOnMoveObject(vol, mo, tonumber(x), tonumber(y), tonumber(z))
+  end
+  comp:DecayCompositeAlignmentType(comp.CompositeAlignmentType_Average)
+  comp:SetCompositeOriginToOBBCentre()
+  comp:AlignCompositeRotation()
+  local vPos = setXform(mo or comp, a, 6)
+  clh:EndVolumeModificationsBlock()
+  clh:SetCashPos(vPos)
+  local ok, why = commitVol(clh, {})
+  return (ok and "OK" or "REFUSED") .. "|OUTLINE|" .. tostring(why)
+end
+-- TERRAIN|collisionflags|function|args
+H.TERRAIN = function(a)
+  if not tGtPrev[a[3]] then return "REFUSED|TERRAIN|unknown brush " .. tostring(a[3]) end
+  local h = prevCreateTer(ed)
+  local cl, op = h:GetFullUndoChangeList(), h:GetTerrainEditOperation()
+  gt:SetTerrainEditOpGridRenderingEnabled(op, false)
+  if a[2] ~= "" then
+    local f, n = decList(a[2])
+    tGtPrev.SetTerrainEditOpCollisionFlags(gt, op, table.unpack(f, 1, n))
+  end
+  local p, np = decList(a[4])
+  tGtPrev[a[3]](gt, a[5] == "h" and h or cl, table.unpack(p, 1, np))
+  acquire()
+  local wt, pt = prevPreview(cl)
+  while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  local b, n = api.undo.CanCommitPreview(pt), 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return "REFUSED|TERRAIN|" .. tostring(b)
+  end
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint({})
+  return "OK|TERRAIN"
+end
+-- BARRIER|added posts|added panels|removed post ids|removed panel ids   (ids are the sender's entity ids)
+local hb = api.world.GetWorldAPIs().habitatboundary
+MPZ.Coop.tBoundaryMap = MPZ.Coop.tBoundaryMap or {}
+local tBMap = MPZ.Coop.tBoundaryMap
+local function applyBarrier(a, bLocal)
+  local function existing(id)
+    local bHit, oPanel, oPost = hb:GetBoundaryObjectFromEntity(tBMap[id] or id)
+    if not bHit then error("no boundary object for id " .. tostring(id) .. " -> " .. tostring(tBMap[id])) end
+    return oPost or oPanel
+  end
+  local h = bLocal and ed:CreateUndoOperationsHierarchy() or prevCreate(ed)
+  h:SetPerformTerrainModificationsModifyVolumes(false)
+  local top = h:GetTerrainEditOperation()
+  ;(tGtPrev.SetTerrainEditOpCollisionFlags or gt.SetTerrainEditOpCollisionFlags)(gt, top, true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false)
+  gt:SetTerrainEditOpGridRenderingEnabled(top, false)
+  h:BeginVolumeModificationsBlock()
+  local bcl = h:GetHabitatBoundaryChangeList()
+  local tNew, tNewPanels = {}, {}
+  if a[2] ~= "" then
+    for _, t in ipairs((decList(a[2]))) do
+      local id = t.nEntityID t.nEntityID = nil
+      local o = hb:CreateNewControlPost() o:FillData(t) bcl:AddControlPost(o)
+      tNew[#tNew + 1] = { id = id, o = o }
+    end
+  end
+  local function post(id) for _, p in ipairs(tNew) do if p.id == id then return p.o end end return existing(id) end
+  if a[3] ~= "" then
+    for _, t in ipairs((decList(a[3]))) do
+      local id = t.nEntityID t.nEntityID = nil
+      t.oStartControlPost, t.oEndControlPost = post(t.idoStartControlPost), post(t.idoEndControlPost)
+      t.idoStartControlPost, t.idoEndControlPost = nil, nil
+      local o = hb:CreateNewPanel() o:FillData(t) bcl:AddPanel(o)
+      tNewPanels[#tNewPanels + 1] = { id = id, o = o }
+    end
+  end
+  if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do bcl:RemovePanel(existing(id)) end end
+  if a[4] and a[4] ~= "" then for _, id in ipairs((decList(a[4]))) do bcl:RemoveControlPost(existing(id)) end end
+  h:EndVolumeModificationsBlock()
+  local fPreview, fCommit = bLocal and undo.PreviewChangeList or prevPreview, bLocal and undo.CommitPreview or prevCommit
+  if bLocal then wait(function() return not api.undo.IsPreviewingChangeList() end) else acquire() end
+  local cl = h:GetFullUndoChangeList()
+  local wt, pt = fPreview(cl)
+  while wt == nil or pt == nil do coroutine.yield() wt, pt = fPreview(cl) end
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  hb:AddCashDeltaOperation(bcl, false)
+  h:SetPerformTerrainModificationsModifyVolumes(true)
+  local b, n = api.undo.CanCommitPreview(pt), 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    local okR, tR = pcall(api.undo.GetCommitFailReasons, pt)
+    local sR = okR and MPZ.dump(tR):sub(1, 600) or tostring(tR)
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return "REFUSED|BARRIER|" .. tostring(b) .. " " .. sR
+  end
+  wt = fCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint({})
+  coroutine.yield()
+  for _, p in ipairs(tNew) do if p.id then tBMap[p.id] = p.o:GetAllData().nEntityID end end
+  for _, p in ipairs(tNewPanels) do if p.id then tBMap[p.id] = p.o:GetAllData().nEntityID end end
+  return "OK|BARRIER|posts=" .. #tNew .. " panels=" .. #tNewPanels
+end
+H.BARRIER = function(a) return applyBarrier(a, false) end
+-- test helper: plays a barrier message as if the local player had built it (so that it gets sent)
+MPZ.Coop.LocalBarrier = function(sMsg)
+  local a = {} for part in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
+  local co = coroutine.create(function() return applyBarrier(a, true) end)
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while true do
+      local ok, r = coroutine.resume(co)
+      if coroutine.status(co) == "dead" then L("local barrier -> " .. tostring(ok) .. " " .. tostring(r)) break end
+      if api.task.YieldFrame() then break end
+    end
+  end)
+end
+-- test helper: applies a message here only, as if the peer had sent it (never call a handler straight from the console: it yields)
+MPZ.Coop.Local = function(sMsg)
+  local a = {} for part in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
+  local h = H[a[1]]
+  if not h then return "unknown " .. tostring(a[1]) end
+  local co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while true do
+      local bPrev = bRemote
+      bRemote = true
+      local ok, r = coroutine.resume(co)
+      bRemote = bPrev
+      if coroutine.status(co) == "dead" then L("local -> " .. tostring(ok) .. " " .. tostring(r)) break end
+      if api.task.YieldFrame() then break end
+    end
+  end)
+  return "queued"
+end
+-- never start an undo/redo while the undo system is busy: doing so crashed the game (20/12/2026)
+local function idle() return not api.undo.IsBusy() and not api.undo.IsPreviewingChangeList() end
+H.UNDO = function() acquire() wait(idle) if not api.undo.CanUndo() then return "REFUSED|UNDO" end local t = prevUndo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
+H.REDO = function() acquire() wait(idle) if not api.undo.CanRedo() then return "REFUSED|REDO" end local t = prevRedo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
+H.PING = function(a) return "PONG|" .. tostring(a[2]) end
+local function readFrame(n)
+  local t = {}
+  for i = 0, (n - 1) // 8 do t[#t + 1] = string.pack("<i8", N.word(i)) end
+  return table.concat(t):sub(1, n)
+end
+-- MPZ.sCoopPeer = "ip" makes this game connect to the other one; otherwise it waits for a connection.
+-- With the game-level link (link.lua) the connection already exists and outlives this session.
+local bLink = MPZ.Link ~= nil and MPZ.Link.sRole ~= nil
+if bLink then L("using the link (" .. tostring(MPZ.Link.sRole) .. ")")
+elseif MPZ.sCoopPeer then L("connect " .. MPZ.sCoopPeer .. " -> " .. tostring(N.connect(MPZ.sCoopPeer, 47800)))
+else L("listen -> " .. tostring(N.listen(47800))) end
+local tLinkCmd = { HELLO = true, RESYNC = true, FILE = true, BYE = true, KA = true }
+local tInject = {}   -- frames handed over by the link after a full synchronisation, handled before anything new
+MPZ.nCoopBeat = MPZ.nTicks
+local tReply = { OK = "nOk", REFUSED = "nRefused", ERROR = "nError", PONG = "nOk" }
+-- one pump at a time: a restart of the session in the same frame must still stop the previous one (a global flag set
+-- back to false at once left two pumps running, 21/12/2026)
+local bStop = false
+MPZ.bCoopStop = false
+MPZ.nPumpGen = (MPZ.nPumpGen or 0) + 1
+local nPumpGen = MPZ.nPumpGen
+MPZ.tTasks = MPZ.tTasks or {}
+MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+  local co
+  while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
+    MPZ.nCoopBeat = MPZ.nTicks
+    if not co and not (bLink and MPZ.Link.bHold) then
+      local s = table.remove(tInject, 1)
+      if not s then
+        local n = N.poll()
+        if bLink then MPZ.Link.Seen(n) end
+        if n >= 0 then s = readFrame(n) end
+      end
+      if s and tLinkCmd[s:match("^[^|]*")] then
+        if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s) if not ok then L("link frame error " .. tostring(err)) end end
+        s = nil
+      end
+      if s and bLink and MPZ.Link.sRole == "host" and not MPZ.Link.bPeerHello then s = nil end   -- no valid HELLO (version, password) yet
+      if s then
+        if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s) end -- the animal stream would flood the log
+        local a = {}
+        for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
+        local h = MPZ.Coop.H[a[1]]
+        if tReply[a[1]] then
+          -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
+          tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
+          if a[1] == "OK" and a[2] == "PLACE" then tPeerId[tonumber(a[3])] = tonumber(a[4]) end
+          if a[1] == "OK" and a[2] == "BLUEPRINT" then
+            local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
+            tBpTheirs[#tBpTheirs + 1] = t
+            matchBlueprints()
+          end
+        elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" then
+          -- the zoo file is on its way to the guest: an action it made before stopping would exist here only
+          L("refused during synchronisation: " .. s:sub(1, 60)) N.send("REFUSED|" .. tostring(a[1]) .. "|synchronising")
+        elseif h then tStats.nRecv = tStats.nRecv + 1 co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end) else N.send("ERROR|unknown|" .. tostring(a[1])) end
+      end
+    end
+    if co then
+      bRemote = true
+      local ok, res = coroutine.resume(co)
+      bRemote = false
+      if not ok then res = "ERROR|" .. tostring(res) end
+      if not ok or coroutine.status(co) == "dead" then co = nil if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end N.send(tostring(res)) end
+    end
+    if api.task.YieldFrame() then break end
+  end
+  L("stopped")
+end)
+MPZ.Coop.Uninstall = function()
+  bStop = true
+  rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
+  rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
+  rawset(ws, "LoadBlueprintFromFile", prevLoadBp)
+  for k, f in pairs(tVolPrev) do rawset(vol, k, f) end
+  for k, f in pairs(tGtPrev) do rawset(gt, k, f) end
+  rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
+  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo)
+  for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
+  MPZ.bCoop = nil
+end
+MPZ.Coop.tInject = tInject
+MPZ.bCoop = true
+return "coop started"

@@ -1,0 +1,143 @@
+# MPZoo – Multiplayer for Planet Zoo 2
+
+**Build and run the same zoo with a friend in Planet Zoo 2, over the internet or a local network.**
+
+[![Latest release](https://img.shields.io/github/v/release/dkdknight/MPZoo?label=download)](https://github.com/dkdknight/MPZoo/releases/latest)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/DfMxFUQZCR)
+[![Discussions](https://img.shields.io/badge/feedback-Discussions-8957e5?logo=github)](https://github.com/dkdknight/MPZoo/discussions)
+[![Ko-fi](https://img.shields.io/badge/support-Ko--fi-ff5e5b)](https://ko-fi.com/knighthd)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+
+Each player plays in their own copy of the game. One player hosts: their zoo is sent to the guest, every build action is replayed in the other game, the host's game is the reference for the simulation, and the two zoos are compared every few seconds and repaired by themselves when they differ.
+
+**Join the [Discord](https://discord.gg/DfMxFUQZCR)** to find players, get help and follow the development, and share your feedback and ideas in the [Discussions](https://github.com/dkdknight/MPZoo/discussions). MPZoo is made by the author of [MPFever](https://github.com/dkdknight/MPFever), the multiplayer mod for Transport Fever 3.
+
+> **MPZoo is young and in active development.** It is validated for **two players** in **sandbox mode**. **Back up your zoos**, and please [report problems](#reporting-a-problem) with your logs: every report helps.
+
+Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a trademark of Frontier Developments plc.
+
+---
+
+## Contents
+
+- [Before you start](#before-you-start)
+- [Install and play](#install-and-play)
+- [What is shared](#what-is-shared)
+- [Known limitations](#known-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Reporting a problem](#reporting-a-problem)
+- [For developers](#for-developers)
+- [Privacy](#privacy)
+- [Credits and support](#credits-and-support)
+
+---
+
+## Before you start
+
+| Requirement | Why |
+|---|---|
+| **Planet Zoo 2 on Steam, Windows, for every player** | Each player needs their own, normally purchased copy. MPZoo does not touch the game's copy protection and never will. |
+| **The same game version on every PC** | Two different builds don't hold the same content. Let Steam update the game on both PCs. |
+| **The same MPZoo version on every PC** | The host refuses a guest with another version. |
+| **A way to reach the host** | The same local network, or TCP port **47800** forwarded to the host's PC, or a private network for both players (ZeroTier, Tailscale, Radmin VPN, Hamachi...). |
+
+## Install and play
+
+1. Download **`MPZoo-<version>.zip`** from the [releases](https://github.com/dkdknight/MPZoo/releases/latest) and extract the whole folder anywhere (not in the game's folder).
+2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
+3. Start the game, from the launcher or from Steam.
+4. On the main menu, click the **Sandbox** card. A **Multiplayer** dialog opens:
+   - **The host** clicks **Host a game**, reads the address to give to their friend, then chooses a zoo as usual.
+   - **The guest** copies the address they received (Ctrl+C), opens the dialog and clicks **Join \<address\>**, then **stays on the main menu**: the host's zoo arrives and loads by itself (20 to 40 seconds).
+   - **Play alone** opens the sandbox as usual.
+
+The launcher can also choose *Host* or *Join* (with an optional password) before it starts the game; the game then connects by itself.
+
+A lost connection reconnects by itself, and the guest receives the host's zoo again.
+
+## What is shared
+
+| | |
+|---|---|
+| **Building** | Objects, buildings, blueprints, paths (every tool), barriers, terrain brushes, demolition, undo / redo |
+| **Time** | Pause, speed, date, season, weather |
+| **Money** | Cash and conservation credits |
+| **Staff** | Hiring, firing, moving, salary, training, research, work zones |
+| **Settings** | Prices, opening / closing, heaters, food, contraception... |
+| **Animals** | Positions, names, sale, release, quarantine. Births and deaths are decided by the host's game |
+| **Zoo** | Rating, reputation, target number of guests |
+
+## Known limitations
+
+- **Two players**, **sandbox mode**. The other modes are not validated yet.
+- **Visitors are simulated by each game**: their number is close on both sides, not identical.
+- **Animal market, storage and challenges** are not replicated action by action: the guest gets them when it receives the host's zoo again.
+- **The research / market screens** take the guest out of the zoo; loading any zoo brings them back into the host's.
+- **The conservation rating** is computed by each game and can differ.
+- **No new card on the main menu**: the cards belong to the game's own interface page, which a mod cannot extend. The multiplayer dialog therefore opens from the Sandbox card.
+- After a game update, the mod may stop working until it is updated too.
+
+What changed: [CHANGELOG](docs/CHANGELOG.md).
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The Multiplayer dialog does not open | Check in the launcher that the mod is installed (« Mod installed »), and restart the game. |
+| No **Join** button in the dialog | Copy the host's address first (for example `192.168.1.20`, or `address:port`), then open the dialog again. |
+| The guest stays on « Connecting… » | Check the address, that the host has clicked *Host a game*, and that port 47800 reaches the host (router, Windows firewall). |
+| The host refuses the guest | Both players need the same MPZoo version, and the same password if one is set in the launcher. |
+| The guest's game shows the loading screen during play | The two zoos differed and the guest received the host's zoo again. If it happens often, please report it with the logs. |
+
+## Reporting a problem
+
+A question, or stuck? Ask on the [Discord](https://discord.gg/DfMxFUQZCR) or in the [Discussions](https://github.com/dkdknight/MPZoo/discussions).
+
+Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' logs**: `<game folder>\MPZoo\out.log` (and `out.old.log`). Say what you did just before and when, and who was the host. Without logs, a desync or a crash can rarely be found.
+
+---
+
+## For developers
+
+### How it works
+
+| Part | Folder | Role |
+|---|---|---|
+| Launcher | `launcher/` (C#, .NET Framework 4.8) | Finds the game, installs / uninstalls the mod, writes the host / join choice, starts the game through Steam, shows the session's status from the mod's log. |
+| Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
+| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
+| Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer. No function of the game is hooked or patched in memory. |
+| Tests | `mod_test/*.py` (Python + lupa) | Checks without the game, and two-PC benches driving two real games. |
+
+- **Joining**: the host saves its zoo with the game's own save function, the file is sent to the guest, the guest's game loads it.
+- **Playing**: each player's actions are captured where the game's tools commit them and replayed in the other game. The host streams clock, weather, money, rating and animal positions.
+- **Staying in sync**: every 10 s both games compare a summary of the zoo (parts, animals, staff, work zones). A lasting difference makes the guest load the host's zoo again.
+
+This repository contains only our own code: no game file, no decompiled game script.
+
+### Building
+
+You need Windows 10/11, Visual Studio with *Desktop development with C++*, the .NET SDK, and Python 3 with lupa (`pip install lupa`). Then run:
+
+```bat
+python build_release.py
+```
+
+It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, the content pack (with [Cobra Tools](https://github.com/OpenNaja/cobra-tools) in `third_party/cobra-tools` when present, else the prebuilt `mod/pack`) and the launcher, and makes `release/MPZoo-<version>.zip`.
+
+### Tests
+
+- `python mod_test/offline_test.py` and `python mod_test/menu_test.py`: the mod's real Lua files against a mocked game. Run by the build.
+- `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs.
+
+---
+
+## Privacy
+
+MPZoo has no account, no advertising and no statistics, and contacts no server: the two games talk to each other only (TCP port 47800). The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
+
+## Credits and support
+
+MPZoo is free and open source ([GPL-3.0](LICENSE)), made by [dkdknight](https://github.com/dkdknight). The content pack is built with [Cobra Tools](https://github.com/OpenNaja/cobra-tools).
+
+If you enjoy it, you can support the development on **[Ko-fi](https://ko-fi.com/knighthd)**, and come and say hello on the **[Discord](https://discord.gg/DfMxFUQZCR)**.

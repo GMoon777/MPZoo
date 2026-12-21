@@ -1,0 +1,29 @@
+# Builds the release archive from the repository (python build_release.py), started by hand: Actions > Build > Run workflow.
+# The archive stays in the run's artifacts; nothing is published. The content pack is the prebuilt mod/pack (Cobra Tools is
+# not on the runner); the tests that need no game (mod_test/offline_test.py) run first and stop the build when one fails.
+name: Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lua for the tests
+        run: python -m pip install lupa
+      - name: Build, test, pack
+        run: python build_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MPZoo
+          path: release/MPZoo-*.zip
+          if-no-files-found: error
+          retention-days: 30

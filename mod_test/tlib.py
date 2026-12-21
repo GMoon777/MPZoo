@@ -1,0 +1,27 @@
+"""Helpers shared by the unattended tests (autotest2.py, night.py): talk to the two games through the mod, no mouse or keyboard."""
+import subprocess, sys, os, time, re
+HERE = os.path.dirname(os.path.abspath(__file__)); IP = __import__('lanconf').PC2; D = "H:/Planete zoo 2/mod_test/dev/"
+RES = []
+ENV = dict(os.environ, PYTHONIOENCODING='utf-8:replace')   # child scripts print game text: never let an odd character stop them
+try: sys.stdout.reconfigure(errors='replace')   # a stray character in a game's output must never stop an unattended run
+except Exception: pass
+def sh(a, timeout=None):
+    try: return subprocess.run(a, capture_output=True, text=True, encoding='utf8', errors='replace', timeout=timeout, env=ENV).stdout
+    except subprocess.TimeoutExpired as e: return (e.stdout or '') if isinstance(e.stdout, str) else 'TIMEOUT'
+def lua(pc, code, wait=5):
+    out = sh([sys.executable, os.path.join(HERE, 'repl.py')] + (['@' + IP] if pc == 2 else []) + [code, str(wait)], timeout=wait + 20)
+    m = re.findall(r'cmd\.lua -> (\w+) : (.*)', out)
+    return (m[-1][1].strip() if m and m[-1][0] == 'true' else ('LUA ERROR ' + m[-1][1] if m else 'NO REPLY')), out
+def val(pc, expr, wait=4): return lua(pc, 'return tostring(%s)' % expr, wait)[0]
+def both(expr): return val(1, expr), val(2, expr)
+def check(name, ok, detail=''):
+    RES.append((name, bool(ok), detail)); print('%-4s %-56s %s' % ('PASS' if ok else 'FAIL', name, detail), flush=True); return bool(ok)
+def alive(pc): return val(pc, "'up'", 3) == 'up'
+PARTS = "(function() local P,n,s=api.world.GetWorldAPIs().placement,0,0 for id=1,30000 do local x=P:GetPartResourceName(id) if x then n=n+1 for i=1,#x do s=(s+x:byte(i)*i)%1000000007 end end end return n..'/'..s end)()"
+STATS = "(function() local s=MPZ.Coop.tStats return s.nOk..'/'..s.nRefused..'/'..s.nError end)()"
+def same_parts(name):
+    a, b = both(PARTS); return check(name, a == b and '/' in a, 'PC1 %s  PC2 %s' % (a, b))
+def act(pc, what, pre=''):
+    lua(pc, "%s MPZ.tLan={%s} return dofile('%st_lan1.lua')" % (pre, what, D), 4); time.sleep(2)
+def summary(t0):
+    n = sum(1 for _, ok, _ in RES if ok); print('\n%d / %d reussis en %d s' % (n, len(RES), time.time() - t0)); return n == len(RES)

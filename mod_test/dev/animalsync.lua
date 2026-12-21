@@ -1,0 +1,124 @@
+-- Player actions on one animal, done in the zoo (not in the hub), replicated as they are made:
+--   ANIMAL|api|fn|animal guid|args
+-- An animal is named by its GUID, which is the same in both games (already used by anim.lua), never by its entity id.
+-- Sent: send to the trade centre, quick sale, release to the wild, rehome, quarantine, move inside its habitat.
+-- Seen but not sent (the destination is an entity id of this game only): transport to another habitat / exhibit, boxing.
+-- Not covered: everything done in the hub (market, storage), which goes through api.planetHub and, in franchise mode, a server.
+-- WRITTEN WITH THE GAME CLOSED (20/12/2026): nothing here has run yet.
+if MPZ.AnimalSync and MPZ.AnimalSync.Uninstall then pcall(MPZ.AnimalSync.Uninstall) end
+local W = api.world.GetWorldAPIs()
+local A = W.animals
+local Vector3 = require("Vector3")
+local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0 }
+MPZ.AnimalSync = M
+local tApi = { animals = A, exhibits = W.exhibits }
+local bApply = false
+local function L(s) MPZ.log("ANIMAL " .. tostring(s)) end
+local function enc(v)
+  local ty = type(v)
+  if ty == "number" then return "n" .. string.format("%.9g", v) end
+  if ty == "boolean" then return v and "b1" or "b0" end
+  if ty == "string" then return "s" .. v:gsub("[|~]", "/") end
+  if ty == "nil" then return "z" end
+  local ok, s = pcall(function() return string.format("v%.4f,%.4f,%.4f", v:GetX(), v:GetY(), v:GetZ()) end)
+  return ok and s or nil
+end
+local function dec(s)
+  local c, r = s:sub(1, 1), s:sub(2)
+  if c == "n" then return tonumber(r) end
+  if c == "b" then return r == "1" end
+  if c == "s" then return r end
+  if c == "v" then local x, y, z = r:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)) end
+  return nil
+end
+-- first argument: "e" = animal entity id (sent as its GUID), "g" = already a GUID / UID
+local tCalls = {
+  animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
+    RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e" },
+  exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g" },
+}
+local tWatch = { animals = { "AttemptRequestToTransportAnimalToTarget", "BoxAnimal", "UnboxAnimal", "RemoveAnimal" }, exhibits = { "TeleportExhibitAnimal" } }
+local function wrap(sApi, sFn, fnAfter, bBefore)
+  local o = tApi[sApi]
+  local prev = o and o[sFn]
+  if type(prev) ~= "function" then L("no function " .. sApi .. ":" .. sFn) return end
+  M.tPrev[sApi .. ":" .. sFn] = prev
+  rawset(o, sFn, function(self, ...)
+    -- the message is built before the call: a sold or released animal has no GUID left afterwards
+    local sMsg
+    if not bApply then
+      local ok, r = pcall(fnAfter, select("#", ...), ...)
+      if ok then sMsg = r else L("record error " .. sFn .. " " .. tostring(r)) end
+    end
+    local tR = table.pack(prev(self, ...))
+    if sMsg then
+      M.nSent = M.nSent + 1
+      L("send " .. sMsg .. " -> " .. tostring(MPZ.Coop.N.send(sMsg)) .. " result=" .. tostring(tR[1]))
+    end
+    return table.unpack(tR, 1, tR.n)
+  end)
+end
+for sApi, t in pairs(tCalls) do
+  for sFn, sKind in pairs(t) do
+    wrap(sApi, sFn, function(n, x, ...)
+      local g = x
+      if sKind == "e" then g = A:EntityIDToAnimalGUID(x) end
+      if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
+      local a = {}
+      for i = 1, n - 1 do
+        local s = enc((select(i, ...)))
+        if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
+        a[i] = s
+      end
+      return "ANIMAL|" .. sApi .. "|" .. sFn .. "|" .. tostring(g) .. "|" .. table.concat(a, "~")
+    end)
+  end
+end
+for sApi, t in pairs(tWatch) do
+  for _, sFn in ipairs(t) do
+    wrap(sApi, sFn, function(n, ...)
+      local a = {}
+      for i = 1, n do a[i] = tostring((select(i, ...))) end
+      M.nNotSent = M.nNotSent + 1
+      L("NOT SENT " .. sApi .. ":" .. sFn .. "(" .. table.concat(a, ", ") .. ")")
+      return nil
+    end)
+  end
+end
+MPZ.Coop.H.ANIMAL = function(a)
+  M.nRecv = M.nRecv + 1
+  local sApi, sFn, sGuid = a[2], a[3], a[4]
+  local sKind = tCalls[sApi] and tCalls[sApi][sFn]
+  local prev = M.tPrev[tostring(sApi) .. ":" .. tostring(sFn)]
+  if not sKind or not prev then return "REFUSED|ANIMAL|" .. tostring(sFn) .. "|not allowed" end
+  local x = sGuid
+  if sKind == "e" then
+    x = nil
+    -- the GUID travels as text; find the animal whose GUID reads the same
+    for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
+      if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then x = id break end
+    end
+    if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
+  end
+  local t, n = {}, 0
+  if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  bApply = true
+  local ok, r = pcall(prev, tApi[sApi], x, table.unpack(t, 1, n))
+  bApply = false
+  if not ok then return "ERROR|ANIMAL|" .. sFn .. "|" .. tostring(r) end
+  return "OK|ANIMAL|" .. sFn .. "|" .. sGuid .. "|" .. tostring(r)
+end
+-- for the tests: the GUIDs of the animals in the habitats, sorted
+M.List = function()
+  local r = {}
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(A:EntityIDToAnimalGUID(id)) end
+  table.sort(r)
+  return #r .. ":" .. table.concat(r, ",")
+end
+M.First = function() for _, h in ipairs(W.habitat:GetHabitats()) do local t = W.habitat:GetAnimalsInHabitat(h) or {} if t[1] then return t[1] end end end
+M.State = function() return string.format("animalsync sent=%d recv=%d notsent=%d", M.nSent, M.nRecv, M.nNotSent) end
+M.Uninstall = function()
+  for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(tApi[sApi], sFn, prev) end
+  MPZ.Coop.H.ANIMAL = nil
+end
+return "animalsync ready"

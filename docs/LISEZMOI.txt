@@ -1,0 +1,73 @@
+MPZoo - jouer à deux dans le même zoo de Planet Zoo 2
+=====================================================
+
+MPZoo est un mod gratuit et libre (GPL-3.0). Il n'est ni fait ni soutenu par Frontier Developments.
+Chaque joueur doit posséder Planet Zoo 2 sur Steam : le mod ne contourne aucune protection et ne
+modifie aucun fichier du jeu. Version pour PC (Windows) uniquement.
+
+INSTALLER
+---------
+1. Décompressez toute l'archive où vous voulez (pas dans le dossier du jeu).
+2. Lancez MPZoo.exe. Le launcher trouve Planet Zoo 2 tout seul (sinon : « Parcourir… »).
+3. Cliquez « Installer le mod ». Trois éléments sont copiés dans le dossier du jeu :
+     mpzoo.dll, le dossier MPZoo, et le dossier Win64\ovldata\MPZoo.
+   « Désinstaller » les retire tous. Vos sauvegardes ne sont jamais touchées.
+Les deux joueurs doivent avoir la même version de MPZoo et la même version du jeu.
+
+JOUER
+-----
+L'hôte (celui dont on joue le zoo) :
+  - choisit « Héberger », donne son adresse (affichée dans le launcher) à l'autre joueur,
+  - clique « Héberger : lancer Planet Zoo 2 », puis charge son zoo normalement.
+L'invité :
+  - choisit « Rejoindre », saisit l'adresse de l'hôte,
+  - clique « Rejoindre : lancer Planet Zoo 2 » et RESTE AU MENU PRINCIPAL :
+    le zoo de l'hôte arrive et se charge tout seul (20 à 40 secondes).
+Le mot de passe est facultatif ; s'il est rempli, il doit être le même des deux côtés.
+
+Depuis le jeu, sans repasser par le launcher : au menu principal, cliquez la carte « Bac à sable ».
+Une fenêtre « Multijoueur » propose « Jouer seul », « Héberger une partie » ou « Rejoindre ».
+  - L'hôte y lit l'adresse à donner à l'invité, puis choisit son zoo.
+  - L'invité copie l'adresse reçue (Ctrl+C) avant d'ouvrir la fenêtre : le bouton « Rejoindre <adresse> »
+    apparaît (rien à saisir dans le jeu). La dernière adresse utilisée est aussi proposée.
+    Le presse-papiers n'est lu qu'à l'ouverture de cette fenêtre, et seulement pour y chercher une adresse.
+
+Par Internet : l'hôte ouvre le port TCP 47800 sur sa box (redirection vers son PC), ou bien les
+deux joueurs utilisent un réseau privé (ZeroTier, Tailscale, Radmin VPN, Hamachi...) et l'invité
+saisit l'adresse de l'hôte sur ce réseau. Windows peut demander d'autoriser le jeu dans le pare-feu.
+
+CE QUI EST PARTAGÉ
+------------------
+  - Construction : objets, bâtiments, plans, allées, barrières, terrain, suppression, annuler/rétablir.
+  - Temps : pause, vitesse, date, saison, météo.
+  - Argent et crédits de préservation.
+  - Employés : embauche, renvoi, déplacement, salaire, formation, recherche, zones de travail.
+  - Réglages : prix, ouverture/fermeture, chauffages, nourriture, contraception, etc.
+  - Animaux : positions, noms, vente, relâcher, quarantaine. Les naissances et les morts sont
+    décidées par le jeu de l'hôte.
+  - Note et réputation du zoo, nombre de visiteurs visé.
+Le mod surveille en permanence que les deux zoos sont identiques. S'il voit un écart (par exemple une
+naissance chez l'hôte), le zoo de l'hôte est renvoyé à l'invité, dont le jeu affiche alors l'écran de
+chargement quelques secondes : c'est normal.
+
+LIMITES CONNUES (version 0.3)
+-----------------------------
+  - Deux joueurs (un hôte, un invité).
+  - Les visiteurs sont simulés par chaque jeu : leur nombre suit la même cible mais ils ne sont pas
+    les mêmes personnes au même endroit.
+  - Le marché aux animaux, le stockage et la recherche se font de préférence chez l'hôte : ce que
+    l'hôte y fait arrive chez l'invité par la resynchronisation.
+  - Seul l'hôte sauvegarde la partie commune. Si l'invité quitte le zoo (menu, hub), le co-op est en
+    pause pour lui et reprend à son retour.
+  - Essayé en mode bac à sable. Les autres modes ne sont pas encore validés.
+  - Si la connexion se coupe, l'invité se reconnecte tout seul et reçoit de nouveau le zoo de l'hôte.
+    Si l'invité est revenu au menu principal, il lui suffit de charger n'importe quel zoo : celui de
+    l'hôte le remplace aussitôt.
+  - Après une mise à jour du jeu, le mod peut cesser de fonctionner jusqu'à sa propre mise à jour.
+
+EN CAS DE PROBLÈME
+------------------
+Le launcher affiche l'état de la partie. Le journal complet est le fichier MPZoo\out.log dans le
+dossier du jeu (« Ouvrir le dossier du mod ») : joignez-le à tout signalement sur
+https://github.com/dkdknight/MPZoo/issues
+Pour jouer sans le mod : « Jouer seul », ou « Désinstaller ».
