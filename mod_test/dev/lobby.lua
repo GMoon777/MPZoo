@@ -229,7 +229,12 @@ end
 B.ToMenu = function(bSayWhy)
   if B.bAtMenu or atMenu() then return end
   B.bReopen = bSayWhy and true or false
-  local ok, err = pcall(api.game.RequestReturnToStart)
+  -- as the pause menu's "return to the main menu" does, without saving (the zoo is the host's)
+  local ok, err = pcall(function()
+    local hud = api.world.GetScript(api.world.GetActive()):GetHUD()
+    hud.saveAgent:OnPauseMenu_ReturnToStartScreen(hud, true, false)
+  end)
+  if not ok then L("pause menu's way failed (" .. tostring(err) .. "), direct return") ok, err = pcall(api.game.RequestReturnToStart) end
   L("guest back to the main menu -> " .. tostring(ok) .. " " .. tostring(err))
 end
 B.Start = function()
@@ -263,6 +268,10 @@ B.OnFrame = function(a)
       B.sHostName, B.sHostSave = cleanName(a[3]), field(a[4], 80)
       B.tTry = nil
       if a[5] == "lobby" then if B.sPhase ~= "starting" then setPhase("lobbyGuest") end elseif B.sPhase ~= "game" then setPhase("starting") end
+    elseif c == "AWAY" then
+      B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : la partie reprend à son retour, avec son zoo à jour.",
+        "The host is in the hub (market, research…): the game goes on when they come back, with their zoo up to date.")
+        or T("L'hôte est revenu dans le zoo.", "The host is back in the zoo."))
     elseif c == "START" then
       setPhase("starting")
       sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
@@ -274,6 +283,11 @@ B.OnFrame = function(a)
       B.ToMenu(true)
     end
   end
+end
+-- the guest opened the hub: what it does there stays on its side, the host's zoo comes back when it returns
+B.GuestInHub = function()
+  B.Chat("sys", "MPZoo", T("Dans le hub, le marché aux animaux, le stockage et la recherche restent ceux de votre jeu : seul l'hôte achète et cherche pour la partie commune. À votre retour, vous recevez son zoo à jour.",
+    "In the hub, the animal market, storage and research are your game's own: only the host buys and researches for the shared game. When you come back, you get their zoo up to date."))
 end
 B.SendState = function()
   if link().sRole ~= "host" then return end
@@ -359,7 +373,7 @@ B.Tick = function()
   local K, t = link(), now()
   local hud = atMenu()
   local bWas = B.bAtMenu
-  B.bAtMenu = hud ~= nil
+  B.bAtMenu = hud ~= nil and not (link().InHub and link().InHub())   -- the planet hub is not the main menu
   -- 2. the link, as the lobby sees it
   if K.sRole == "guest" then
     if K.bUp and not B.bSaidName then B.bSaidName = true send("LOBBY|NAME|" .. field(B.Name(), 24)) send("LOBBY|READY|" .. (B.bReady and "1" or "0")) end

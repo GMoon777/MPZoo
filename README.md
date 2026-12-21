@@ -80,8 +80,8 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 
 - **Two players.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
-- **Animal market, storage and challenges** are not replicated action by action: the guest gets them when it receives the host's zoo again.
-- **The research / market screens** take the guest out of the zoo; loading any zoo brings them back into the host's.
+- **The hub** (animal market, storage, research): the host uses it for the shared game; when the host comes back to the zoo, its zoo is sent to the guest again, with what was bought or researched (about 25 s of loading for the guest). What the guest does in the hub stays in its own game; the guest gets the host's zoo when it comes back. The game goes on meanwhile.
+- **Challenges** are not replicated action by action: the guest gets them with the host's zoo.
 - **The conservation rating** is computed by each game and can differ.
 - **The Multiplayer window** (card, menu, lobby, chat) depends on the game's interface page: after a game update it may not appear, and a simpler dialog then opens from the Sandbox card.
 - After a game update, the mod may stop working until it is updated too.
@@ -138,6 +138,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 ### Tests
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
+- `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
 - `mod_test/steam_test.py [--lan]` and `money_test.py`: a whole game on two PCs, through Steam's network or by address, and a limited budget spent on both sides.
 - `python mod_test/fake_peer.py guest` / `host <port> [zoo file]`: a scripted second player for the lobby of a real game on the same PC.
 - `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs.

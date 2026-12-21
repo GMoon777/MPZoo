@@ -6,7 +6,8 @@ ENV = r'''
 SNET, MYID = {}, "76561190000000001"
 NOW, AT_MENU, OUT, PUSH, PAGE, LOADED, STEAM, INVITE = 0, true, {}, {}, {}, nil, {}, ""
 RETURNS = 0
-api = { game = { RequestReturnToStart = function() RETURNS = RETURNS + 1 AT_MENU = true end }, localisation = { GetLocalisedText = function(k) return k == "Cancel" and "Annuler" or "" end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
+local hudZ = { saveAgent = { OnPauseMenu_ReturnToStartScreen = function(self, h, bNoSave) if bNoSave then RETURNS = RETURNS + 1 AT_MENU = true end end } }
+api = { world = { GetActive = function() return 'sandbox' end, GetScript = function() return { GetHUD = function() return hudZ end } end }, game = { RequestReturnToStart = function() RETURNS = RETURNS + 100 AT_MENU = true end }, localisation = { GetLocalisedText = function(k) return k == "Cancel" and "Annuler" or "" end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
 local cur, big = "", ""
 local function word(s, i) s = s:sub(i * 8 + 1, i * 8 + 8) s = s .. string.rep("\0", 8 - #s) return (string.unpack("<i8", s)) end
 HUD = { tAvailableSaves = { "a", "b", "c" }, LoadZoo = function(self, id, mode) LOADED = id .. "/" .. mode return true end,

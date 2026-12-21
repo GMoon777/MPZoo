@@ -68,10 +68,10 @@ KNOWN LIMITS (version 0.3)
   - Two players (one host, one guest).
   - Guests (visitors) are simulated by each game: their number follows the same target, but they are
     not the same people at the same place.
-  - The animal market, storage and research are best used by the host: what the host does there
-    reaches the guest through the resynchronisation.
-  - Only the host saves the shared zoo. When the guest leaves the zoo (menu, hub), co-op is paused
-    for them and resumes when they come back.
+  - The hub (animal market, storage, research) is used by the host for the shared game: when the
+    host comes back to the zoo, its zoo is sent to the guest again, with what was bought or
+    researched. What the guest does in the hub stays in its own game; it gets the host's zoo back.
+  - Only the host saves the shared zoo.
   - Tested in sandbox and challenge modes. A franchise or career zoo is played as a challenge or a
     sandbox (not online, not as a step of the career).
   - When the connection drops, the guest reconnects by itself and receives the host's zoo again.

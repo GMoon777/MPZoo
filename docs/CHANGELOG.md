@@ -21,6 +21,10 @@
   through it, the zoo included (2.2 MB in about 35 s in our tests).
 - **Other game modes**: challenge zoos are hosted as they are, franchise and career zoos as a challenge or a sandbox, as
   the game's own menu offers; the guest's game loads the zoo in the same mode.
+- **The hub** (animal market, storage, research) no longer ends the game: the session pauses while a player is there, and
+  when the host comes back its zoo is sent to the guest again, purchases and research included. The pause menu's
+  "return to the main menu" (which keeps the zoo loaded behind the menu) is told apart from the hub.
+- A game started by an accepted Steam invitation joins the host by itself.
 - The link ends gracefully: its last frames (end of the game, leaving) always arrive.
 - Launcher: a thank-you window with the ways to support the mod (Ko-fi, Discord, GitHub) opens each time the game
   closes; the same links stay at the bottom of the main window.

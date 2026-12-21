@@ -34,6 +34,19 @@ local function worldReady()
   return ok and r == true
 end
 M.WorldReady = worldReady
+-- The planet hub (animal market, storage, research, conservation...) is shown with the zoo kept loaded in the background:
+-- that is not the main menu, the game goes on when the player comes back.
+-- Never asked during a world change, nor once the player asked for the main menu: the zoo's world is being unloaded then,
+-- and asking about it crashed the game (21/12/2026).
+M.InHub = function()
+  if MPZ.bLeavingZoo or MPZ.bQuitToMenu then return false end
+  local ok, r = pcall(function()
+    if api.world.GetActive() == "sandbox" then return false end
+    if api.game.IsInWorldSwitch and api.game.IsInWorldSwitch() then return false end
+    return api.world.IsLoaded("sandbox") == true
+  end)
+  return ok and r == true
+end
 
 ---------------------------------------------------------------- session modules
 M.StopSession = function(sWhy)
@@ -55,6 +68,7 @@ if not MPZ.fnRequestTransition then
   MPZ.fnRequestTransition = api.game.RequestTransition
   global.rawset(api.game, "RequestTransition", function(...)
     MPZ.log("LINK world transition requested: " .. tostring((...)))
+    MPZ.bLeavingZoo = true
     if MPZ.Link then
       pcall(MPZ.Link.StopSession, "world transition")
       MPZ.Link.tReady = nil
@@ -63,11 +77,29 @@ if not MPZ.fnRequestTransition then
     return MPZ.fnRequestTransition(...)
   end)
 end
--- back to the main menu (pause menu, end of a scenario...): the same, before the zoo is unloaded
+-- The pause menu's "return to the main menu" shows the menu with the zoo kept loaded behind it, as the hub does. Every way
+-- back to the main menu (pause menu, end of a scenario, franchise errors...) first calls the game's
+-- IBackgroundWorldDataManager:SetupHUDForReturnToStartScreen, the hub never does: watched on that object (it lives as long
+-- as the game; a module of the zoo's own would be loaded again with every zoo).
+M.WatchQuit = function()
+  local ok, bw = pcall(function() return api.game.GetEnvironment():RequireInterface("Interfaces.IBackgroundWorldDataManager") end)
+  if not ok or global.type(bw) ~= "table" or (MPZ.fnQuitSeen and global.rawget(bw, "SetupHUDForReturnToStartScreen") == MPZ.fnQuitSeen) then return end
+  local fnOrig = bw.SetupHUDForReturnToStartScreen
+  if global.type(fnOrig) ~= "function" then return end
+  MPZ.fnQuitSeen = function(...)
+    MPZ.log("LINK quit to the main menu")
+    MPZ.bQuitToMenu = true
+    if MPZ.Link then pcall(MPZ.Link.StopSession, "quit to the main menu") MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
+    return fnOrig(...)
+  end
+  global.rawset(bw, "SetupHUDForReturnToStartScreen", MPZ.fnQuitSeen)
+end
+-- the direct return to the main menu (RequestReturnToStart): the session stops before the zoo is unloaded
 if not MPZ.fnRequestReturnToStart and api.game.RequestReturnToStart then
   MPZ.fnRequestReturnToStart = api.game.RequestReturnToStart
   global.rawset(api.game, "RequestReturnToStart", function(...)
     MPZ.log("LINK return to the main menu requested")
+    MPZ.bLeavingZoo = true
     if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
     return MPZ.fnRequestReturnToStart(...)
   end)
@@ -220,8 +252,25 @@ local nGen = M.nGen
 M.Tick = function()
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
+  if MPZ.nTicks % 120 == 0 then M.WatchQuit() end
+  -- 0. the hub: the session pauses (its modules work on the zoo's world); back in the zoo, the host sends its zoo again (what
+  -- was bought or researched in the hub comes with it) and a guest asks for the host's current one
+  local bHub = M.InHub()
+  if bHub and not M.bInHub then
+    M.bInHub = true
+    L("zoo in the background (planet hub)")
+    M.StopSession("hub")
+    M.bAsked = false
+    if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|1") end
+    if M.sRole == "guest" and MPZ.Lobby and MPZ.Lobby.GuestInHub then pcall(MPZ.Lobby.GuestInHub) end
+  elseif not bHub and M.bInHub then
+    M.bInHub = false
+    L("back from the planet hub")
+    if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|0") end
+  end
   -- 1. the zoo: start the session modules once a zoo has been ready for 3 s (never while a guest is receiving / loading one)
   local bReady = worldReady()
+  if bReady then MPZ.bLeavingZoo, MPZ.bQuitToMenu = nil, nil end   -- in a zoo again: the hub can be told from the menu again
   if not bReady then M.tReady = nil
   elseif not M.tReady then M.tReady = t end
   local bStable = bReady and (t - M.tReady) > 3

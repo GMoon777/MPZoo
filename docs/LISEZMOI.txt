@@ -70,8 +70,9 @@ LIMITES CONNUES
   - Deux joueurs (un hôte, un invité).
   - Les visiteurs sont simulés par chaque jeu : leur nombre suit la même cible mais ils ne sont pas
     les mêmes personnes au même endroit.
-  - Le marché aux animaux, le stockage et la recherche se font de préférence chez l'hôte : ce que
-    l'hôte y fait arrive chez l'invité par la resynchronisation.
+  - Le hub (marché aux animaux, stockage, recherche) sert à l'hôte pour la partie commune : quand il
+    revient dans le zoo, son zoo est renvoyé à l'invité, avec ce qu'il a acheté ou recherché.
+    Ce que l'invité fait dans le hub reste dans son jeu ; il retrouve le zoo de l'hôte à son retour.
   - Seul l'hôte sauvegarde la partie commune.
   - Essayé en bac à sable et en défi. Une franchise ou une carrière se joue en défi ou en bac à
     sable (pas en ligne, ni comme étape de la carrière).
