@@ -2,12 +2,13 @@
 
 ## 0.4.0 (2026-12-21) - multiplayer menu in the game
 
-- Main menu: clicking the **Sandbox** card opens a « Multiplayer » dialog: play alone, host a game, join a game, stop.
+- Main menu: a new **Multiplayer** card opens a dialog: host a game, join a game, stop.
   The host reads there the address to give; the guest joins the address copied to the clipboard (nothing to type in the
   game), the last address used or the one set in the launcher. The launcher is still there to install the mod, and can
   still choose host / join before starting the game.
-- The cards of the main menu themselves cannot be extended by a mod (they belong to the game's interface page), hence
-  the dialog on an existing card.
+- The card is added to the menu's interface page by a short script, run through the public API of the JavaScript engine
+  shipped with the game (`v8.dll`). No file of the game is modified, and its executable is not touched.
+- If the card cannot be added (after a game update, for instance), the same dialog opens from the **Sandbox** card.
 
 ## 0.3.0 (2026-12-21) - first release with a launcher
 

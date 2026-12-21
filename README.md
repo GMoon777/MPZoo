@@ -46,10 +46,13 @@ Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a tradem
 1. Download **`MPZoo-<version>.zip`** from the [releases](https://github.com/dkdknight/MPZoo/releases/latest) and extract the whole folder anywhere (not in the game's folder).
 2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
 3. Start the game, from the launcher or from Steam.
-4. On the main menu, click the **Sandbox** card. A **Multiplayer** dialog opens:
-   - **The host** clicks **Host a game**, reads the address to give to their friend, then chooses a zoo as usual.
-   - **The guest** copies the address they received (Ctrl+C), opens the dialog and clicks **Join \<address\>**, then **stays on the main menu**: the host's zoo arrives and loads by itself (20 to 40 seconds).
-   - **Play alone** opens the sandbox as usual.
+4. On the main menu, click the new **Multiplayer** card:
+   - **The host** clicks **Host a game**, reads the address to give to their friend, closes the dialog and loads a zoo as usual (Resume, My saves, Sandbox).
+   - **The guest** copies the address they received (Ctrl+C), clicks the card and **Join \<address\>**, then **stays on the main menu**: the host's zoo arrives and loads by itself (20 to 40 seconds).
+
+<p align="center"><img src="docs/menu.jpg" alt="The Multiplayer card on the main menu of Planet Zoo 2" width="420"></p>
+
+If the card does not appear (after a game update, for instance), the same dialog opens from the **Sandbox** card, with one more button, **Play alone**, to open the sandbox as usual.
 
 The launcher can also choose *Host* or *Join* (with an optional password) before it starts the game; the game then connects by itself.
 
@@ -74,7 +77,7 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 - **Animal market, storage and challenges** are not replicated action by action: the guest gets them when it receives the host's zoo again.
 - **The research / market screens** take the guest out of the zoo; loading any zoo brings them back into the host's.
 - **The conservation rating** is computed by each game and can differ.
-- **No new card on the main menu**: the cards belong to the game's own interface page, which a mod cannot extend. The multiplayer dialog therefore opens from the Sandbox card.
+- **The Multiplayer card** depends on the game's interface page: after a game update it may not appear, and the dialog then opens from the Sandbox card.
 - After a game update, the mod may stop working until it is updated too.
 
 What changed: [CHANGELOG](docs/CHANGELOG.md).
@@ -106,7 +109,7 @@ Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' 
 | Launcher | `launcher/` (C#, .NET Framework 4.8) | Finds the game, installs / uninstalls the mod, writes the host / join choice, starts the game through Steam, shows the session's status from the mod's log. |
 | Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
 | Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
-| Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer. No function of the game is hooked or patched in memory. |
+| Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer, and the script that adds the Multiplayer card to the menu page, run through the public API of the JavaScript engine shipped with the game (`v8.dll`). No function of the game is hooked or patched in memory, and its executable is never touched. |
 | Tests | `mod_test/*.py` (Python + lupa) | Checks without the game, and two-PC benches driving two real games. |
 
 - **Joining**: the host saves its zoo with the game's own save function, the file is sent to the guest, the guest's game loads it.

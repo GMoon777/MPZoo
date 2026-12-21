@@ -1,11 +1,13 @@
 -- menu.lua: the multiplayer menu of the game's main menu.
 --
--- The cards of the main menu belong to the game's own interface page, which a mod cannot extend. So the menu opens from
--- the existing "Sandbox" card (the only mode the mod is validated in): the player clicks Sandbox and chooses
---   play alone / host a game / join a game
--- in one of the game's own dialogs. Nothing has to be typed in the game: the host's address is the one copied to the
--- clipboard (the host reads it in this same menu and sends it to their friend), or the last one used, or the one set
--- in the launcher. The clipboard is only read when this menu opens, and only kept if it looks like an address.
+-- A "Multiplayer" card is added to the cards of the main menu: host a game, join a game, stop. The main menu is a web
+-- page of the game's interface; the card is added to it by a short script run in that page through the JavaScript engine
+-- shipped with the game (see mpzoo.c: V8's public API only, no file and no code of the game is modified). The card
+-- tells the mod about a click by an interface event of its own.
+-- If the card cannot be installed (another version of the engine...), the same dialog opens from the "Sandbox" card.
+-- Nothing has to be typed in the game: the host's address is the one copied to the clipboard (the host reads it in this
+-- menu and sends it to their friend), or the last one used, or the one set in the launcher. The clipboard is only read
+-- when the dialog opens, and only kept if it looks like an address.
 local global = _G
 local api, pcall, tostring, tonumber, type, pairs, ipairs, string, table = global.api, global.pcall, global.tostring, global.tonumber,
   global.type, global.pairs, global.ipairs, global.string, global.table
@@ -111,7 +113,7 @@ local function candidates()
 end
 local function shown(c) return c.sHost .. (c.nPort and (":" .. c.nPort) or "") end
 
-M.Data = function()
+M.Data = function(bCard)
   local K = MPZ.Link
   local tItems, tAct, sLabel = {}, {}, nil
   local function item(id, s, fn) tItems[#tItems + 1] = { id = id, label = lit(s) } tAct[id] = fn end
@@ -120,8 +122,10 @@ M.Data = function()
     sLabel = T("Vous hébergez une partie. ", "You are hosting a game. ")
       .. (K.bUp and T("Votre invité est connecté. ", "Your guest is connected. ") or T("En attente de votre invité. ", "Waiting for your guest. "))
       .. T("Adresse à lui donner : ", "Address to give them: ") .. (sAddr ~= "" and sAddr or "?") .. T(" (port ", " (port ") .. port() .. "). "
-      .. T("Choisissez un zoo : il le recevra dès que vous y serez.", "Choose a zoo: they receive it as soon as you are in it.")
-    item("mpz_go", T("Choisir un zoo", "Choose a zoo"), "go")
+      .. (bCard and T("Chargez maintenant un zoo comme d'habitude (Reprendre, Mes sauvegardes, Bac à sable) : il le recevra dès que vous y serez.",
+                      "Now load a zoo as usual (Resume, My saves, Sandbox): they receive it as soon as you are in it.")
+                or T("Choisissez un zoo : il le recevra dès que vous y serez.", "Choose a zoo: they receive it as soon as you are in it."))
+    if not bCard then item("mpz_go", T("Choisir un zoo", "Choose a zoo"), "go") end
     item("mpz_stop", T("Arrêter le multijoueur", "Stop multiplayer"), M.Leave)
   elseif K.sRole == "guest" then
     sLabel = T("Vous rejoignez ", "You are joining ") .. tostring(K.sPeer) .. ". "
@@ -136,7 +140,7 @@ M.Data = function()
                "Play together in the same zoo with MPZoo. The host chooses a zoo; the guest stays on this menu and receives it. ")
       .. (#tC == 0 and T("Pour rejoindre : copiez l'adresse que l'hôte vous a envoyée (Ctrl+C), puis rouvrez ce menu.",
                          "To join: copy the address the host sent you (Ctrl+C), then open this menu again.") or "")
-    item("mpz_solo", T("Jouer seul", "Play alone"), "go")
+    if not bCard then item("mpz_solo", T("Jouer seul", "Play alone"), "go") end
     item("mpz_host", T("Héberger une partie", "Host a game"), function() M.Host() return "again" end)
     for i = 1, global.math.min(#tC, 2) do
       local c = tC[i]
@@ -148,8 +152,8 @@ M.Data = function()
 end
 
 -- opens the dialog; fnGo continues to the game's own sandbox screen
-M.Open = function(hud, fnGo)
-  local tData, tAct = M.Data()
+M.Open = function(hud, fnGo, bCard)
+  local tData, tAct = M.Data(bCard)
   M.nOpened = (M.nOpened or 0) + 1
   hud:RunPrompt(tData, function(_, sID)
     hud.bPromptOpen = false
@@ -158,8 +162,8 @@ M.Open = function(hud, fnGo)
     local r = a
     if type(a) == "function" then local ok, x = pcall(a) r = ok and x or nil if not ok then L("action error: " .. tostring(x)) end end
     if r == "go" then fnGo()
-    elseif r == "again" then M.hudAgain, M.fnAgain = hud, fnGo   -- shown again on the next frame, with the new state
-    else
+    elseif r == "again" then M.hudAgain, M.fnAgain, M.bAgainCard = hud, fnGo, bCard   -- shown again on the next frame, with the new state
+    elseif not bCard then
       -- the interface page has already slid to its sandbox panel by itself: back to the home cards
       local ok, err = pcall(function() hud.uiHUD:ConnectionErrorSetFrontendHome() end)
       if not ok then L("back to the home cards failed: " .. tostring(err)) end
@@ -169,18 +173,77 @@ end
 -- called every frame by boot.lua
 M.Tick = function()
   M.nTick = (M.nTick or 0) + 1
+  if M.nTick % 60 == 30 then local ok, err = pcall(M.Card) if not ok and err ~= M.sCardErr then M.sCardErr = err L("card error: " .. tostring(err)) end end
   if M.nTick % 20 == 0 then local ok, err = pcall(M.Hook) if not ok and err ~= M.sHookErr then M.sHookErr = err L("hook error: " .. tostring(err)) end end
   if M.hudAgain then
     local hud, fn = M.hudAgain, M.fnAgain
     M.hudAgain, M.fnAgain = nil, nil
-    local ok, err = pcall(M.Open, hud, fn)
+    local ok, err = pcall(M.Open, hud, fn, M.bAgainCard)
     if not ok then L("reopen error: " .. tostring(err)) end
+  end
+end
+
+---------------------------------------------------------------- the Multiplayer card
+local function jsq(s) return '"' .. tostring(s):gsub('[\\"]', "\\%0"):gsub("%c", " ") .. '"' end
+-- The script run in the interface pages. Only the main menu's page keeps it; it copies the Sandbox card (so that the new
+-- card follows the game's own look), and puts it back whenever the page rebuilds its cards.
+M.CardScript = function()
+  return "(function(){\n  var LABEL = " .. jsq(T("Multijoueur", "Multiplayer")) .. ", SUB = "
+    .. jsq(T("Jouez à deux dans le même zoo avec MPZoo !", "Play together in the same zoo with MPZoo!")) .. ";\n" .. [[
+  if (location.href.indexOf('Frontend.html') < 0) return 'other page';
+  if (window.__mpzoo) return 'already there';
+  window.__mpzoo = 1;
+  function all(c) { var r = [c], a = c.querySelectorAll('*'); for (var i = 0; i < a.length; i++) r.push(a[i]); return r; }
+  function lit(c, on) {
+    all(c).forEach(function (e) {
+      if (typeof e.className !== 'string' || e.className.indexOf('HomeButtons') < 0) return;
+      var s = e.className.replace(/\s+(hover|focused)(?=\s|$)/g, '');
+      e.className = on ? s + ' hover focused' : s;
+    });
+  }
+  function make() {
+    try {
+      if (document.getElementById('mpzoo_card')) { engine.trigger('MPZoo_Card', 1); return; }
+      var boxes = document.querySelectorAll('.HomeButtons_root .HomeButtons_buttonsHBox');
+      var box = boxes[boxes.length - 1]; if (!box) return;
+      var src = box.querySelector('.sandbox'); if (!src) return;
+      var c = src.cloneNode(true); c.id = 'mpzoo_card';
+      lit(c, false);
+      var e = c.querySelector('.ImageButton_label'); if (e) e.textContent = LABEL;
+      e = c.querySelector('.ImageButton_subLabel'); if (e) e.textContent = SUB;
+      e = c.querySelector('.ImageButton_image'); if (e) e.style.backgroundImage = 'url(img/Frontend/Textures/HomeButton_Background_Career.png)';
+      e = c.querySelector('.ImageButton_labelIcon'); if (e) e.style.backgroundImage = 'url(img/icons/Icon_Platform_PC.svg)';
+      c.addEventListener('mouseenter', function () { lit(c, true); });
+      c.addEventListener('mouseleave', function () { lit(c, false); });
+      c.addEventListener('click', function () { lit(c, false); engine.trigger('MPZoo_Open', 1); });
+      box.appendChild(c);
+    } catch (err) {}
+  }
+  make(); setInterval(make, 500);
+  return 'installed';
+})()]]
+end
+-- asks the library to run the script in the pages; tried a few times while the engine is not found yet
+M.Card = function()
+  if M.bJs or M.bOff or (M.nJsTries or 0) >= 20 then return end
+  -- only once the main menu is there: its page runs, so the interface's JavaScript engine is initialised
+  if not M.hudHooked or M.nHookTick == nil or M.nTick - M.nHookTick < 120 then return end
+  local N = MPZ.N
+  if not (N and N.js_init and N.js_set) then M.nJsTries = 20 return end
+  M.nJsTries = (M.nJsTries or 0) + 1
+  local r = N.js_init()
+  if r and r >= 1 then
+    M.bJs = true
+    L("card script handed to the interface -> " .. tostring(N.js_set(1, M.CardScript())) .. " (engine " .. tostring(r) .. ")")
+  elseif M.nJsTries == 1 or M.nJsTries == 20 then
+    L("interface engine not available (" .. tostring(r) .. "), try " .. M.nJsTries)
   end
 end
 
 ---------------------------------------------------------------- hook on the Sandbox card
 M.OnMode = function(hud, sMode, ...)
-  if sMode ~= "sandbox" or M.bOff or not MPZ.Link then return M.fnOrig(hud, sMode, ...) end
+  -- with the Multiplayer card in place, the Sandbox card is the game's own again
+  if sMode ~= "sandbox" or M.bOff or not MPZ.Link or M.hudCard == hud then return M.fnOrig(hud, sMode, ...) end
   local tArgs = { ... }
   local function go() return M.fnOrig(hud, sMode, table.unpack(tArgs)) end
   local ok, err = pcall(M.Open, hud, go)
@@ -199,9 +262,22 @@ M.Hook = function()
   M.fnOrig = hud.OnFrontend_ModeSelect
   ui:RemoveListener(tL[1])   -- the first listener of the list is the one of the mode cards
   tL[1] = ui:AddListener_Frontend_ModeSelect(function(self, ...) return MPZ.Menu.OnMode(self, ...) end, hud)
+  -- the card's own events: it is in place / it was clicked
+  if not hud.MPZ_tCardL then
+    hud.MPZ_tCardL = {
+      ui:AddEventListener("MPZoo_Card", 1, function(self) if M.hudCard ~= self then M.hudCard = self L("Multiplayer card in place") end end, hud),
+      ui:AddEventListener("MPZoo_Open", 1, function(self)
+        if self.bPromptOpen then return end
+        local ok, err = pcall(M.Open, self, nil, true)
+        if not ok then L("card menu error: " .. tostring(err)) end
+      end, hud) }
+    for _, l in ipairs(hud.MPZ_tCardL) do tL[#tL + 1] = l end   -- removed with the game's own listeners when the menu closes
+  end
   M.hudHooked = hud
+  M.nHookTick = M.nHookTick or M.nTick
   M.nHooks = (M.nHooks or 0) + 1
   L("hooked on the Sandbox card (" .. M.nHooks .. ")")
 end
 M.bFrench = nil
+M.bJs, M.nJsTries = false, 0
 return "menu ready"

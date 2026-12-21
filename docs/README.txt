@@ -25,9 +25,9 @@ The guest:
     the host's zoo arrives and loads by itself (20 to 40 seconds).
 The password is optional; when set, it must be the same on both sides.
 
-From the game, without going back to the launcher: on the main menu, click the "Sandbox" card.
-A "Multiplayer" dialog offers "Play alone", "Host a game" or "Join".
-  - The host reads there the address to give to the guest, then chooses their zoo.
+From the game, without going back to the launcher: on the main menu, click the "Multiplayer" card.
+A dialog offers "Host a game" or "Join". (If the card is missing, the same dialog opens from the "Sandbox" card.)
+  - The host reads there the address to give to the guest, then loads their zoo as usual.
   - The guest copies the address they received (Ctrl+C) before opening the dialog: the button
     "Join <address>" appears (nothing to type in the game). The last address used is offered too.
     The clipboard is only read when this dialog opens, and only to look for an address in it.

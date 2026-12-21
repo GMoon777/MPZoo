@@ -8,6 +8,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #pragma comment(lib, "ws2_32.lib")
 #include <stdio.h>
 #include <string.h>
@@ -433,4 +434,170 @@ __declspec(dllexport) int mpz_file_write(void* L) {
         }
         return ret_int(L, r);
     } __except (1) { return 0; }
+}
+
+// ---------------------------------------------------------------- JavaScript of the game's interface pages
+// The game's interface is made of web pages run by V8 (v8.dll, a library shipped next to the game). Through V8's public,
+// exported API only, a script given by the mod is run in the page: no file and no code of the game is modified.
+// mpz_js_init must only be called once the main menu is displayed: before that, V8 may not be initialised by the game.
+//   mpz_js_init()          -> 1 ready, 0 v8.dll or one of its functions missing, -1 no JavaScript engine on this thread yet
+//   mpz_js_set(slot, code) -> 1. slot 0: run once, in the next page that runs JavaScript (development); its result goes to
+//                             js_out.txt. slot 1: run once in every page (each page tests by itself whether it is its own).
+//   mpz_js_stat(k)         -> counters: 0 runs, 1 errors, 2 callbacks seen (+1000000 per engine hooked), 3 pages seen, 4 engines found
+typedef void (*js_cb)(void*);
+static struct {
+    void* (*TryGetCurrent)(void);
+    void  (*AddCallCompleted)(void*, js_cb);
+    void** (*EnteredContext)(void*, void**);
+    void  (*HandleScopeNew)(void*, void*); void (*HandleScopeDel)(void*);
+    void  (*TryCatchNew)(void*, void*);    void (*TryCatchDel)(void*);
+    char  (*HasCaught)(void*);             void** (*Exception)(void*, void**);
+    void** (*NewFromUtf8)(void**, void*, const char*, int, int);
+    void** (*Compile)(void**, void*, void*, void*);
+    void** (*Run)(void*, void**, void*);
+    void  (*Utf8New)(void*, void*, void*); void (*Utf8Del)(void*); char* (*Utf8Str)(void*);
+    void** (*Global)(void*, void**);       int (*IdentityHash)(void*);
+} V;
+static void* g_iso; static int g_jsReady, g_jsIn;
+static char* g_jsCode[2]; static volatile long g_jsArmed[2];
+static int g_jsSeen[64], g_jsSeenN; static long long g_jsStat[6];
+
+static void js_out(const char* tag, const char* s) {
+    char p[MAX_PATH * 3]; path(p, "js_out.txt"); HANDLE h = open_utf8(p, 1);
+    if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, tag, (DWORD)strlen(tag), &w, NULL); WriteFile(h, s, (DWORD)strlen(s), &w, NULL); CloseHandle(h); }
+}
+// runs one script in the context that has just finished a call; returns 1 when it ran without a JavaScript error
+static int js_run(void* iso, void* ctx, const char* code, int keep) {
+    char tc[256], u8[64]; void *src = NULL, *scr = NULL, *val = NULL; int ok = 0;
+    V.TryCatchNew(tc, iso);
+    V.NewFromUtf8((void**)&src, iso, code, 0, -1);
+    if (src) V.Compile((void**)&scr, ctx, src, NULL);
+    if (scr) V.Run(scr, (void**)&val, ctx);
+    if (val && !V.HasCaught(tc)) { ok = 1;
+        if (keep) { V.Utf8New(u8, iso, val); char* t = V.Utf8Str(u8); js_out("OK\n", t ? t : ""); V.Utf8Del(u8); }
+    } else { void* ex = NULL; g_jsStat[1]++;
+        if (V.HasCaught(tc)) V.Exception(tc, (void**)&ex);
+        if (ex) { V.Utf8New(u8, iso, ex); char* t = V.Utf8Str(u8); js_out(keep ? "ERROR\n" : "ERROR (page script)\n", t ? t : "?"); V.Utf8Del(u8); }
+        else js_out("ERROR\n", src ? (scr ? "run failed" : "compile failed") : "string failed");
+    }
+    V.TryCatchDel(tc);
+    return ok;
+}
+static void js_completed(void* iso) {
+    g_jsStat[2]++;
+    if (g_jsIn || (!g_jsArmed[0] && !g_jsArmed[1])) return;
+    g_jsIn = 1;
+    __try {
+        char hs[64]; void *ctx = NULL, *glob = NULL;
+        V.HandleScopeNew(hs, iso);
+        V.EnteredContext(iso, (void**)&ctx);
+        if (ctx) {
+            if (g_jsArmed[0] && g_jsCode[0]) { g_jsArmed[0] = 0; g_jsStat[0]++; js_run(iso, ctx, g_jsCode[0], 1); }
+            if (g_jsArmed[1] && g_jsCode[1]) {
+                V.Global(ctx, (void**)&glob);
+                int h = glob ? V.IdentityHash(glob) : 0, i, seen = 0;
+                for (i = 0; i < 64 && i < g_jsSeenN; i++) if (g_jsSeen[i] == h) { seen = 1; break; }
+                if (h && !seen) { g_jsSeen[g_jsSeenN % 64] = h; g_jsSeenN++; g_jsStat[3]++; g_jsStat[0]++; js_run(iso, ctx, g_jsCode[1], 0); }
+            }
+        }
+        V.HandleScopeDel(hs);
+    } __except (1) { g_jsStat[1] += 1000000; g_jsArmed[0] = g_jsArmed[1] = 0; }   // never again after a fault
+    g_jsIn = 0;
+}
+static void* g_isoAll[4]; static int g_isoN;
+static DWORD g_jsKey; static HANDLE g_jsScan;
+static void (*g_jsReqInt)(void*, void (*)(void*, void*), void*);
+static long (__stdcall *g_jsNtQ)(HANDLE, int, void*, unsigned long, unsigned long*);
+static void js_interrupt(void* iso, void* data);
+// An engine is attached to its thread only while JavaScript runs: a watcher looks at the threads' slot about once per
+// millisecond until it has seen the engine (2 minutes at most), then asks V8 to call back on the engine's own thread.
+static DWORD WINAPI js_scan(LPVOID p) {
+    unsigned char* teb[256]; int nTeb = 0, round;
+    for (round = 0; round < 120000 && g_isoN < 4; round++) {
+        if (round % 1000 == 0) {   // the list of threads, once per second
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); THREADENTRY32 te; te.dwSize = sizeof te; nTeb = 0;
+            if (snap != INVALID_HANDLE_VALUE) {
+                if (Thread32First(snap, &te)) do {
+                    if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == GetCurrentThreadId()) continue;
+                    HANDLE th = OpenThread(THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID); if (!th) continue;
+                    struct { long st; void* teb; void* a; void* b; void* c; long d; long e; } bi; memset(&bi, 0, sizeof bi);
+                    if (g_jsNtQ(th, 0, &bi, sizeof bi, NULL) >= 0 && bi.teb && nTeb < 256) teb[nTeb++] = (unsigned char*)bi.teb;
+                    CloseHandle(th);
+                } while (Thread32Next(snap, &te));
+                CloseHandle(snap);
+            }
+        }
+        int i;
+        for (i = 0; i < nTeb; i++) {
+            void* iso = NULL;
+            __try {
+                if (g_jsKey < 64) iso = *(void**)(teb[i] + 0x1480 + g_jsKey * 8);
+                else { void** ex = *(void***)(teb[i] + 0x1780); if (ex) iso = ex[g_jsKey - 64]; }
+            } __except (1) { iso = NULL; }
+            if (iso) { int k, dup = 0; for (k = 0; k < g_isoN; k++) if (g_isoAll[k] == iso) dup = 1;
+                if (!dup && g_isoN < 4) {
+                    // an engine is a large block of private, writable memory: anything else in the slot is ignored
+                    MEMORY_BASIC_INFORMATION mi; int good = 0;
+                    if (((size_t)iso & 7) == 0 && VirtualQuery(iso, &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE
+                        && (mi.Protect & PAGE_READWRITE) && !(mi.Protect & PAGE_GUARD)
+                        && (size_t)((char*)mi.BaseAddress + mi.RegionSize - (char*)iso) >= 0x8000) good = 1;
+                    if (good) { g_isoAll[g_isoN++] = iso; g_jsStat[4]++;
+                        __try { g_jsReqInt(iso, js_interrupt, NULL); } __except (1) { g_jsStat[1] += 1000000; return 0; } }
+                    else g_jsStat[5]++;
+                } }
+        }
+        if (g_isoN && round % 1000 == 999 && g_jsStat[2] >= 1000000) break;   // found and the callback is in place
+        Sleep(1);
+    }
+    return 0;
+}
+static void js_interrupt(void* iso, void* data) { g_jsStat[2] += 1000000; g_jsReady = 1; V.AddCallCompleted(iso, js_completed); }   // on the engine's own thread
+__declspec(dllexport) int mpz_js_init(void* L) {
+    __try {
+        if (g_jsReady) return ret_int(L, 1);
+        HMODULE h = GetModuleHandleA("v8.dll"); if (!h) return ret_int(L, 0);
+        static const char* n[] = { "?TryGetCurrent@Isolate@v8@@SAPEAV12@XZ", "?AddCallCompletedCallback@Isolate@v8@@QEAAXP6AXPEAV12@@Z@Z",
+            "?GetEnteredOrMicrotaskContext@Isolate@v8@@QEAA?AV?$Local@VContext@v8@@@2@XZ",
+            "??0HandleScope@v8@@QEAA@PEAVIsolate@1@@Z", "??1HandleScope@v8@@QEAA@XZ", "??0TryCatch@v8@@QEAA@PEAVIsolate@1@@Z", "??1TryCatch@v8@@QEAA@XZ",
+            "?HasCaught@TryCatch@v8@@QEBA_NXZ", "?Exception@TryCatch@v8@@QEBA?AV?$Local@VValue@v8@@@2@XZ",
+            "?NewFromUtf8@String@v8@@SA?AV?$MaybeLocal@VString@v8@@@2@PEAVIsolate@2@PEBDW4NewStringType@2@H@Z",
+            "?Compile@Script@v8@@SA?AV?$MaybeLocal@VScript@v8@@@2@V?$Local@VContext@v8@@@2@V?$Local@VString@v8@@@2@PEAVScriptOrigin@2@@Z",
+            "?Run@Script@v8@@QEAA?AV?$MaybeLocal@VValue@v8@@@2@V?$Local@VContext@v8@@@2@@Z",
+            "??0Utf8Value@String@v8@@QEAA@PEAVIsolate@2@V?$Local@VValue@v8@@@2@@Z", "??1Utf8Value@String@v8@@QEAA@XZ", "??DUtf8Value@String@v8@@QEAAPEADXZ",
+            "?Global@Context@v8@@QEAA?AV?$Local@VObject@v8@@@2@XZ", "?GetIdentityHash@Object@v8@@QEAAHXZ" };
+        void** f = (void**)&V; int i;
+        for (i = 0; i < (int)(sizeof n / sizeof n[0]); i++) { f[i] = (void*)GetProcAddress(h, n[i]); if (!f[i]) return ret_int(L, 0); }
+        g_iso = V.TryGetCurrent();
+        if (g_iso) { V.AddCallCompleted(g_iso, js_completed); g_jsReady = 1; return ret_int(L, 1); }
+        // The pages run on another thread. V8 keeps each thread's engine in a Windows thread-local slot: the slot number is
+        // read from V8's own TryGetCurrent (mov ecx,[key] ; jmp TlsGetValue), then looked up in the other threads.
+        // The callback is installed by V8's thread-safe RequestInterrupt, which runs it on the engine's own thread.
+        {
+            unsigned char* c = (unsigned char*)V.TryGetCurrent; int hop = 0, found = 0; DWORD key;
+            void (*ReqInt)(void*, void (*)(void*, void*), void*) = (void (*)(void*, void (*)(void*, void*), void*))GetProcAddress(h, "?RequestInterrupt@Isolate@v8@@QEAAXP6AXPEAV12@PEAX@Z1@Z");
+            long (__stdcall *NtQ)(HANDLE, int, void*, unsigned long, unsigned long*) = (long (__stdcall *)(HANDLE, int, void*, unsigned long, unsigned long*))GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread");
+            while (c[0] == 0xE9 && hop++ < 3) c = c + 5 + *(int*)(c + 1);
+            if (!ReqInt || !NtQ || c[0] != 0x8B || c[1] != 0x0D || c[6] != 0x48 || c[7] != 0xFF || c[8] != 0x25) return ret_int(L, -3);
+            key = *(DWORD*)(c + 6 + *(int*)(c + 2));
+            if (key >= 1088) return ret_int(L, -4);
+            g_jsKey = key; g_jsReqInt = ReqInt; g_jsNtQ = NtQ; (void)found;
+            if (!g_jsScan) g_jsScan = CreateThread(NULL, 0, js_scan, NULL, 0, NULL);
+            return ret_int(L, g_jsScan ? 2 : -5);   // 2: looking for the engine (mpz_js_stat(4) says when it is found)
+        }
+    } __except (1) { return ret_int(L, -2); }
+}
+__declspec(dllexport) int mpz_js_set(void* L) {
+    __try {
+        long long k = num(arg(L, 1), 0); size_t n = 0; const char* t = str(arg(L, 2), &n);
+        if (k < 0 || k > 1 || !t || n == 0 || n > 4 * 1024 * 1024) return ret_int(L, 0);
+        char* c = (char*)HeapAlloc(GetProcessHeap(), 0, n + 1); if (!c) return ret_int(L, 0);
+        memcpy(c, t, n); c[n] = 0;
+        g_jsArmed[k] = 0; g_jsCode[k] = c;            // the previous text is left allocated: a callback may still read it
+        if (k == 1) g_jsSeenN = 0;
+        g_jsArmed[k] = 1;
+        return ret_int(L, 1);
+    } __except (1) { return 0; }
+}
+__declspec(dllexport) int mpz_js_stat(void* L) {
+    __try { long long k = num(arg(L, 1), 0); return ret_int(L, k >= 0 && k < 6 ? g_jsStat[k] : 0); } __except (1) { return 0; }
 }

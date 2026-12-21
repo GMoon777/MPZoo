@@ -36,3 +36,4 @@ reports/
 tools/launch_copy_env.py
 tools/launch_watch.py
 tools/proc_env.py
+tools/v8_exports.txt

@@ -25,9 +25,10 @@ L'invité :
     le zoo de l'hôte arrive et se charge tout seul (20 à 40 secondes).
 Le mot de passe est facultatif ; s'il est rempli, il doit être le même des deux côtés.
 
-Depuis le jeu, sans repasser par le launcher : au menu principal, cliquez la carte « Bac à sable ».
-Une fenêtre « Multijoueur » propose « Jouer seul », « Héberger une partie » ou « Rejoindre ».
-  - L'hôte y lit l'adresse à donner à l'invité, puis choisit son zoo.
+Depuis le jeu, sans repasser par le launcher : au menu principal, cliquez la carte « Multijoueur ».
+Une fenêtre propose « Héberger une partie » ou « Rejoindre ». (Si la carte manque, la même fenêtre s'ouvre
+depuis la carte « Bac à sable ».)
+  - L'hôte y lit l'adresse à donner à l'invité, puis charge son zoo comme d'habitude.
   - L'invité copie l'adresse reçue (Ctrl+C) avant d'ouvrir la fenêtre : le bouton « Rejoindre <adresse> »
     apparaît (rien à saisir dans le jeu). La dernière adresse utilisée est aussi proposée.
     Le presse-papiers n'est lu qu'à l'ouverture de cette fenêtre, et seulement pour y chercher une adresse.
