@@ -13,7 +13,7 @@ function T(f, e) { return FR ? f : e; }
 var out = window.__mpzOut = [];
 function send() { out.push(Array.prototype.slice.call(arguments).join('\u001f')); }
 var S = { phase: 'none', where: 'menu', role: '', players: [], addrs: [], error: '', name: '', save: '', clip: '', last: '', port: 47800 };
-var saves = [], opened = false, tab = 'host', panelOpen = false, unread = 0, filter = '', typing = {}, lists = [];
+var shownErr = '', saves = [], opened = false, tab = 'host', panelOpen = false, unread = 0, filter = '', typing = {}, lists = [];
 
 function h(tag, cls, txt) {
   var e = document.createElement(tag);
@@ -150,8 +150,12 @@ var filterIn = input(T('Filtrer les sauvegardes…', 'Filter savegames…'), 40)
 filterIn.style.width = '32vh';
 filterIn.addEventListener('input', function () { filter = filterIn.value.toLowerCase(); paintSaves(); });
 var grid = h('div', 'mpz-grid');
+var hostPass = input(T('aucun', 'none'), 60);
+hostPass.style.width = '24vh'; hostPass.style.marginRight = '2vh';
+hostPass.addEventListener('input', function () { typing.hostpass = true; });
 var pHost = h('div', 'mpz-col mpz-grow', null,
-  h('div', 'mpz-row', null, h('div', 'mpz-h mpz-grow', T('Choisissez la sauvegarde à partager', 'Choose the savegame to share')), (function () { var l = h('div', 'mpz-small mpz-mut', T('Filtrer', 'Filter')); l.style.marginRight = '1vh'; return l; })(), filterIn),
+  h('div', 'mpz-row', null, h('div', 'mpz-h mpz-grow', T('Choisissez la sauvegarde à partager', 'Choose the savegame to share')), (function () { var l = h('div', 'mpz-small mpz-mut', T('Mot de passe (facultatif)', 'Password (optional)')); l.style.marginRight = '1vh'; return l; })(), hostPass,
+    (function () { var l = h('div', 'mpz-small mpz-mut', T('Filtrer', 'Filter')); l.style.marginRight = '1vh'; return l; })(), filterIn),
   h('div', 'mpz-mut mpz-small', T('L\'autre joueur n\'a pas besoin de cette sauvegarde : votre zoo lui est envoyé au lancement. Seuls les zoos en bac à sable peuvent être hébergés pour le moment.',
     'The other player does not need this savegame: your zoo is sent to them at the start. Only sandbox zoos can be hosted for now.')),
   grid);
@@ -163,7 +167,7 @@ function paintSaves() {
     var name = s.park || s.save || ('#' + s.i);
     if (filter && (name + ' ' + s.save).toLowerCase().indexOf(filter) < 0) return;
     n++;
-    var b = btn(s.ok ? '' : 'mpz-off', T('Héberger', 'Host'), function () { send('host', String(s.i)); });
+    var b = btn(s.ok ? '' : 'mpz-off', T('Héberger', 'Host'), function () { send('host', String(s.i), hostPass.value.replace(/^\s+|\s+$/g, '')); });
     grid.appendChild(h('div', 'mpz-tile', null, h('div', 'mpz-name', name),
       h('div', 'mpz-mut mpz-small', (s.save && s.save !== name ? s.save + ' · ' : '') + s.date),
       h('div', 'mpz-small', s.animals + T(' animaux · ', ' animals · ') + s.guests + T(' visiteurs', ' guests') + (s.ok ? '' : ' · ' + s.mode)), b));
@@ -273,6 +277,8 @@ function paint() {
   err.textContent = S.error; show(err, !!S.error);
   if (!typing.name && nameIn.value !== S.name) nameIn.value = S.name;
   if (!typing.addr && !addrIn.value) addrIn.value = S.clip || S.last || '';
+  if (!typing.hostpass && hostPass.value !== S.hostpass) hostPass.value = S.hostpass || '';
+  if (S.error !== shownErr) { shownErr = S.error; if (S.error && ph === 'none' && S.error.indexOf(T('mot de passe', 'password')) >= 0) tab = 'join'; }
   var port = S.port !== 47800 ? ':' + S.port : '';
   if (lobby) {
     lobTitle.textContent = host ? T('Votre salon', 'Your lobby') : T('Dans le salon de ', 'In the lobby of ') + ((S.players[0] && S.players[0].host && S.players[0].name) || T('l\'hôte', 'the host'));
@@ -281,7 +287,7 @@ function paint() {
       lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Adresse à donner à l\'autre joueur', 'Address to give to the other player')));
       lobInfo.appendChild(h('div', 'mpz-addr', S.addrs.length ? S.addrs[0] + port : T('aucun réseau', 'no network')));
       if (S.addrs.length > 1) lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Autres réseaux (VPN…) : ', 'Other networks (VPN…): ') + S.addrs.slice(1, 4).map(function (a) { return a + port; }).join(', ')));
-      lobInfo.appendChild(h('div', 'mpz-small', T('Zoo : ', 'Zoo: ') + S.save));
+      lobInfo.appendChild(h('div', 'mpz-small', T('Zoo : ', 'Zoo: ') + S.save + ' · ' + (S.hostpass ? T('mot de passe demandé', 'password required') : T('sans mot de passe', 'no password'))));
       lobHint.textContent = T('Même réseau local : l\'adresse suffit. Par Internet : redirigez le port TCP ' + S.port + ' de votre box vers ce PC, ou utilisez tous les deux un réseau privé (Hamachi, ZeroTier, Radmin VPN…).',
         'Same local network: the address is enough. Over the Internet: forward TCP port ' + S.port + ' of your router to this PC, or both use a private network (Hamachi, ZeroTier, Radmin VPN…).');
     } else {
@@ -355,7 +361,7 @@ window.MPZ = {
   set: function (s) { var k; for (k in s) S[k] = s[k]; if (s.fr !== undefined) FR = !!s.fr; paint(); },
   saves: function (l) { saves = l || []; paintSaves(); },
   chat: function (c) { addLine(c); },
-  open: function () { opened = true; send('open'); paint(); }
+  open: function (keep) { opened = true; send('open', keep ? 'keep' : ''); paint(); }
 };
 var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 document.body.appendChild(root); document.body.appendChild(tog); document.body.appendChild(panel); document.body.appendChild(toasts);

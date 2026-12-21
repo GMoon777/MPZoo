@@ -140,9 +140,10 @@ end
 local function setPhase(s) if B.sPhase ~= s then L("phase " .. B.sPhase .. " -> " .. s) B.sPhase = s end end
 B.Reset = function()
   B.tPeer, B.nSave, B.sSave, B.tTry, B.sHostName, B.sHostSave, B.bReady, B.bStarted = nil, nil, nil, nil, nil, nil, false, false
+  B.bSaidName = false   -- a new connection introduces itself again
   setPhase("none")
 end
-B.Host = function(nSave)
+B.Host = function(nSave, sPassword)
   local hud = atMenu()
   local tok = hud and hud.tAvailableSaves and hud.tAvailableSaves[nSave]
   if not tok then B.sError = T("Sauvegarde introuvable.", "Savegame not found.") return end
@@ -150,6 +151,8 @@ B.Host = function(nSave)
   if K.sRole then K.Stop() end
   B.Reset()
   B.nSave = nSave
+  -- the password the guests must give (empty: none), kept for the next time
+  if sPassword ~= nil then cfg().password = field(sPassword, 60):gsub("^%s+", ""):gsub("%s+$", "") MPZ.Menu.Save() end
   for _, s in ipairs(B.Saves()) do if s.i == nSave then B.sSave = s.park ~= "" and s.park or s.save end end
   L("host: " .. tostring(K.Start("host", nil, MPZ.Menu.Port(), cfg().password)))
   setPhase("lobbyHost")
@@ -167,10 +170,10 @@ B.Join = function(sAddr, sPassword)
   local K = link()
   if K.sRole then K.Stop() end
   B.Reset()
-  if sPassword ~= nil then cfg().password = tostring(sPassword) end
+  -- the guest's password is only for this game: the one kept in config.lua is the one this player asks as a host
   B.tTry = { t = t, i = 1, tStart = now(), tSince = now() }
   K.bAsked = false
-  L("join: " .. tostring(K.Start("guest", t[1].h, t[1].p, cfg().password)))
+  L("join: " .. tostring(K.Start("guest", t[1].h, t[1].p, field(sPassword or "", 60))))
   cfg().last = t[1].h .. (t[1].p ~= MPZ.Menu.Port() and (":" .. t[1].p) or "")
   MPZ.Menu.Save()
   setPhase("connecting")
@@ -179,10 +182,19 @@ end
 -- leaves the lobby or the game (host: closes it for the guest too)
 B.Leave = function(sWhy)
   local K = link()
+  local bGuest = K.sRole == "guest"
   if K.sRole == "host" then send("LOBBY|CLOSED|" .. field(sWhy or "closed")) steamPresence(false)
-  elseif K.sRole == "guest" then send("BYE|left") end
+  elseif bGuest then send("BYE|left") end
   if K.sRole then L("leave: " .. tostring(K.Stop())) end
   B.Reset()
+  if bGuest then B.ToMenu(false) end
+end
+-- a guest out of the game goes back to the main menu: the zoo it is in is the host's, not one of its own
+B.ToMenu = function(bSayWhy)
+  if B.bAtMenu or atMenu() then return end
+  B.bReopen = bSayWhy and true or false
+  local ok, err = pcall(api.game.RequestReturnToStart)
+  L("guest back to the main menu -> " .. tostring(ok) .. " " .. tostring(err))
 end
 B.Start = function()
   local K, hud = link(), atMenu()
@@ -223,6 +235,7 @@ B.OnFrame = function(a)
       B.Reset()
       B.sError = T("L'hôte a fermé la partie.", "The host closed the game.")
       B.Chat("sys", "MPZoo", B.sError)
+      B.ToMenu(true)
     end
   end
 end
@@ -233,16 +246,16 @@ end
 
 ---------------------------------------------------------------- what the page asks
 local tUi = {}
-tUi.open = function()
+tUi.open = function(sKeep)
   B.bOpen = true
-  B.sError = nil
+  if sKeep ~= "keep" then B.sError = nil end
   local s = MPZ.Menu.Text(2)   -- the clipboard, only looked at for an address
   B.sClip = MPZ.Menu.Address(s) and s or nil
   push("MPZ.saves(" .. json(B.Saves()) .. ")")
 end
 tUi.shut = function() B.bOpen = false end
 tUi.name = function(s) s = cleanName(s) if s ~= "" and s ~= B.sName then B.sName = s cfg().name = s MPZ.Menu.Save() if link().bUp then if link().sRole == "host" then B.SendState() else send("LOBBY|NAME|" .. field(s, 24)) end end end end
-tUi.host = function(s) B.sError = nil B.Host(tonumber(s) or 0) end
+tUi.host = function(s, p) B.sError = nil B.Host(tonumber(s) or 0, p) end
 tUi.start = function() B.sError = nil B.Start() end
 tUi.join = function(s, p) B.sError = nil B.Join(s, p) end
 tUi.leave = function() B.sError = nil B.Leave("closed") end
@@ -262,7 +275,7 @@ B.OnUi = function(s)
 end
 
 ---------------------------------------------------------------- per-frame work
-local tErr = { ["wrong password"] = { "Mot de passe refusé par l'hôte.", "The host refused the password." } }
+local tErr = { ["wrong password"] = { "L'hôte a refusé le mot de passe. Entrez celui qu'il vous a donné dans « Rejoindre une partie ».", "The host refused the password. Enter the one they gave you in \"Join a game\"." } }
 local function linkError(s)
   s = tostring(s or "")
   if tErr[s] then return T(tErr[s][1], tErr[s][2]) end
@@ -272,7 +285,7 @@ end
 B.State = function()
   local K = link()
   local t = { phase = B.sPhase, role = K.sRole or "", where = B.bAtMenu and "menu" or "game", name = B.Name(), version = tostring(MPZ.sVersion),
-    error = B.sError or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
+    error = B.sError or "", hostpass = cfg().password or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
     save = (K.sRole == "host" and B.sSave or B.sHostSave) or "", clip = B.sClip or "", last = cfg().last or "", fr = MPZ.Menu.T(true, false),
     steam = N.steam and true or false, session = MPZ.bSession and true or false }
   local p = { bList = true }
@@ -355,6 +368,8 @@ B.Tick = function()
       elseif B.Join(s) then push("MPZ.open()") end
     end
   end
+  -- back on the main menu after a game the host closed: the window says why
+  if B.bReopen and B.bAtMenu and MPZ.Menu.bPage and B.nTick % 60 == 0 then B.bReopen = false push("MPZ.open(true)") end
   -- 4. the page
   local s = json(B.State())
   if s ~= B.sPushed then B.sPushed = s push("MPZ.set(" .. s .. ")") end

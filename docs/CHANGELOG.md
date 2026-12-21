@@ -12,6 +12,10 @@
   state, chat, resynchronise, invite, leave); new messages show for a few seconds when the panel is closed.
 - **Steam invitations**: "Invite Steam friends" opens Steam's invitation window, and friends see "Join Game". The
   invitation carries the host's addresses; the guest's game joins the lobby by itself, also when Steam had to start it.
+- The host chooses an optional password in **Host a game** (kept for the next time); a refused guest is told to type
+  it in **Join a game**.
+- A guest who leaves, or whose host closes the game, goes back to the main menu by itself; the window says why.
+- The game's own return to the main menu stops the session first (it could crash the game).
 - Launcher: a thank-you window with the ways to support the mod (Ko-fi, Discord, GitHub) opens each time the game
   closes; the same links stay at the bottom of the main window.
 - Launcher, as in MPFever: it updates itself from the GitHub releases (checked at each start, size and SHA-256 of the

@@ -22,7 +22,8 @@ JOUER
 1. Cliquez « Jouer à Planet Zoo 2 » dans le launcher (ou lancez le jeu depuis Steam).
 2. Au menu principal du jeu, cliquez la carte « Multijoueur ». Une fenêtre s'ouvre, avec deux onglets
    et votre pseudo (celui de Steam par défaut).
-  - « Héberger une partie » : choisissez une de vos sauvegardes en bac à sable et cliquez « Héberger ».
+  - « Héberger une partie » : tapez si vous voulez un mot de passe, choisissez une de vos sauvegardes
+    en bac à sable et cliquez « Héberger ».
     Votre SALON s'ouvre : il affiche l'adresse à donner à l'autre joueur, les joueurs présents et une
     discussion. « Inviter des amis Steam » envoie une invitation qui contient cette adresse.
   - « Rejoindre une partie » : saisissez l'adresse donnée par l'hôte (192.168.1.20, ou adresse:port),
@@ -35,12 +36,13 @@ JOUER
    de la connexion, discussion (les nouveaux messages s'affichent aussi quelques secondes quand le
    panneau est fermé), « Resynchroniser », « Inviter », « Quitter ».
 Un invité peut aussi rejoindre une partie déjà lancée : il reçoit le zoo aussitôt. Revenir au menu
-principal met fin à la partie multijoueur pour ce joueur (pour les deux si c'est l'hôte).
+principal met fin à la partie multijoueur pour ce joueur. Quand l'invité quitte, ou quand l'hôte ferme
+la partie, l'invité revient tout seul au menu principal, et la fenêtre dit pourquoi.
 Si la carte « Multijoueur » manque (après une mise à jour du jeu), une fenêtre plus simple s'ouvre
 depuis la carte « Bac à sable ». Le presse-papiers n'est lu qu'à l'ouverture de la fenêtre, et
 seulement pour y chercher une adresse.
-Port et mot de passe (facultatifs) : fichier MPZoo\config.lua du dossier du jeu, par exemple
-  return { port = 47800, password = "secret" }   -- le même mot de passe des deux côtés
+Port : fichier MPZoo\config.lua du dossier du jeu (47800 par défaut). Le mot de passe choisi dans
+« Héberger une partie » y est gardé pour la fois suivante.
 
 Par Internet : l'hôte ouvre le port TCP 47800 sur sa box (redirection vers son PC), ou bien les
 deux joueurs utilisent un réseau privé (ZeroTier, Tailscale, Radmin VPN, Hamachi...) et l'invité

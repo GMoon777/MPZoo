@@ -22,9 +22,9 @@ PLAY
 1. Click "Play Planet Zoo 2" in the launcher (or start the game from Steam).
 2. On the game's main menu, click the "Multiplayer" card. A window opens, with two tabs and your
    player name (your Steam name by default).
-  - "Host a game": pick one of your sandbox saves and click "Host". Your LOBBY opens: it shows the
-    address to give to the other player, the players and a chat. "Invite Steam friends" sends an
-    invitation that carries this address.
+  - "Host a game": optionally type a password, pick one of your sandbox saves and click "Host".
+    Your LOBBY opens: it shows the address to give to the other player, the players and a chat.
+    "Invite Steam friends" sends an invitation that carries this address.
   - "Join a game": type the address the host gave you (192.168.1.20, or address:port), the password
     if they set one, then "Join". An address copied to the clipboard (Ctrl+C) or the last one used
     is already filled in. Accepting a Steam invitation does the same without typing.
@@ -35,11 +35,12 @@ PLAY
    chat (new messages also show for a few seconds when the panel is closed), "Resynchronise",
    "Invite", "Leave".
 A guest can also join a game that is already running: they receive the zoo at once. Going back to
-the main menu ends the multiplayer game for that player (for both when the host does it).
+the main menu ends the multiplayer game for that player. When the guest leaves, or when the host
+closes the game, the guest goes back to the main menu by itself, and the window says why.
 If the "Multiplayer" card is missing (after a game update), a simpler dialog opens from the
 "Sandbox" card. The clipboard is only read when the window opens, and only to look for an address.
-Port and password (optional): file MPZoo\config.lua in the game folder, for example
-  return { port = 47800, password = "secret" }   -- the same password on both sides
+Port: file MPZoo\config.lua in the game folder (47800 by default). The password chosen in
+"Host a game" is kept there for the next time.
 
 Over the Internet: the host forwards TCP port 47800 on their router to their PC, or both players
 use a private network (ZeroTier, Tailscale, Radmin VPN, Hamachi...) and the guest types the host's

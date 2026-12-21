@@ -47,20 +47,20 @@ Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a tradem
 2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod by itself: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
 3. Click **Play Planet Zoo 2** (or start the game from Steam).
 4. On the main menu, click the new **Multiplayer** card. A window opens with two tabs and your player name (your Steam name by default):
-   - **Host a game**: pick one of your sandbox saves and click **Host**. Your **lobby** opens: it shows the address to give to your friend, the players, and a chat. **Invite Steam friends** sends them an invitation that carries this address.
+   - **Host a game**: optionally type a password, pick one of your sandbox saves and click **Host**. Your **lobby** opens: it shows the address to give to your friend, the players, and a chat. **Invite Steam friends** sends them an invitation that carries this address.
    - **Join a game**: type the address the host gave you (`192.168.1.20`, or `address:port`), the password if the host set one, and click **Join**. An address copied to the clipboard, or the last one used, is already filled in. Accepting a Steam invitation (or **Join Game** on a friend) does the same without typing.
 5. In the lobby, the guest clicks **I am ready**, and the host clicks **Start the game**: the host's zoo loads, is sent to the guest and loads there by itself (20 to 40 seconds). Nobody needs the save beforehand.
 6. In the zoo, the **MPZoo** button (top right) opens the session panel: players, connection state, **chat** (new messages also show for a few seconds when the panel is closed), **Resynchronise**, **Invite**, **Leave**.
 
 <p align="center"><img src="docs/menu.jpg" alt="The Multiplayer card on the main menu of Planet Zoo 2" width="420"></p>
 
-A guest can also join while the game is already running: they receive the zoo at once. Going back to the main menu ends the multiplayer game for that player (for both when the host does it).
+A guest can also join while the game is already running: they receive the zoo at once. When the guest leaves, or when the host closes the game (or goes back to the main menu), the guest goes back to the main menu by itself; the window then says why.
 
 If the card does not appear (after a game update, for instance), a simpler dialog opens from the **Sandbox** card instead: host, join the copied address, play alone.
 
 **Updates are automatic**: each time it starts, the launcher asks GitHub for a newer release, installs it (size and SHA-256 checked), restarts and updates the mod in the game. `autoupdate=0` in `%APPDATA%\MPZoo\launcher.ini` turns this off, `autoupdate=ask` asks first.
 
-The port (47800) and an optional password, the same on both sides, are set in `MPZoo\config.lua` in the game's folder: `return { port = 47800, password = "secret" }`.
+The port (47800) is set in `MPZoo\config.lua` in the game's folder. The password chosen in **Host a game** is kept there for the next time.
 
 A lost connection reconnects by itself, and the guest receives the host's zoo again. When the game closes, the launcher shows a short thank-you window with the ways to support the mod.
 
@@ -97,7 +97,7 @@ What changed: [CHANGELOG](docs/CHANGELOG.md).
 | The Multiplayer window does not open | Check in the launcher that the mod is installed (« Mod installed »), and restart the game. |
 | No save in **Host a game** | Only sandbox zoos can be hosted: create a sandbox zoo, save it, and open the window again. |
 | « Could not connect to … » | Check the address, that the host's lobby is open, and that port 47800 reaches the host (router, Windows firewall). |
-| The host refuses the guest | Both players need the same MPZoo version, and the same password if the host set one in `MPZoo\config.lua`. |
+| The host refuses the guest | Both players need the same MPZoo version. If the host set a password, type it in **Join a game**. |
 | The Steam invitation window does not open | Enable the Steam overlay for the game. |
 | The guest's game shows the loading screen during play | The two zoos differed and the guest received the host's zoo again. If it happens often, please report it with the logs. |
 

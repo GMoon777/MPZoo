@@ -4,7 +4,8 @@ import os, sys, lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = r'''
 NOW, AT_MENU, OUT, PUSH, PAGE, LOADED, STEAM, INVITE = 0, true, {}, {}, {}, nil, {}, ""
-api = { localisation = { GetLocalisedText = function(k) return k == "Cancel" and "Annuler" or "" end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
+RETURNS = 0
+api = { game = { RequestReturnToStart = function() RETURNS = RETURNS + 1 AT_MENU = true end }, localisation = { GetLocalisedText = function(k) return k == "Cancel" and "Annuler" or "" end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
 local cur, big = "", ""
 local function word(s, i) s = s:sub(i * 8 + 1, i * 8 + 8) s = s .. string.rep("\0", 8 - #s) return (string.unpack("<i8", s)) end
 HUD = { tAvailableSaves = { "a", "b", "c" }, LoadZoo = function(self, id, mode) LOADED = id .. "/" .. mode return true end,
@@ -54,17 +55,19 @@ check('ouverture : sauvegardes envoyees a la page, textes du jeu traduits en cla
 check('sauvegardes : seul le bac a sable peut etre heberge', '"i":3,"mode":"Franchise","ok":false' in saves[0])
 H.globals().ui('name', '  Hôte<b>|x  '); check('pseudo : nettoye et garde', H.eval('MPZ.Lobby.Name()') == 'Hôtebx' and H.eval('MPZ.tConfig.name') == 'Hôtebx', H.eval('MPZ.Lobby.Name()'))
 H.globals().ui('host', '9'); check('heberger une sauvegarde inconnue : refuse', H.eval('MPZ.Link.sRole') is None and 'introuvable' in H.eval('MPZ.Lobby.sError'))
-H.globals().ui('host', '2'); H.globals().ticks(20)
+H.globals().ui('host', '2', ' secret '); H.globals().ticks(20)
 st = H.globals().state()
 check('heberger : salon ouvert, lien hote, zoo choisi', H.eval('MPZ.Link.sRole') == 'host' and '"phase":"lobbyHost"' in st and '"save":"Zoo b"' in st and '"addrs":["192.168.0.10"]' in st, st)
 check('heberger : presence Steam avec l\'adresse', '3:+mpzoo_connect 192.168.0.10:47800' in list(H.eval('STEAM').values()), list(H.eval('STEAM').values()))
 check('heberger : rien n\'est charge avant le lancement', H.eval('LOADED') is None)
+check('heberger : mot de passe choisi, garde, donne au lien', H.eval('MPZ.tConfig.password') == 'secret' and H.eval('MPZ.Link.sPw') == 'secret' and '"hostpass":"secret"' in H.globals().state())
 # the guest joins
 G.globals().ui('name', 'Invité'); G.globals().ui('join', 'pas une adresse', '')
 check('rejoindre : adresse invalide refusee', G.eval('MPZ.Link.sRole') is None and 'valide' in G.eval('MPZ.Lobby.sError'))
 G.globals().ui('join', '192.168.0.10:47811', 'secret'); G.globals().ticks(20)
 check('rejoindre : lien invite, port, mot de passe, adresse gardee', G.eval('MPZ.Link.sRole .. MPZ.Link.sPeer .. MPZ.Link.nPort .. MPZ.Link.sPw') == 'guest192.168.0.1047811secret'
       and G.eval('MPZ.tConfig.last') == '192.168.0.10:47811' and '"phase":"connecting"' in G.globals().state())
+check('rejoindre : le mot de passe de l\'invite n\'est pas garde comme celui d\'hote', G.eval('MPZ.tConfig.password') == '')
 H.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true'); G.execute('MPZ.Link.bUp = true'); G.globals().ticks(20); pump(G, H); H.globals().ticks(20); pump(H, G); G.globals().ticks(20)
 sh, sg = H.globals().state(), G.globals().state()
 check('salon, hote : voit l\'invite, pas pret', '{"host":false,"me":false,"name":"Invité","ready":false,"up":true}' in sh, sh)
@@ -88,9 +91,15 @@ G.globals().ui('resync'); check('resynchroniser : demande au lien', G.eval('RESY
 H.execute('AT_MENU = true MPZ.bSession = false'); H.globals().ticks(300); pump(H, G); G.globals().ticks(20)
 check('hote revenu au menu : partie fermee, presence Steam retiree', H.eval('MPZ.Link.sRole') is None and '"phase":"none"' in H.globals().state() and '5:' in list(H.eval('STEAM').values())[-4:])
 check('invite : prevenu, lien arrete', G.eval('MPZ.Link.sRole') is None and 'fermé' in G.eval('MPZ.Lobby.sError'))
+check('invite : ramene au menu principal', G.eval('RETURNS') == 1)
+G.execute('MPZ.Menu.bPage = true'); G.globals().ticks(70)
+check('invite au menu : fenetre rouverte avec la raison', 'MPZ.open(true)' in list(G.eval('PUSH').values()) and 'fermé' in G.eval('MPZ.Lobby.sError'))
+G.globals().ui('open', 'keep'); check('fenetre rouverte : le message reste', 'fermé' in G.eval('MPZ.Lobby.sError'))
+G.globals().ui('open'); check('fenetre ouverte par le joueur : message efface', G.eval('MPZ.Lobby.sError') is None)
+check('hote revenu au menu : il n\'est pas renvoye une seconde fois', H.eval('RETURNS') == 0)
 # refusals and lost connections
 G.execute('AT_MENU = true MPZ.bSession = false'); G.globals().ui('join', '10.0.0.1', ''); G.execute('MPZ.Link.sLastError = "wrong password"'); G.globals().ticks(20)
-check('mot de passe refuse : message clair, retour au menu', G.eval('MPZ.Link.sRole') is None and 'Mot de passe' in G.eval('MPZ.Lobby.sError'))
+check('mot de passe refuse : message clair, retour au menu', G.eval('MPZ.Link.sRole') is None and 'mot de passe' in G.eval('MPZ.Lobby.sError'))
 G.globals().ui('join', '10.0.0.1', ''); G.execute('MPZ.Link.sLastError = "version 1.0 here, 0.9 there"'); G.globals().ticks(20)
 check('versions differentes : message clair', 'même version' in G.eval('MPZ.Lobby.sError'))
 G.globals().ui('join', '10.0.0.1', ''); G.globals().ticks(100, 0.5)
