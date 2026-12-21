@@ -976,6 +976,8 @@ local function forward(a, res, nFromK)
   elseif c == "DELETE" then
     local t = {} for part in a[2]:gmatch("[^,]+") do local sId, sName = part:match("^([^~]+)~?(.*)$") t[#t + 1] = pid(sId) .. "~" .. sName end
     out("DELETE|" .. table.concat(t, ","), nFromK)
+  elseif c == "ZONE" and a[2] == "PART" then
+    out("ZONE|PART|" .. tostring(a[3]) .. "|" .. pid(a[4]), nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
     local new = {} for sId, sName in tostring(res):gmatch("(%d+)~([^,]+)") do new[tonumber(sId)] = sName end

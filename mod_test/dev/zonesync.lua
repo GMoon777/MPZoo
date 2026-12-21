@@ -1,11 +1,12 @@
 -- Work zones of the staff ("patrol zones"), replicated call by call as the game's own tool makes them:
 --   ZONE|CREATE|uid            ZONE|CLEAR|uid            ZONE|NAME|uid|name          ZONE|DEL|uid
---   ZONE|PART|uid|part id      (a placed part: id translated as coop.lua does)
+--   ZONE|PART|uid|part id      (a placed part: the receiver's own id for it; coop.lua's out() writes it for each peer)
 --   ZONE|ENT|uid|place         (a habitat, an exhibit, a facility entity: named by where it stands, see setsync.lua)
 --   ZONE|STAFF|staff key|uid   (uid "none": no zone)
 -- A zone is never named by its id (nothing says the ids are the same in both games) but by a uid:
 --   "z<name>#<rank>" for the zones of the loaded zoo (rank among the zones of that name, in id order),
---   "h<n>" / "g<n>" for those created by the host / the guest in this session.
+--   "h<n>" for those the host creates in this session, "g<tag>-<n>" for a guest's (tag: this game's, so that two guests
+--   never make the same uid).
 if MPZ.ZoneSync and MPZ.ZoneSync.Uninstall then pcall(MPZ.ZoneSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local S = W.staff
@@ -17,8 +18,19 @@ local function L(s) MPZ.log("ZONE " .. tostring(s)) end
 local function clean(s) return (tostring(s):gsub("[|~%c]", "/")) end
 local function send(s)
   M.nSent = M.nSent + 1
+  if s:find("\1", 1, true) and MPZ.Coop.Out then L("send " .. s:gsub("[\1\2]", "") .. " (each peer with its ids)") MPZ.Coop.Out(s) return end
   L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s)))
 end
+-- a tag of this game for the uids of the zones a guest creates
+local function tag()
+  local h = 0
+  local s = tostring(MPZ.Lobby and MPZ.Lobby.Name and MPZ.Lobby.Name() or "") .. tostring(api.time.GetTotalTimeUnscaled())
+  for i = 1, #s do h = (h * 31 + s:byte(i)) % 1679616 end   -- 36^4
+  local r, d = "", "0123456789abcdefghijklmnopqrstuvwxyz"
+  for _ = 1, 4 do local k = h % 36 r = d:sub(k + 1, k + 1) .. r h = h // 36 end
+  return r
+end
+local sTag = MPZ.sCoopPeer and tag() or nil
 local function register(uid, id) M.tUid[id] = uid M.tId[uid] = id end
 local function zones()
   local ok, t = pcall(function() return S:GetAllPatrolZones(false, true) end)
@@ -95,7 +107,7 @@ end
 wrap("CreatePatrolZone", nil, function(id)
   if id == nil then return nil end
   nSeq = nSeq + 1
-  local uid = (MPZ.sCoopPeer and "g" or "h") .. nSeq
+  local uid = sTag and ("g" .. sTag .. "-" .. nSeq) or ("h" .. nSeq)
   register(uid, id)
   return "ZONE|CREATE|" .. uid
 end)
@@ -109,10 +121,8 @@ wrap("AddPlacementPartToPatrolZone", function(id, nPart)
   local uid = uidOf(id, "AddPlacementPartToPatrolZone")
   if not uid then return nil end
   local C = MPZ.Coop
-  if type(nPart) ~= "number" or not (C.tPeerId[nPart] or nPart <= C.nBase) then
-    M.nNotSent = M.nNotSent + 1 L("NOT SENT part " .. tostring(nPart) .. " of zone " .. uid .. ": the peer's id for it is unknown") return nil
-  end
-  return "ZONE|PART|" .. uid .. "|" .. tostring(C.tPeerId[nPart] or nPart)
+  if type(nPart) ~= "number" then M.nNotSent = M.nNotSent + 1 L("NOT SENT part " .. tostring(nPart) .. " of zone " .. uid) return nil end
+  return "ZONE|PART|" .. uid .. "|" .. C.Pid(nPart)   -- each peer gets its own id for the part (a peer that does not know it gets nothing)
 end)
 wrap("AddEntityToPatrolZone", function(id, e)
   local uid = uidOf(id, "AddEntityToPatrolZone")
@@ -135,12 +145,6 @@ local function apply(fn, ...)
   local ok, r = pcall(fn, ...)
   bApply = bPrev
   return ok, r
-end
-local function myPart(nPeer)
-  local C = MPZ.Coop
-  for mine, theirs in pairs(C.tPeerId) do if theirs == nPeer then return mine end end
-  if nPeer <= C.nBase then return nPeer end
-  return nil
 end
 MPZ.Coop.H.ZONE = function(a)
   M.nRecv = M.nRecv + 1
@@ -171,7 +175,7 @@ MPZ.Coop.H.ZONE = function(a)
       ok, err = apply(function() return P.DestroyPatrolZone(S, id) end)
       M.tUid[id] = nil M.tId[a[3]] = nil
     elseif sOp == "PART" then
-      local nPart = myPart(tonumber(a[4]) or -1)
+      local nPart = tonumber(a[4])   -- already this game's id
       if not nPart or W.placement:GetPartResourceName(nPart) == nil then return "REFUSED|ZONE|PART|no part " .. tostring(a[4]) end
       ok, err = apply(function() return P.AddPlacementPartToPatrolZone(S, id, nPart) end)
     elseif sOp == "ENT" then

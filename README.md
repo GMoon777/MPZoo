@@ -143,6 +143,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
 - `mod_test/hub2_test.py`: the hub without reloading anybody, and animals bought at the market by the host and by a guest, placed, then found in both zoos.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
+- `mod_test/zone_test.py`: staff work zones with three players, each game getting its own ids.
 - `mod_test/pause_test.py`: the pause while guests load, with a slow, a crashing and a frozen scripted player.
 - `mod_test/multi_test.py`: three players on two PCs (a scripted third player): every action passed on with each game's own ids, chat, players' list, departure, late arrival.
 - `mod_test/steam_test.py [--lan]` and `money_test.py`: a whole game on two PCs, through Steam's network or by address, and a limited budget spent on both sides.

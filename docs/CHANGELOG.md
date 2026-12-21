@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-21)
+
+- Staff work zones: a part built during the game and added to a zone now reaches every game with that game's own id for
+  it (it could point at another part, even with two players), the host passes it on to each guest with its ids, and two
+  guests can no longer create zones with the same internal name.
+
 ## 0.4.0 (2026-12-21) - multiplayer menu in the game
 
 - Main menu: a new **Multiplayer** card opens the multiplayer window, with a player name (the Steam name by default)
