@@ -156,8 +156,8 @@ hostPass.addEventListener('input', function () { typing.hostpass = true; });
 var pHost = h('div', 'mpz-col mpz-grow', null,
   h('div', 'mpz-row', null, h('div', 'mpz-h mpz-grow', T('Choisissez la sauvegarde à partager', 'Choose the savegame to share')), (function () { var l = h('div', 'mpz-small mpz-mut', T('Mot de passe (facultatif)', 'Password (optional)')); l.style.marginRight = '1vh'; return l; })(), hostPass,
     (function () { var l = h('div', 'mpz-small mpz-mut', T('Filtrer', 'Filter')); l.style.marginRight = '1vh'; return l; })(), filterIn),
-  h('div', 'mpz-mut mpz-small', T('L\'autre joueur n\'a pas besoin de cette sauvegarde : votre zoo lui est envoyé au lancement. Un zoo de franchise ou de carrière s\'ouvre en défi ou en bac à sable, comme dans le menu du jeu.',
-    'The other player does not need this savegame: your zoo is sent to them at the start. A franchise or career zoo opens as a challenge or a sandbox, as in the game\'s menu.')),
+  h('div', 'mpz-mut mpz-small', T('Les autres joueurs n\'ont pas besoin de cette sauvegarde : votre zoo leur est envoyé au lancement. Un zoo de franchise ou de carrière s\'ouvre en défi ou en bac à sable, comme dans le menu du jeu.',
+    'The other players do not need this savegame: your zoo is sent to them at the start. A franchise or career zoo opens as a challenge or a sandbox, as in the game\'s menu.')),
   grid);
 pHost.style.overflow = 'hidden';
 function modeName(m) {
@@ -238,7 +238,7 @@ function playersInto(box, title) {
     if (!p.me && p.up === false) r.appendChild(h('span', 'mpz-tag mpz-no', T('connexion perdue', 'connection lost')));
     box.appendChild(r);
   });
-  if (S.role === 'host' && S.players.length < 2) box.appendChild(h('div', 'mpz-mut mpz-small', T('En attente de l\'autre joueur…', 'Waiting for the other player…')));
+  if (S.role === 'host' && S.phase === 'lobbyHost') box.appendChild(h('div', 'mpz-mut mpz-small', S.players.length < 2 ? T('En attente des autres joueurs (8 invités au plus)…', 'Waiting for the other players (8 guests at most)…') : T('D\'autres joueurs peuvent encore rejoindre (8 invités au plus).', 'More players can still join (8 guests at most).')));
 }
 
 // ---------------------------------------------------------------- in a zoo: button, panel, messages
@@ -267,8 +267,8 @@ var toasts = h('div'); toasts.id = 'mpz_toasts';
 
 // ---------------------------------------------------------------- everything shown according to the state
 function linkText() {
-  if (S.link === 'saving' || S.link === 'sending') return T('Envoi du zoo à l\'autre joueur…', 'Sending the zoo to the other player…');
-  if (S.link === 'waiting for guest') return T('L\'autre joueur charge le zoo…', 'The other player is loading the zoo…');
+  if (S.link === 'saving' || S.link === 'sending') return T('Envoi du zoo aux autres joueurs…', 'Sending the zoo to the other players…');
+  if (S.link === 'waiting for guest') return T('Les autres joueurs chargent le zoo…', 'The other players are loading the zoo…');
   if (S.link === 'receiving') return T('Réception du zoo de l\'hôte…', 'Receiving the host\'s zoo…');
   if (S.link === 'loading') return T('Chargement du zoo de l\'hôte…', 'Loading the host\'s zoo…');
   if (!S.up) return S.role === 'host' ? T('Aucun joueur connecté : en attente.', 'No player connected: waiting.') : T('Connexion à l\'hôte perdue : nouvelle tentative…', 'Connection to the host lost: trying again…');
@@ -294,7 +294,7 @@ function paint() {
     lobTitle.textContent = host ? T('Votre salon', 'Your lobby') : T('Dans le salon de ', 'In the lobby of ') + ((S.players[0] && S.players[0].host && S.players[0].name) || T('l\'hôte', 'the host'));
     while (lobInfo.firstChild) lobInfo.removeChild(lobInfo.firstChild);
     if (host) {
-      lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Adresse à donner à l\'autre joueur', 'Address to give to the other player')));
+      lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Adresse à donner aux autres joueurs', 'Address to give to the other players')));
       lobInfo.appendChild(h('div', 'mpz-addr', S.addrs.length ? S.addrs[0] + port : T('aucun réseau', 'no network')));
       if (S.addrs.length > 1) lobInfo.appendChild(h('div', 'mpz-small mpz-mut', T('Autres réseaux (VPN…) : ', 'Other networks (VPN…): ') + S.addrs.slice(1, 4).map(function (a) { return a + port; }).join(', ')));
       if (S.steamid) lobInfo.appendChild(h('div', 'mpz-small', T('Par Steam, sans adresse ni port : « Inviter des amis Steam », ou donnez le code ', 'Through Steam, with no address or port: "Invite Steam friends", or give the code ') + 'steam:' + S.steamid));
@@ -308,9 +308,10 @@ function paint() {
       lobHint.textContent = T('Cliquez « Prêt » : l\'hôte lance ensuite la partie, et le zoo se charge tout seul chez vous.', 'Click "Ready": the host then starts the game, and the zoo loads by itself on your side.');
     }
     playersInto(lobPlayers, T('Joueurs', 'Players'));
-    var guest = S.players.filter(function (p) { return !p.host; })[0];
+    var guests = S.players.filter(function (p) { return !p.host; }), guest = guests[0];
+    var notReady = guests.filter(function (p) { return !p.ready; }).length;
     show(bStart, host); show(bInvite, host && S.steam); show(bReady, !host);
-    off(bStart, !!guest && !guest.ready);
+    off(bStart, notReady > 0);
     bStart.textContent = guest ? T('Lancer la partie', 'Start the game') : T('Lancer la partie seul', 'Start the game alone');
     bReady.textContent = S.ready ? T('✓ Prêt (annuler)', '✓ Ready (cancel)') : T('Je suis prêt', 'I am ready');
     bReady.className = 'mpz-btn' + (S.ready ? ' mpz-sec' : '');
@@ -357,7 +358,7 @@ function card() {
     var c = src.cloneNode(true); c.id = 'mpzoo_card';
     lit(c, false);
     var e = c.querySelector('.ImageButton_label'); if (e) e.textContent = T('Multijoueur', 'Multiplayer');
-    e = c.querySelector('.ImageButton_subLabel'); if (e) e.textContent = T('Jouez à deux dans le même zoo avec MPZoo !', 'Play together in the same zoo with MPZoo!');
+    e = c.querySelector('.ImageButton_subLabel'); if (e) e.textContent = T('Jouez à plusieurs dans le même zoo avec MPZoo !', 'Play together in the same zoo with MPZoo!');
     e = c.querySelector('.ImageButton_image'); if (e) e.style.backgroundImage = 'url(img/Frontend/Textures/HomeButton_Background_Career.png)';
     e = c.querySelector('.ImageButton_labelIcon'); if (e) e.style.backgroundImage = 'url(img/icons/Icon_Platform_PC.svg)';
     c.addEventListener('mouseenter', function () { lit(c, true); });

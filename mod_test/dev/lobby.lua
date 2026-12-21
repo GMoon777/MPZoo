@@ -2,7 +2,9 @@
 -- chat, Steam invitations. The window itself is drawn in the game's interface page by ui.lua; this file talks to it
 -- through the library (texts pushed to the page, the page's clicks read back) and to the other player through link.lua.
 --
+-- Up to 8 guests: each one talks to the host only; the host passes the chat on and tells everyone who is there.
 -- Messages added to the link: LOBBY|NAME|name (guest), LOBBY|READY|0 or 1 (guest), LOBBY|STATE|host's name|save|lobby or game,
+--   LOBBY|PLAYERS|name~ready~me;... (host, to each guest: the guests, "me" marking the receiver),
 --   LOBBY|START (the host loads the zoo), LOBBY|CLOSED|why, CHAT|name|text.
 -- Phases shown by the page: none, lobbyHost, connecting, lobbyGuest, starting, game.
 local global = _G
@@ -84,9 +86,14 @@ B.Say = function(sText)
   if sText == "" then return end
   B.Chat("msg", B.Name(), sText, true)
   if not send("CHAT|" .. field(B.Name(), 24) .. "|" .. sText) and link() and link().sRole then
-    B.Chat("sys", "MPZoo", T("Non envoyé : l'autre joueur n'est pas connecté.", "Not sent: the other player is not connected."))
+    B.Chat("sys", "MPZoo", T("Non envoyé : aucun autre joueur n'est connecté.", "Not sent: no other player is connected."))
   end
 end
+B.MaxGuests = 8
+-- the host's guests, in slot order: { k = slot, sName, bReady }
+B.tPeers = B.tPeers or {}
+local function guestList() local t = {} for k = 1, 8 do if B.tPeers[k] then t[#t + 1] = B.tPeers[k] end end return t end
+B.Full = function() local n = 0 for _ in pairs(B.tPeers) do n = n + 1 end return n >= B.MaxGuests or B.sPhase == "starting" end
 
 ---------------------------------------------------------------- saves of the player (host tab)
 -- "[Key:Name=|value|, Other=|x|]" -> "value x": the game writes its texts as keys to translate
@@ -153,7 +160,7 @@ end
 ---------------------------------------------------------------- actions
 local function setPhase(s) if B.sPhase ~= s then L("phase " .. B.sPhase .. " -> " .. s) B.sPhase = s end end
 B.Reset = function()
-  B.tPeer, B.nSave, B.sSave, B.tTry, B.sHostName, B.sHostSave, B.bReady, B.bStarted = nil, nil, nil, nil, nil, nil, false, false
+  B.tPeers, B.tOthers, B.nSave, B.sSave, B.tTry, B.sHostName, B.sHostSave, B.bReady, B.bStarted = {}, nil, nil, nil, nil, nil, nil, false, false
   B.bSaidName = false   -- a new connection introduces itself again
   setPhase("none")
 end
@@ -240,7 +247,9 @@ end
 B.Start = function()
   local K, hud = link(), atMenu()
   if K.sRole ~= "host" or not hud or not B.nSave then return end
-  if B.tPeer and not B.tPeer.bReady then B.sError = T("L'autre joueur n'est pas encore prêt.", "The other player is not ready yet.") return end
+  for _, p in ipairs(guestList()) do
+    if not p.bReady then B.sError = string.format(T("%s n'est pas encore prêt.", "%s is not ready yet."), p.sName) return end
+  end
   send("LOBBY|START")
   sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
   B.bStarted = true
@@ -251,20 +260,36 @@ B.Start = function()
 end
 
 ---------------------------------------------------------------- frames from the other player (called by link.lua and by the session)
-B.OnFrame = function(a)
+B.OnFrame = function(a, k)
   local K = link()
-  if a[1] == "CHAT" then B.Chat("msg", cleanName(a[2]), field(table.concat(a, " ", 3), 300)) return end
+  k = k or 1
+  if a[1] == "CHAT" then
+    local sName, sText = cleanName(a[2]), field(table.concat(a, " ", 3), 300)
+    B.Chat("msg", sName, sText)
+    -- the host passes a guest's message on to the other guests
+    if K.sRole == "host" then for _, j in ipairs(K.Guests()) do if j ~= k then K.SendTo(j, "CHAT|" .. field(sName, 24) .. "|" .. sText) end end end
+    return
+  end
   if a[1] ~= "LOBBY" then return end
   local c = a[2]
   if K.sRole == "host" then
     if c == "NAME" then
-      local sNew = cleanName(a[3]) if sNew == "" then sNew = T("Invité", "Guest") end
-      if not B.tPeer then B.tPeer = { sName = sNew, bReady = false } sys(string.format(T("%s a rejoint la partie", "%s joined the game"), sNew))
-      else B.tPeer.sName = sNew end
+      local sNew = cleanName(a[3]) if sNew == "" then sNew = T("Invité", "Guest") .. " " .. k end
+      if not B.tPeers[k] then
+        B.tPeers[k] = { k = k, sName = sNew, bReady = false }
+        sys(string.format(T("%s a rejoint la partie", "%s joined the game"), sNew))
+        for _, j in ipairs(K.Guests()) do if j ~= k then K.SendTo(j, "CHAT|MPZoo|" .. string.format(T("%s a rejoint la partie", "%s joined the game"), sNew)) end end
+      else B.tPeers[k].sName = sNew end
       B.SendState()
-    elseif c == "READY" and B.tPeer then B.tPeer.bReady = a[3] == "1" end
+    elseif c == "READY" and B.tPeers[k] then B.tPeers[k].bReady = a[3] == "1" B.SendState() end
   elseif K.sRole == "guest" then
-    if c == "STATE" then
+    if c == "PLAYERS" then
+      B.tOthers = {}
+      for e in (tostring(a[3] or "") .. ";"):gmatch("([^;]*);") do
+        local sName, sReady, sMe = e:match("^(.-)~(%d)~(%d)$")
+        if sName then B.tOthers[#B.tOthers + 1] = { sName = cleanName(sName), bReady = sReady == "1", bMe = sMe == "1" } end
+      end
+    elseif c == "STATE" then
       B.sHostName, B.sHostSave = cleanName(a[3]), field(a[4], 80)
       B.tTry = nil
       if a[5] == "lobby" then if B.sPhase ~= "starting" then setPhase("lobbyGuest") end elseif B.sPhase ~= "game" then setPhase("starting") end
@@ -290,8 +315,25 @@ B.GuestInHub = function()
     "In the hub, the animal market, storage and research are your game's own: only the host buys and researches for the shared game. When you come back, you get their zoo up to date."))
 end
 B.SendState = function()
-  if link().sRole ~= "host" then return end
+  local K = link()
+  if K.sRole ~= "host" then return end
   send("LOBBY|STATE|" .. field(B.Name(), 24) .. "|" .. field(B.sSave or "", 80) .. "|" .. ((B.sPhase == "lobbyHost") and "lobby" or "game"))
+  for _, j in ipairs(K.Guests()) do
+    local t = {}
+    for _, p in ipairs(guestList()) do t[#t + 1] = field(p.sName, 24):gsub("[~;]", " ") .. "~" .. (p.bReady and "1" or "0") .. "~" .. (p.k == j and "1" or "0") end
+    K.SendTo(j, "LOBBY|PLAYERS|" .. table.concat(t, ";"))
+  end
+end
+-- the link's news of the host's guests: one arrived (it still has to give its name) or left
+B.OnPeer = function(k, bArrived)
+  if bArrived then return end
+  local p = B.tPeers[k]
+  if not p then return end
+  B.tPeers[k] = nil
+  local s = string.format(T("%s a quitté la partie", "%s left the game"), p.sName)
+  sys(s)
+  for _, j in ipairs(link().Guests()) do link().SendTo(j, "CHAT|MPZoo|" .. s) end
+  B.SendState()
 end
 
 ---------------------------------------------------------------- what the page asks
@@ -341,14 +383,16 @@ B.State = function()
   local p = { bList = true }
   if K.sRole == "host" then
     p[1] = { name = B.Name(), host = true, me = true, ready = true }
-    if B.tPeer then p[2] = { name = B.tPeer.sName, host = false, me = false, ready = B.tPeer.bReady, up = K.bUp and true or false } end
+    for _, g in ipairs(guestList()) do p[#p + 1] = { name = g.sName, host = false, me = false, ready = g.bReady, up = true } end
     local a = { bList = true }
     for _, x in ipairs(MPZ.Menu.MyAddresses()) do a[#a + 1] = x end
     t.addrs = a
     t.steamid = B.bSteamNet and steamId() or ""
   elseif K.sRole == "guest" then
     if B.sHostName then p[1] = { name = B.sHostName, host = true, me = false, ready = true, up = K.bUp and true or false } end
-    p[#p + 1] = { name = B.Name(), host = false, me = true, ready = B.bReady and true or false }
+    if B.tOthers and #B.tOthers > 0 then
+      for _, g in ipairs(B.tOthers) do p[#p + 1] = { name = g.bMe and B.Name() or g.sName, host = false, me = g.bMe, ready = g.bMe and (B.bReady and true or false) or g.bReady } end
+    else p[#p + 1] = { name = B.Name(), host = false, me = true, ready = B.bReady and true or false } end
     t.peer = B.sJoinVia and T("l'hôte par Steam", "the host through Steam") or tostring(K.sPeer or "")
   end
   t.players = p
@@ -402,10 +446,6 @@ B.Tick = function()
     end
     if (K.sState == "receiving" or K.sState == "loading") and B.sPhase ~= "game" then setPhase("starting") end
   elseif K.sRole == "host" then
-    if B.tPeer and not K.bUp and not K.bPeerHello then
-      sys(string.format(T("%s a quitté la partie", "%s left the game"), B.tPeer.sName))
-      B.tPeer = nil
-    end
     if t - (B.tState or 0) > 10 then B.tState = t B.SendState() end
   elseif B.sPhase ~= "none" then B.Reset() end
   -- a link started by config.lua (the launcher's command line, the automatic tests): no lobby, the old behaviour

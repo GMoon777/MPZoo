@@ -4,6 +4,7 @@ import os, sys, lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = r'''
 SNET, MYID = {}, "76561190000000001"
+OUTK = {}
 NOW, AT_MENU, OUT, PUSH, PAGE, LOADED, STEAM, INVITE = 0, true, {}, {}, {}, nil, {}, ""
 RETURNS = 0
 local hudZ = { saveAgent = { OnPauseMenu_ReturnToStartScreen = function(self, h, bNoSave) if bNoSave then RETURNS = RETURNS + 1 AT_MENU = true end end } }
@@ -23,7 +24,9 @@ MPZ = { log = function(s) LOGS = (LOGS or "") .. s .. "\n" end, sVersion = "1.0"
         steam = function(k, s) STEAM[#STEAM + 1] = k .. ":" .. tostring(s or "") if k == 1 then big = "Steam Nom" return #big end
           if k == 6 then big = INVITE INVITE = "" return #big end return 1 end,
         steamnet = function(k, a) SNET[#SNET + 1] = k .. ":" .. tostring(a or "") if k == 5 then big = MYID return #big end if k == 2 then return 55555 end if k == 3 then return 3 end return 1 end },
-  Link = { sState = "idle", bUp = false,
+  Link = { sState = "idle", bUp = false, tPeers = {},
+    Guests = function() local t = {} for k = 1, 8 do local p = MPZ.Link.tPeers[k] if p and p.bHello then t[#t + 1] = k end end return t end,
+    SendTo = function(k, s) OUTK[#OUTK + 1] = { k, s } return #s end,
     Start = function(r, p, n, pw) local K = MPZ.Link K.sRole, K.sPeer, K.nPort, K.sPw, K.sLastError, K.bPeerHello = r, p, n, pw, nil, false return "started" end,
     Stop = function() MPZ.Link.sRole = nil MPZ.Link.bUp = false return "stopped" end, Resync = function() RESYNC = true return "asked" end } }
 '''
@@ -34,18 +37,30 @@ def player():
     L.execute(open(os.path.join(HERE, 'dev', 'lobby.lua'), encoding='utf8').read().replace('return "lobby ready"', ''))
     L.execute('''function ticks(n, dt) for i = 1, n do NOW = NOW + (dt or 0.02) MPZ.Lobby.Tick() end end
       function ui(...) PAGE[#PAGE + 1] = table.concat({ ... }, "\\31") ticks(1) end
-      function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end MPZ.Lobby.OnFrame(a) end
+      function recv(s, k) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end MPZ.Lobby.OnFrame(a, k) end
+      function takeOutK() local r = {} for _, e in ipairs(OUTK) do r[#r + 1] = e[1] .. "\\0" .. e[2] end OUTK = {} return table.concat(r, "\\n") end
       function state() return MPZ.Lobby.Json(MPZ.Lobby.State()) end''')
     return L
 ok = n = 0
 def check(name, cond, info=''):
     global ok, n; n += 1; ok += bool(cond); print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else '   ' + str(info)))
+def is_host(P): return P.eval('MPZ.Link.sRole') == 'host'
+def pumpn(host, guests):
+    """delivers the frames: a guest's to the host (from its slot), the host's to every guest (send) or to one (SendTo)"""
+    for _ in range(3):
+        for k, g in guests.items():
+            out = list(g.eval('OUT').values()); g.execute('OUT = {}')
+            for f in out: host.globals().recv(f, k)
+        out = list(host.eval('OUT').values()); host.execute('OUT = {}')
+        outk = [e.split('\0', 1) for e in host.globals().takeOutK().split('\n') if e]
+        for f in out:
+            for g in guests.values(): g.globals().recv(f, 1)
+        for k, f in outk:
+            if int(k) in guests: guests[int(k)].globals().recv(f, 1)
 def pump(a, b):
-    """delivers what each player sent to the other one"""
-    for src, dst in ((a, b), (b, a)):
-        out = list(src.eval('OUT').values()); src.execute('OUT = {}')
-        for f in out: dst.globals().recv(f)
-    return
+    """two players: the host and its guest in slot 1"""
+    host, guest = (a, b) if is_host(a) else (b, a)
+    pumpn(host, {1: guest})
 
 H, G = player(), player()
 J = H.eval('MPZ.Lobby.Json')
@@ -73,7 +88,7 @@ G.globals().ui('join', '192.168.0.10:47811', 'secret'); G.globals().ticks(20)
 check('rejoindre : lien invite, port, mot de passe, adresse gardee', G.eval('MPZ.Link.sRole .. MPZ.Link.sPeer .. MPZ.Link.nPort .. MPZ.Link.sPw') == 'guest192.168.0.1047811secret'
       and G.eval('MPZ.tConfig.last') == '192.168.0.10:47811' and '"phase":"connecting"' in G.globals().state())
 check('rejoindre : le mot de passe de l\'invite n\'est pas garde comme celui d\'hote', G.eval('MPZ.tConfig.password') == '')
-H.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true'); G.execute('MPZ.Link.bUp = true'); G.globals().ticks(20); pump(G, H); H.globals().ticks(20); pump(H, G); G.globals().ticks(20)
+H.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true MPZ.Link.tPeers[1] = { bHello = true }'); G.execute('MPZ.Link.bUp = true'); G.globals().ticks(20); pump(G, H); H.globals().ticks(20); pump(H, G); G.globals().ticks(20)
 sh, sg = H.globals().state(), G.globals().state()
 check('salon, hote : voit l\'invite, pas pret', '{"host":false,"me":false,"name":"Invité","ready":false,"up":true}' in sh, sh)
 check('salon, invite : voit l\'hote et le zoo', '"phase":"lobbyGuest"' in sg and '"name":"Hôtebx"' in sg and '"save":"Zoo b"' in sg, sg)
@@ -127,7 +142,34 @@ G.execute('MPZ.N.steamnet = nil'); G.globals().ui('join', 'steam:765611900000000
 check('sans Steam : message clair', 'Steam' in (G.eval('MPZ.Lobby.sError') or ''))
 # a link started by config.lua (launcher command line, automatic tests) keeps the old behaviour
 H.execute('MPZ.Link.Start("host", nil, 47800, "") AT_MENU = true'); H.globals().ticks(40); H.execute('AT_MENU = false MPZ.bSession = true'); H.globals().ticks(40); H.execute('AT_MENU = true MPZ.bSession = false'); H.globals().ticks(400)
-H2 = player(); H2.globals().ui('host', '3', '', 'Challenge'); H2.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true'); H2.globals().ticks(20); H2.globals().ui('start')
+H2 = player(); H2.globals().ui('host', '3', '', 'Challenge'); H2.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true MPZ.Link.tPeers[1] = { bHello = true }'); H2.globals().ticks(20); H2.globals().ui('start')
 check('franchise en defi : chargee en mode defi', H2.eval('LOADED') == 'userPark_3/Challenge', H2.eval('LOADED'))
 check('lien lance par config.lua : pas de salon, jamais ferme par le retour au menu', H.eval('MPZ.Link.sRole') == 'host')
+# ---- three players: the host and two guests (slots 1 and 2)
+HM, A, Bq = player(), player(), player()
+HM.globals().ui('host', '1', ''); HM.globals().ticks(20)
+for k, g, name in ((1, A, 'Alice'), (2, Bq, 'Bob')):
+    g.globals().ui('name', name); g.globals().ui('join', '192.168.0.10', ''); g.execute('MPZ.Link.bUp = true'); g.globals().ticks(20)
+    HM.execute('MPZ.Link.bUp = true MPZ.Link.bPeerHello = true MPZ.Link.tPeers[%d] = { bHello = true }' % k)
+G3 = {1: A, 2: Bq}
+pumpn(HM, G3); HM.globals().ticks(20); pumpn(HM, G3); A.globals().ticks(20); Bq.globals().ticks(20)
+sh = HM.globals().state()
+check('trois joueurs : l\'hote voit les deux invites', '"name":"Alice"' in sh and '"name":"Bob"' in sh, sh)
+sa = A.globals().state()
+check('trois joueurs : un invite voit l\'hote, l\'autre invite, et lui-meme marque', '"name":"Steam Nom","ready":true' in sa and '"me":false,"name":"Bob"' in sa and '"me":true,"name":"Alice"' in sa, sa)
+HM.globals().ui('start'); check('lancer : refuse tant qu\'un invite n\'est pas pret, en le nommant', HM.eval('LOADED') is None and 'Alice' in (HM.eval('MPZ.Lobby.sError') or ''), HM.eval('MPZ.Lobby.sError'))
+A.globals().ui('ready', '1'); pumpn(HM, G3); HM.globals().ui('start')
+check('lancer : toujours refuse, Bob pas pret', HM.eval('LOADED') is None and 'Bob' in (HM.eval('MPZ.Lobby.sError') or ''))
+A.globals().ui('chat', 'coucou tout le monde'); pumpn(HM, G3)
+check('discussion : le message d\'Alice arrive chez l\'hote et chez Bob', 'coucou tout le monde' in HM.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') and 'coucou tout le monde' in Bq.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') and Bq.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].name') == 'Alice')
+check('discussion : Alice ne recoit pas son propre message en double', sum(1 for c in A.eval('MPZ.Lobby.tChat').values() if c.text == 'coucou tout le monde') == 1)
+HM.globals().ui('chat', 'bienvenue'); pumpn(HM, G3)
+check('discussion : le message de l\'hote arrive chez les deux', A.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') == 'bienvenue' and Bq.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') == 'bienvenue')
+Bq.globals().ui('ready', '1'); pumpn(HM, G3); HM.globals().ui('start')
+check('lancer : tout le monde pret, la partie part', HM.eval('LOADED') == 'userPark_1/Sandbox')
+HM.execute('MPZ.Link.tPeers[2] = nil MPZ.Lobby.OnPeer(2, false)'); pumpn(HM, G3); A.globals().ticks(20)
+check('depart de Bob : l\'hote et Alice sont prevenus', 'Bob a quitté' in HM.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') and 'Bob a quitté' in A.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text'))
+check('depart de Bob : il n\'est plus dans la liste', '"name":"Bob"' not in HM.globals().state() and '"name":"Bob"' not in A.globals().state())
+HM.execute('for k = 1, 8 do MPZ.Lobby.tPeers[k] = { k = k, sName = "g" .. k, bReady = true } end')
+check('salon plein a 8 invites', HM.eval('MPZ.Lobby.Full()') is True)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

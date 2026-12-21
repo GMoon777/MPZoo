@@ -1,4 +1,4 @@
-MPZoo - two players in the same Planet Zoo 2 zoo
+MPZoo - several players in the same Planet Zoo 2 zoo
 ================================================
 
 MPZoo is a free and open mod (GPL-3.0). It is neither made nor endorsed by Frontier Developments.
@@ -65,7 +65,8 @@ a few seconds: this is normal.
 
 KNOWN LIMITS (version 0.3)
 --------------------------
-  - Two players (one host, one guest).
+  - Up to 9 players: one host and 8 guests. Every guest talks to the host, which passes the
+    actions on. When a player joins during a game, every guest receives the host's zoo again.
   - Guests (visitors) are simulated by each game: their number follows the same target, but they are
     not the same people at the same place.
   - The hub (animal market, storage, research) is used by the host for the shared game: when the

@@ -215,7 +215,7 @@ namespace MPZoo
 
             // title
             Lbl(this, "MPZoo", 24, 16, 200, 40, Theme.Semibold(20f), Theme.Text);
-            Lbl(this, T("Jouez à deux dans le même zoo de Planet Zoo 2", "Two players in the same Planet Zoo 2 zoo"), 26, 56, 560, 20, Theme.Ui(9.5f), Theme.Muted);
+            Lbl(this, T("Jouez à plusieurs dans le même zoo de Planet Zoo 2", "Several players in the same Planet Zoo 2 zoo"), 26, 56, 560, 20, Theme.Ui(9.5f), Theme.Muted);
             var bLang = Btn(this, ButtonKind.Ghost, Lang.Fr ? "English" : "Français", 706, 22, 90, (s, e) => { Lang.Fr = !Lang.Fr; set.Language = Lang.Fr ? "fr" : "en"; BuildUi(); });
             Btn(this, ButtonKind.Ghost, T("Aide", "Help"), 626, 22, 72, (s, e) => OpenHelp());
 

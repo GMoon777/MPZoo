@@ -22,8 +22,9 @@
 static char g_dir[MAX_PATH * 3];   // data folder, UTF-8, ends with a backslash
 static char g_exe[MAX_PATH * 3];   // folder of the game executable, UTF-8, ends with a backslash
 static CRITICAL_SECTION g_cs; static int g_init;
-static SOCKET g_listen = INVALID_SOCKET, g_peer = INVALID_SOCKET;
-static unsigned char* g_in; static int g_inLen;
+#define MAXP 8                  // players besides this one (the host's guests); a guest has one peer, its host, in slot 1
+static SOCKET g_listen = INVALID_SOCKET, g_peers[MAXP + 1];
+static unsigned char* g_inP[MAXP + 1]; static int g_inLenP[MAXP + 1];
 static unsigned char* g_frame; static int g_frameLen;
 static HANDLE g_tx = INVALID_HANDLE_VALUE, g_rx = INVALID_HANDLE_VALUE;
 static long long g_txLeft, g_txSize, g_rxGot;
@@ -49,7 +50,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID p) {
         wchar_t e[MAX_PATH]; GetModuleFileNameW(NULL, e, MAX_PATH); s = wcsrchr(e, L'\\'); if (s) s[1] = 0;
         WideCharToMultiByte(CP_UTF8, 0, e, -1, g_exe, sizeof g_exe, NULL, NULL);
         InitializeCriticalSection(&g_cs); WSADATA ws; g_init = WSAStartup(MAKEWORD(2, 2), &ws) == 0;
-        g_in = (unsigned char*)VirtualAlloc(NULL, BUFSZ, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        for (int k = 0; k <= MAXP; k++) { g_peers[k] = INVALID_SOCKET; g_inP[k] = NULL; g_inLenP[k] = 0; }
         g_frame = (unsigned char*)VirtualAlloc(NULL, BUFSZ + 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     }
     return TRUE;
@@ -184,34 +185,61 @@ __declspec(dllexport) int mpz_console(void* L) {
     } __except (1) { return 0; }
 }
 
-// ---------------------------------------------------------------- network link: one TCP peer, length-prefixed frames
+// ---------------------------------------------------------------- network link: TCP peers, length-prefixed frames
+// The host accepts up to MAXP guests (slots 1..MAXP); a guest connects to its host in slot 1. Frames from every peer come
+// through mpz_net_poll (mpz_net_from tells whose), mpz_net_send goes to every peer, mpz_net_send_to to one. Peers that
+// arrive or leave are reported by mpz_net_event.
 static void nonblock(SOCKET s) { u_long m = 1; ioctlsocket(s, FIONBIO, &m); int one = 1, big = 8 << 20; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&one, sizeof one);
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&big, sizeof big); setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&big, sizeof big); }
 static void sn_unblock(void);   // (Steam tunnel) lets the tunnel move while the link waits to send
+static int g_from;              // the slot of the last frame given to Lua
+static int g_ev[64]; static int g_evN;   // +slot: a peer arrived, -slot: a peer left
+static unsigned int g_txTo;     // the slots the file being sent goes to (bit k)
+static unsigned int g_admit;    // the peers admitted by the mod (bit k: a guest that gave a valid HELLO; a guest's host): only they get frames and files
+static void net_event(int e) { if (g_evN < 64) g_ev[g_evN++] = e; }
+static int peer_count(void) { int n = 0; for (int k = 1; k <= MAXP; k++) if (g_peers[k] != INVALID_SOCKET) n++; return n; }
 static void close_files(void) {
-    if (g_tx != INVALID_HANDLE_VALUE) CloseHandle(g_tx); g_tx = INVALID_HANDLE_VALUE; g_txLeft = 0;
+    if (g_tx != INVALID_HANDLE_VALUE) CloseHandle(g_tx); g_tx = INVALID_HANDLE_VALUE; g_txLeft = 0; g_txTo = 0;
     if (g_rx != INVALID_HANDLE_VALUE) CloseHandle(g_rx); g_rx = INVALID_HANDLE_VALUE;
 }
 // a graceful end: what was sent still arrives (a socket closed with unread data would be reset, losing the last frames, BYE
 // or LOBBY|CLOSED)
-static void drop_peer(void) {
-    if (g_peer != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(g_peer, SD_SEND); while (n++ < 256 && recv(g_peer, b, sizeof b, 0) > 0) { } closesocket(g_peer); }
-    g_peer = INVALID_SOCKET; g_inLen = 0; close_files();
+static void drop_slot(int k, int bEvent) {
+    SOCKET s = g_peers[k];
+    if (s != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(s, SD_SEND); while (n++ < 256 && recv(s, b, sizeof b, 0) > 0) { } closesocket(s); if (bEvent) net_event(-k); }
+    g_peers[k] = INVALID_SOCKET; g_inLenP[k] = 0;
+    g_txTo &= ~(1u << k); g_admit &= ~(1u << k);
+    if (peer_count() == 0) close_files();
 }
-// sends one whole frame (blocks a little when the socket buffer is full); 0 = link lost
-static int send_frame(const char* head, int nHead, const char* body, int nBody) {
+static void drop_all(void) { for (int k = 1; k <= MAXP; k++) drop_slot(k, 0); g_evN = 0; close_files(); }
+static int take_slot(SOCKET s) {   // a new peer: the first free slot (its buffer made once)
+    for (int k = 1; k <= MAXP; k++) if (g_peers[k] == INVALID_SOCKET) {
+        if (!g_inP[k]) g_inP[k] = (unsigned char*)VirtualAlloc(NULL, BUFSZ, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!g_inP[k]) return 0;
+        nonblock(s); g_peers[k] = s; g_inLenP[k] = 0; net_event(k); return k;
+    }
+    return 0;
+}
+// sends one whole frame to one peer (blocks a little when the socket buffer is full); 0 = that peer is lost
+static int send_frame_to(int k, const char* head, int nHead, const char* body, int nBody) {
     unsigned int len = (unsigned int)(nHead + nBody); char hdr[4]; memcpy(hdr, &len, 4);
     const char* parts[3] = { hdr, head, body }; int sizes[3] = { 4, nHead, nBody }; int tries = 0;
+    if (k < 1 || k > MAXP || g_peers[k] == INVALID_SOCKET) return 0;
     for (int p = 0; p < 3; p++) {
         int sent = 0;
         while (sent < sizes[p]) {
-            int k = send(g_peer, parts[p] + sent, sizes[p] - sent, 0);
-            if (k > 0) sent += k;
+            int n = send(g_peers[k], parts[p] + sent, sizes[p] - sent, 0);
+            if (n > 0) sent += n;
             else if (WSAGetLastError() == WSAEWOULDBLOCK && tries++ < 5000) { sn_unblock(); Sleep(1); }
-            else { drop_peer(); return 0; }
+            else { drop_slot(k, 1); return 0; }
         }
     }
     return 1;
+}
+static int send_frame_all(const char* head, int nHead, const char* body, int nBody) {
+    int n = 0;
+    for (int k = 1; k <= MAXP; k++) if (g_peers[k] != INVALID_SOCKET && (g_admit & (1u << k)) && send_frame_to(k, head, nHead, body, nBody)) n++;
+    return n;
 }
 // mpz_net_listen(port) -> 1 ok / 0 failed. Listens on all interfaces.
 __declspec(dllexport) int mpz_net_listen(void* L) {
@@ -223,14 +251,14 @@ __declspec(dllexport) int mpz_net_listen(void* L) {
             SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((u_short)port);
             a.sin_addr.s_addr = htonl(INADDR_ANY);
-            if (s != INVALID_SOCKET && bind(s, (struct sockaddr*)&a, sizeof a) == 0 && listen(s, 1) == 0) { nonblock(s); g_listen = s; r = 1; }
+            if (s != INVALID_SOCKET && bind(s, (struct sockaddr*)&a, sizeof a) == 0 && listen(s, MAXP) == 0) { nonblock(s); g_listen = s; r = 1; }
             else if (s != INVALID_SOCKET) closesocket(s);
         } else if (g_listen != INVALID_SOCKET) r = 1;
         LeaveCriticalSection(&g_cs);
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
-// mpz_net_connect(host, port) -> 1 ok / 0 failed. host is an IPv4 address or a name. Waits at most 2 s.
+// mpz_net_connect(host, port) -> 1 ok / 0 failed. host is an IPv4 address or a name. Waits at most 2 s. The host is slot 1.
 __declspec(dllexport) int mpz_net_connect(void* L) {
     long long r = 0;
     __try {
@@ -238,7 +266,7 @@ __declspec(dllexport) int mpz_net_connect(void* L) {
         if (!arg_path(L, 1, host, sizeof host)) host[0] = 0;
         EnterCriticalSection(&g_cs);
         if (g_init && host[0] && port > 0) {
-            drop_peer();
+            drop_all();
             struct addrinfo hints, *res = NULL; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
             char sp[16]; sprintf(sp, "%d", port);
             if (getaddrinfo(host, sp, &hints, &res) == 0 && res) {
@@ -248,7 +276,7 @@ __declspec(dllexport) int mpz_net_connect(void* L) {
                     connect(s, res->ai_addr, (int)res->ai_addrlen);
                     fd_set w; FD_ZERO(&w); FD_SET(s, &w); struct timeval tv = { 2, 0 };   // the game waits meanwhile: kept short (link.lua spaces the attempts out)
                     int err = 0, el = sizeof err;
-                    if (select(0, NULL, &w, NULL, &tv) == 1 && getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &el) == 0 && err == 0) { nonblock(s); g_peer = s; r = 1; }
+                    if (select(0, NULL, &w, NULL, &tv) == 1 && getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &el) == 0 && err == 0) { int k = take_slot(s); r = k ? 1 : 0; if (!r) closesocket(s); else g_admit |= 1u << k; }
                     else closesocket(s);
                 }
                 freeaddrinfo(res);
@@ -258,64 +286,86 @@ __declspec(dllexport) int mpz_net_connect(void* L) {
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
-// mpz_net_send(s) -> bytes queued, or -1 when there is no peer
+// mpz_net_send(s) -> bytes queued, or -1 when there is no peer. Goes to every admitted peer.
 __declspec(dllexport) int mpz_net_send(void* L) {
     long long r = -1;
     __try {
         size_t n = 0; const char* s = str(arg(L, 1), &n);
         EnterCriticalSection(&g_cs);
-        if (s && g_peer != INVALID_SOCKET && n < BUFSZ - 8 && !(n > 0 && (unsigned char)s[0] == FILE_MARK)) { if (send_frame(s, (int)n, NULL, 0)) r = (long long)n; }
+        if (s && n < BUFSZ - 8 && !(n > 0 && (unsigned char)s[0] == FILE_MARK)) { if (send_frame_all(s, (int)n, NULL, 0) > 0) r = (long long)n; }
         LeaveCriticalSection(&g_cs);
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
-// pushes a part of the file being sent; ends with the text frame "FILE|END|<size>"
+// mpz_net_send_to(slot, s) -> bytes queued, or -1 when that peer is not there
+__declspec(dllexport) int mpz_net_send_to(void* L) {
+    long long r = -1;
+    __try {
+        int k = (int)num(arg(L, 1), 0); size_t n = 0; const char* s = str(arg(L, 2), &n);
+        EnterCriticalSection(&g_cs);
+        if (s && n < BUFSZ - 8 && !(n > 0 && (unsigned char)s[0] == FILE_MARK)) { if (send_frame_to(k, s, (int)n, NULL, 0)) r = (long long)n; }
+        LeaveCriticalSection(&g_cs);
+        return ret_int(L, r);
+    } __except (1) { return 0; }
+}
+// pushes a part of the file being sent to its peers; ends with the text frame "FILE|END|<size>|<sent>"
 static void pump_file(void) {
     static char buf[CHUNK]; char mark = FILE_MARK;
-    for (int i = 0; i < 6 && g_tx != INVALID_HANDLE_VALUE && g_peer != INVALID_SOCKET; i++) {
+    for (int i = 0; i < 6 && g_tx != INVALID_HANDLE_VALUE; i++) {
         DWORD got = 0;
+        if (!g_txTo) { CloseHandle(g_tx); g_tx = INVALID_HANDLE_VALUE; g_txLeft = 0; return; }   // every receiver left
         if (g_txLeft > 0 && ReadFile(g_tx, buf, CHUNK, &got, NULL) && got > 0) {
-            if (!send_frame(&mark, 1, buf, (int)got)) return;
+            for (int k = 1; k <= MAXP; k++) if (g_txTo & (1u << k)) send_frame_to(k, &mark, 1, buf, (int)got);
             g_txLeft -= got;
         } else {
-            char end[64]; int k = sprintf(end, "FILE|END|%lld|%lld", g_txSize, g_txSize - g_txLeft);
+            char end[64]; int n = sprintf(end, "FILE|END|%lld|%lld", g_txSize, g_txSize - g_txLeft);
             CloseHandle(g_tx); g_tx = INVALID_HANDLE_VALUE;
-            send_frame(end, k, NULL, 0);
+            for (int k = 1; k <= MAXP; k++) if (g_txTo & (1u << k)) send_frame_to(k, end, n, NULL, 0);
+            g_txTo = 0;
         }
     }
 }
-// mpz_net_poll() -> length of the next received text frame (readable with mpz_net_word), -1 if none, -2 if no peer.
-// File frames are written to the file opened by mpz_file_recv and never shown to Lua.
+// mpz_net_poll() -> length of the next received text frame (readable with mpz_net_word; its sender: mpz_net_from), -1 if
+// none, -2 if there is no peer at all. File frames are written to the file opened by mpz_file_recv and never shown to Lua.
+static int g_rr;   // the next slot read first: every peer is served in turn
 __declspec(dllexport) int mpz_net_poll(void* L) {
     long long r = -1;
     __try {
         EnterCriticalSection(&g_cs);
-        if (g_listen != INVALID_SOCKET && g_peer == INVALID_SOCKET) {
-            SOCKET s = accept(g_listen, NULL, NULL);
-            if (s != INVALID_SOCKET) { nonblock(s); g_peer = s; g_inLen = 0; }
+        if (g_listen != INVALID_SOCKET) {
+            for (int i = 0; i < MAXP; i++) {
+                SOCKET s = accept(g_listen, NULL, NULL);
+                if (s == INVALID_SOCKET) break;
+                if (!take_slot(s)) { closesocket(s); break; }   // full: refused
+            }
         }
-        if (g_peer == INVALID_SOCKET) r = -2;
+        if (peer_count() == 0) r = -2;
         else {
             pump_file();
-            for (int round = 0; round < 64 && g_peer != INVALID_SOCKET && r == -1; round++) {
-                if (g_inLen < BUFSZ) {
-                    int k = recv(g_peer, (char*)g_in + g_inLen, BUFSZ - g_inLen, 0);
-                    if (k > 0) g_inLen += k;
-                    else if (k == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { drop_peer(); r = -2; break; }
+            for (int j = 0; j < MAXP && r == -1; j++) {
+                int k = 1 + (g_rr + j) % MAXP;
+                for (int round = 0; round < 64 && g_peers[k] != INVALID_SOCKET && r == -1; round++) {
+                    unsigned char* in = g_inP[k];
+                    if (g_inLenP[k] < BUFSZ) {
+                        int n = recv(g_peers[k], (char*)in + g_inLenP[k], BUFSZ - g_inLenP[k], 0);
+                        if (n > 0) g_inLenP[k] += n;
+                        else if (n == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { drop_slot(k, 1); break; }
+                    }
+                    if (g_inLenP[k] < 4) break;
+                    unsigned int len; memcpy(&len, in, 4);
+                    if (len >= BUFSZ - 4) { drop_slot(k, 1); break; }
+                    if ((unsigned int)g_inLenP[k] < 4 + len) break;
+                    if (len > 0 && in[4] == FILE_MARK) {
+                        DWORD wr = 0;
+                        if (g_rx != INVALID_HANDLE_VALUE) { WriteFile(g_rx, in + 5, len - 1, &wr, NULL); g_rxGot += wr; }
+                    } else {
+                        memset(g_frame, 0, ((len + 15) & ~7u) < BUFSZ ? ((len + 15) & ~7u) : BUFSZ); memcpy(g_frame, in + 4, len); g_frameLen = (int)len;
+                        r = len; g_from = k; g_rr = k % MAXP;   // next time the following slot is read first
+                    }
+                    memmove(in, in + 4 + len, g_inLenP[k] - 4 - len); g_inLenP[k] -= 4 + len;
                 }
-                if (g_inLen < 4) break;
-                unsigned int len; memcpy(&len, g_in, 4);
-                if (len >= BUFSZ - 4) { drop_peer(); r = -2; break; }
-                if ((unsigned int)g_inLen < 4 + len) break;
-                if (len > 0 && g_in[4] == FILE_MARK) {
-                    DWORD wr = 0;
-                    if (g_rx != INVALID_HANDLE_VALUE) { WriteFile(g_rx, g_in + 5, len - 1, &wr, NULL); g_rxGot += wr; }
-                } else {
-                    memset(g_frame, 0, ((len + 15) & ~7u) < BUFSZ ? ((len + 15) & ~7u) : BUFSZ); memcpy(g_frame, g_in + 4, len); g_frameLen = (int)len;
-                    r = len;
-                }
-                memmove(g_in, g_in + 4 + len, g_inLen - 4 - len); g_inLen -= 4 + len;
             }
+            if (r == -1 && peer_count() == 0) r = -2;
         }
         LeaveCriticalSection(&g_cs);
         return ret_int(L, r);
@@ -329,26 +379,53 @@ __declspec(dllexport) int mpz_net_word(void* L) {
         return ret_int(L, v);
     } __except (1) { return 0; }
 }
-// mpz_net_close()
+// mpz_net_from() -> the slot (1..MAXP) of the peer that sent the last frame given by mpz_net_poll
+__declspec(dllexport) int mpz_net_from(void* L) { return ret_int(L, g_from); }
+// mpz_net_event() -> +slot: a peer arrived, -slot: a peer left, 0: nothing new (oldest first)
+__declspec(dllexport) int mpz_net_event(void* L) {
+    __try {
+        int e = 0;
+        EnterCriticalSection(&g_cs);
+        if (g_evN > 0) { e = g_ev[0]; memmove(g_ev, g_ev + 1, (g_evN - 1) * sizeof(int)); g_evN--; }
+        LeaveCriticalSection(&g_cs);
+        return ret_int(L, e);
+    } __except (1) { return 0; }
+}
+// mpz_net_drop(slot) -> 1: that peer is closed (gracefully), its departure reported
+__declspec(dllexport) int mpz_net_drop(void* L) {
+    __try { int k = (int)num(arg(L, 1), 0); EnterCriticalSection(&g_cs); if (k >= 1 && k <= MAXP) drop_slot(k, 1); LeaveCriticalSection(&g_cs); return ret_int(L, 1); }
+    __except (1) { return 0; }
+}
+// mpz_net_admit(slot, 1|0) -> 1: that peer gets (or no longer gets) the frames sent to every peer and the files
+__declspec(dllexport) int mpz_net_admit(void* L) {
+    __try { int k = (int)num(arg(L, 1), 0); long long on = num(arg(L, 2), 1); EnterCriticalSection(&g_cs);
+        if (k >= 1 && k <= MAXP && g_peers[k] != INVALID_SOCKET) { if (on) g_admit |= 1u << k; else g_admit &= ~(1u << k); }
+        LeaveCriticalSection(&g_cs); return ret_int(L, 1); } __except (1) { return 0; }
+}
+// mpz_net_count() -> the peers connected now
+__declspec(dllexport) int mpz_net_count(void* L) { return ret_int(L, peer_count()); }
+// mpz_net_close(): every peer, and the listening socket
 __declspec(dllexport) int mpz_net_close(void* L) {
-    EnterCriticalSection(&g_cs); drop_peer();
+    EnterCriticalSection(&g_cs); drop_all();
     if (g_listen != INVALID_SOCKET) closesocket(g_listen); g_listen = INVALID_SOCKET;
     LeaveCriticalSection(&g_cs); return 0;
 }
 
 // ---------------------------------------------------------------- file transfer over the link (save games)
-// mpz_file_send(path) -> size, or -1. Sends "FILE|BEGIN|<size>", then the bytes a part at a time from mpz_net_poll,
-// then "FILE|END|<size>|<sent>".
+// mpz_file_send(path) -> size, or -1. Sends "FILE|BEGIN|<size>" to every peer connected now, then the bytes a part at a time
+// from mpz_net_poll, then "FILE|END|<size>|<sent>". A peer that arrives meanwhile is not sent this file.
 __declspec(dllexport) int mpz_file_send(void* L) {
     long long r = -1;
     __try {
         char p[MAX_PATH * 3];
         EnterCriticalSection(&g_cs);
-        if (arg_path(L, 1, p, sizeof p) && g_peer != INVALID_SOCKET && g_tx == INVALID_HANDLE_VALUE) {
+        if (arg_path(L, 1, p, sizeof p) && peer_count() > 0 && g_tx == INVALID_HANDLE_VALUE) {
             HANDLE f = open_utf8(p, 0); LARGE_INTEGER sz;
             if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &sz)) {
                 char b[64]; int k = sprintf(b, "FILE|BEGIN|%lld", sz.QuadPart);
-                if (send_frame(b, k, NULL, 0)) { g_tx = f; g_txLeft = g_txSize = sz.QuadPart; r = sz.QuadPart; } else CloseHandle(f);
+                g_txTo = 0;
+                for (int j = 1; j <= MAXP; j++) if (g_peers[j] != INVALID_SOCKET && (g_admit & (1u << j)) && send_frame_to(j, b, k, NULL, 0)) g_txTo |= 1u << j;
+                if (g_txTo) { g_tx = f; g_txLeft = g_txSize = sz.QuadPart; r = sz.QuadPart; } else CloseHandle(f);
             } else if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
         }
         LeaveCriticalSection(&g_cs);
@@ -801,18 +878,24 @@ static struct {
 static int g_snReady;                       // 1: every function found, -1: Steam networking unavailable
 static void* g_sn;                          // ISteamNetworkingSockets
 static unsigned int g_snListen;             // host: our Steam listen socket
-static unsigned int g_snConn;               // the Steam connection of the tunnel (one: two players)
 static int g_snRole;                        // 1 host, 2 guest
 static int g_snLinkPort;                    // host: its link's port
 static unsigned long long g_snHost;         // guest: the host's Steam ID
 static SOCKET g_snLoopL = INVALID_SOCKET;   // guest: loopback listener dialled by the link
-static SOCKET g_snTcp = INVALID_SOCKET;     // the loopback side of the tunnel
-static int g_snTcpUp;                       // the loopback connection is established
-static int g_snState;                       // last Steam state of g_snConn (3: connected)
 static char g_snWhy[160];                   // the last end of a Steam connection, for the log
-static unsigned char* g_snToSteam; static int g_snToSteamLen;   // bytes of the link waiting for Steam (before it connects)
-static unsigned char* g_snToTcp; static int g_snToTcpLen;       // bytes from Steam waiting for the loopback socket
 static long long g_snBytesOut, g_snBytesIn;
+// One tunnel per Steam connection: the host has one per guest that came through Steam, a guest one (to its host), tunnel 0.
+#define SN_TUN 8
+typedef struct {
+    unsigned int conn;                      // the Steam connection (0: free)
+    int state;                              // its last Steam state (3: connected)
+    SOCKET tcp; int tcpUp;                  // the loopback side
+    unsigned char* toSteam; int toSteamLen; // bytes of the link waiting for Steam (before it connects)
+    unsigned char* toTcp; int toTcpLen;     // bytes from Steam waiting for the loopback socket
+} SnTun;
+static SnTun g_tun[SN_TUN];
+static int g_snTunInit;
+static void sn_tun_init(void) { if (!g_snTunInit) { for (int i = 0; i < SN_TUN; i++) { memset(&g_tun[i], 0, sizeof g_tun[i]); g_tun[i].tcp = INVALID_SOCKET; } g_snTunInit = 1; } }
 #define SN_EV 32
 static struct { unsigned int conn, listen; int state; int endReason; char why[128]; } g_snEv[SN_EV];
 static volatile long g_snEvN;
@@ -853,13 +936,13 @@ static int sn_options(SnConfig* o) {
     o[n].id = 9; o[n].type = 1; o[n].v.l = 0; o[n].v.i = 32 << 20; n++;                 // SendBufferSize: a whole zoo
     return n;
 }
-static void sn_drop_tcp(void) {
-    if (g_snTcp != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(g_snTcp, SD_SEND); while (n++ < 256 && recv(g_snTcp, b, sizeof b, 0) > 0) { } closesocket(g_snTcp); }
-    g_snTcp = INVALID_SOCKET; g_snTcpUp = 0; g_snToTcpLen = 0;
+static void sn_drop_tcp(SnTun* t) {
+    if (t->tcp != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(t->tcp, SD_SEND); while (n++ < 256 && recv(t->tcp, b, sizeof b, 0) > 0) { } closesocket(t->tcp); }
+    t->tcp = INVALID_SOCKET; t->tcpUp = 0; t->toTcpLen = 0;
 }
-static void sn_drop_conn(const char* why) {
-    if (g_snConn) { SF.close(g_sn, g_snConn, 0, why, 1 /* linger: what was sent still arrives */); g_snConn = 0; }
-    g_snState = 0; g_snToSteamLen = 0;
+static void sn_drop_conn(SnTun* t, const char* why) {
+    if (t->conn) { SF.close(g_sn, t->conn, 0, why, 1 /* linger: what was sent still arrives */); t->conn = 0; }
+    t->state = 0; t->toSteamLen = 0;
 }
 static int sn_grow(unsigned char** b, int* n, const void* p, int k) {
     unsigned char* r = *b ? (unsigned char*)HeapReAlloc(GetProcessHeap(), 0, *b, *n + k + 1) : (unsigned char*)HeapAlloc(GetProcessHeap(), 0, *n + k + 1);
@@ -867,71 +950,73 @@ static int sn_grow(unsigned char** b, int* n, const void* p, int k) {
     memcpy(r + *n, p, k); *b = r; *n += k; return 1;
 }
 static void sn_eat(unsigned char* b, int* n, int k) { if (k >= *n) *n = 0; else { memmove(b, b + k, *n - k); *n -= k; } }
-static void sn_connect_p2p(void) {   // guest: a new Steam connection to the host
+static SnTun* sn_tun_of(unsigned int c) { for (int i = 0; i < SN_TUN; i++) if (g_tun[i].conn == c && c) return &g_tun[i]; return NULL; }
+static void sn_connect_p2p(SnTun* t) {   // guest: a new Steam connection to the host
     SnConfig o[8]; SnIdentity id; memset(&id, 0, sizeof id); SF.setSid(&id, g_snHost);
-    g_snConn = SF.connectP2P(g_sn, &id, 0, sn_options(o), o); g_snState = 1;
+    t->conn = SF.connectP2P(g_sn, &id, 0, sn_options(o), o); t->state = 1;
+}
+// one tunnel: the loopback side and the bytes both ways
+static void sn_pump_tun(SnTun* t) {
+    char buf[65536]; int k, i, eof = 0;
+    if (g_snRole == 1 && t->conn && t->state == 3 && t->tcp == INVALID_SOCKET) {   // host: dials its own link for this guest
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); struct sockaddr_in a; memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET; a.sin_port = htons((u_short)g_snLinkPort); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (s != INVALID_SOCKET) { nonblock(s); connect(s, (struct sockaddr*)&a, sizeof a); t->tcp = s; t->tcpUp = 0; }
+    }
+    if (t->tcp != INVALID_SOCKET && !t->tcpUp) {   // is the dial through?
+        fd_set w, e; struct timeval tv = { 0, 0 }; FD_ZERO(&w); FD_ZERO(&e); FD_SET(t->tcp, &w); FD_SET(t->tcp, &e);
+        if (select(0, NULL, &w, &e, &tv) > 0) { if (FD_ISSET(t->tcp, &e)) sn_drop_tcp(t); else t->tcpUp = 1; }
+    }
+    if (t->tcp == INVALID_SOCKET || !t->tcpUp) return;
+    for (i = 0; i < 64; i++) {   // link -> Steam (kept while the Steam connection is not up yet)
+        k = recv(t->tcp, buf, sizeof buf, 0);
+        if (k > 0) { sn_grow(&t->toSteam, &t->toSteamLen, buf, k); continue; }
+        if (k == 0 || WSAGetLastError() != WSAEWOULDBLOCK) eof = 1;   // the link closed its side: after its last bytes, the tunnel closes too
+        break;
+    }
+    if (t->conn && t->state == 3) {
+        while (t->toSteamLen > 0) {
+            int n = t->toSteamLen > 262144 ? 262144 : t->toSteamLen;
+            int r = SF.send(g_sn, t->conn, t->toSteam, (unsigned int)n, 8 /* reliable */, NULL);
+            if (r != 1) break;   // full (25): the rest waits for the next frame
+            g_snBytesOut += n; sn_eat(t->toSteam, &t->toSteamLen, n);
+        }
+        for (i = 0; i < 16; i++) {   // Steam -> link
+            SnMessage* m[64]; int got = SF.receive(g_sn, t->conn, m, 64), j;
+            for (j = 0; j < got; j++) { sn_grow(&t->toTcp, &t->toTcpLen, m[j]->data, m[j]->size); g_snBytesIn += m[j]->size; SF.release(m[j]); }
+            if (got < 64) break;
+        }
+    }
+    if (eof) { sn_drop_tcp(t); sn_drop_conn(t, "link closed"); return; }
+    while (t->toTcpLen > 0) {
+        k = send(t->tcp, (const char*)t->toTcp, t->toTcpLen, 0);
+        if (k > 0) sn_eat(t->toTcp, &t->toTcpLen, k); else break;
+    }
 }
 static void sn_pump(void) {
-    char buf[65536]; int k, i;
+    int i;
     SF.runCallbacks(g_sn);
     for (i = 0; i < g_snEvN && i < SN_EV; i++) {   // the connections' changes
-        unsigned int c = g_snEv[i].conn; int st = g_snEv[i].state;
-        if (st == 1 && g_snRole == 1 && g_snEv[i].listen == g_snListen && g_snListen) {          // a guest calls: the newest one wins
-            if (g_snConn && g_snConn != c) { sn_drop_conn("replaced"); sn_drop_tcp(); }
-            if (SF.accept(g_sn, c) == 1) { g_snConn = c; g_snState = 1; } else SF.close(g_sn, c, 0, "not accepted", 0);
-        } else if (c == g_snConn && c) {
-            g_snState = st;
+        unsigned int c = g_snEv[i].conn; int st = g_snEv[i].state; SnTun* t = sn_tun_of(c);
+        if (st == 1 && g_snRole == 1 && g_snEv[i].listen == g_snListen && g_snListen && !t) {   // a guest calls: a free tunnel for it
+            SnTun* f = NULL; for (int j = 0; j < SN_TUN && !f; j++) if (!g_tun[j].conn && g_tun[j].tcp == INVALID_SOCKET) f = &g_tun[j];
+            if (f && SF.accept(g_sn, c) == 1) { f->conn = c; f->state = 1; f->toSteamLen = f->toTcpLen = 0; } else SF.close(g_sn, c, 0, f ? "not accepted" : "full", 0);
+        } else if (t) {
+            t->state = st;
             if (st == 4 || st == 5) {
                 sprintf(g_snWhy, "%d %s", g_snEv[i].endReason, g_snEv[i].why);
-                sn_drop_conn("closed"); sn_drop_tcp();   // the link sees the end of its connection, and dials again
+                sn_drop_conn(t, "closed"); sn_drop_tcp(t);   // the link sees the end of its connection (a guest dials again)
             }
         } else if (st == 4 || st == 5) SF.close(g_sn, c, 0, "", 0);
     }
     g_snEvN = 0;
-    // the loopback side: host dials its own link once Steam is connected; guest accepts its link's call
-    if (g_snRole == 1 && g_snState == 3 && g_snTcp == INVALID_SOCKET) {
-        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); struct sockaddr_in a; memset(&a, 0, sizeof a);
-        a.sin_family = AF_INET; a.sin_port = htons((u_short)g_snLinkPort); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (s != INVALID_SOCKET) { nonblock(s); connect(s, (struct sockaddr*)&a, sizeof a); g_snTcp = s; g_snTcpUp = 0; }
-    }
-    if (g_snRole == 2 && g_snLoopL != INVALID_SOCKET) {
+    if (g_snRole == 2 && g_snLoopL != INVALID_SOCKET) {   // guest: its link dials the loopback listener
         SOCKET c = accept(g_snLoopL, NULL, NULL);
-        if (c != INVALID_SOCKET) { sn_drop_tcp(); nonblock(c); g_snTcp = c; g_snTcpUp = 1; if (!g_snConn) sn_connect_p2p(); }
+        if (c != INVALID_SOCKET) { SnTun* t = &g_tun[0]; sn_drop_tcp(t); nonblock(c); t->tcp = c; t->tcpUp = 1; if (!t->conn) sn_connect_p2p(t); }
     }
-    if (g_snTcp != INVALID_SOCKET && !g_snTcpUp) {   // host: is the dial to its own link through?
-        fd_set w, e; struct timeval tv = { 0, 0 }; FD_ZERO(&w); FD_ZERO(&e); FD_SET(g_snTcp, &w); FD_SET(g_snTcp, &e);
-        if (select(0, NULL, &w, &e, &tv) > 0) { if (FD_ISSET(g_snTcp, &e)) sn_drop_tcp(); else g_snTcpUp = 1; }
-    }
-    if (g_snTcp == INVALID_SOCKET || !g_snTcpUp) return;
-    // link -> Steam (kept while the Steam connection is not up yet)
-    int eof = 0;
-    for (i = 0; i < 64; i++) {
-        k = recv(g_snTcp, buf, sizeof buf, 0);
-        if (k > 0) { sn_grow(&g_snToSteam, &g_snToSteamLen, buf, k); continue; }
-        if (k == 0 || WSAGetLastError() != WSAEWOULDBLOCK) eof = 1;   // the link closed its side: after its last bytes, the tunnel closes too
-        break;
-    }
-    if (g_snConn && g_snState == 3) {
-        while (g_snToSteamLen > 0) {
-            int n = g_snToSteamLen > 262144 ? 262144 : g_snToSteamLen;
-            int r = SF.send(g_sn, g_snConn, g_snToSteam, (unsigned int)n, 8 /* reliable */, NULL);
-            if (r != 1) break;   // full (25): the rest waits for the next frame
-            g_snBytesOut += n; sn_eat(g_snToSteam, &g_snToSteamLen, n);
-        }
-        // Steam -> link
-        for (i = 0; i < 16; i++) {
-            SnMessage* m[64]; int got = SF.receive(g_sn, g_snConn, m, 64), j;
-            for (j = 0; j < got; j++) { sn_grow(&g_snToTcp, &g_snToTcpLen, m[j]->data, m[j]->size); g_snBytesIn += m[j]->size; SF.release(m[j]); }
-            if (got < 64) break;
-        }
-    }
-    if (eof) { sn_drop_tcp(); if (g_snRole == 2) sn_drop_conn("link closed"); return; }
-    while (g_snToTcpLen > 0) {
-        k = send(g_snTcp, (const char*)g_snToTcp, g_snToTcpLen, 0);
-        if (k > 0) sn_eat(g_snToTcp, &g_snToTcpLen, k); else break;
-    }
+    for (i = 0; i < SN_TUN; i++) if (g_tun[i].conn || g_tun[i].tcp != INVALID_SOCKET) sn_pump_tun(&g_tun[i]);
 }
-// the link's sending waits for room in the loopback socket, on the thread that also drains it: the tunnel moves meanwhile
+// the link's sending waits for room in the loopback socket, on the thread that also drains it: the tunnels move meanwhile
 static int g_snInPump;
 static void sn_unblock(void) { if (g_snReady == 1 && g_snRole && !g_snInPump) { g_snInPump = 1; __try { sn_pump(); } __except (1) { } g_snInPump = 0; } }
 // closing a listen socket cuts the connections it accepted at once: it goes a few seconds after them (mpz_steamnet(3))
@@ -940,12 +1025,15 @@ static void sn_close_old_listen(int now) {
     if (g_snOldListen && (now || GetTickCount64() >= g_snOldListenAt)) { SF.closeListen(g_sn, g_snOldListen); g_snOldListen = 0; }
 }
 static void sn_stop(void) {
-    if (g_snRole && g_snConn && g_snState == 3 && !g_snInPump) { g_snInPump = 1; __try { sn_pump(); } __except (1) { } g_snInPump = 0; }   // the link's last words (BYE, CLOSED) go first
-    sn_drop_conn("stopped"); sn_drop_tcp();
+    int i;
+    sn_tun_init();
+    if (g_snRole && !g_snInPump) { g_snInPump = 1; __try { sn_pump(); } __except (1) { } g_snInPump = 0; }   // the links' last words (BYE, CLOSED) go first
+    for (i = 0; i < SN_TUN; i++) { sn_drop_conn(&g_tun[i], "stopped"); sn_drop_tcp(&g_tun[i]); }
     if (g_snListen) { sn_close_old_listen(1); g_snOldListen = g_snListen; g_snOldListenAt = GetTickCount64() + 5000; g_snListen = 0; }
     if (g_snLoopL != INVALID_SOCKET) { closesocket(g_snLoopL); g_snLoopL = INVALID_SOCKET; }
-    g_snRole = 0; g_snToSteamLen = 0;
+    g_snRole = 0;
 }
+static int sn_state(void) { int best = 0; for (int i = 0; i < SN_TUN; i++) if (g_tun[i].conn && g_tun[i].state > best && g_tun[i].state <= 3) best = g_tun[i].state; return best; }
 // mpz_steamnet(k, ...):
 //   1, port   host: guests may join through Steam; their connection reaches this link's port -> 1, or <= 0
 //   2, id64   guest: joins the host with this Steam ID -> the loopback port the link must dial, or <= 0
@@ -957,14 +1045,16 @@ __declspec(dllexport) int mpz_steamnet(void* L) {
     __try {
         long long k = num(arg(L, 1), 0);
         if (k == 4) { if (g_snReady == 1) sn_stop(); return ret_int(L, 1); }
-        if (k == 6) { char t[320]; sprintf(t, "role=%d state=%d tcp=%d/%d out=%lld in=%lld waiting=%d/%d last=%s", g_snRole, g_snState, g_snTcp != INVALID_SOCKET, g_snTcpUp,
-                g_snBytesOut, g_snBytesIn, g_snToSteamLen, g_snToTcpLen, g_snWhy); big_set(t, strlen(t)); return ret_int(L, (long long)g_bigLen); }
+        sn_tun_init();
+        if (k == 6) { char t[320]; int nT = 0, nUp = 0, wS = 0, wT = 0; for (int i = 0; i < SN_TUN; i++) { if (g_tun[i].conn) nT++; if (g_tun[i].tcpUp) nUp++; wS += g_tun[i].toSteamLen; wT += g_tun[i].toTcpLen; }
+            sprintf(t, "role=%d state=%d tcp=%d/%d out=%lld in=%lld waiting=%d/%d last=%s", g_snRole, sn_state(), nT, nUp, g_snBytesOut, g_snBytesIn, wS, wT, g_snWhy);
+            big_set(t, strlen(t)); return ret_int(L, (long long)g_bigLen); }
         if (sn_load() != 1) return ret_int(L, -1);
         if (k == 5) {
             char t[32]; void* u = SF.user(); unsigned long long id = u ? SF.steamId(u) : 0;
             sprintf(t, "%llu", id); big_set(t, id ? strlen(t) : 0); return ret_int(L, (long long)g_bigLen);
         }
-        if (k == 3) { sn_close_old_listen(0); if (g_snRole && !g_snInPump) { g_snInPump = 1; sn_pump(); g_snInPump = 0; } return ret_int(L, g_snRole ? g_snState : 0); }
+        if (k == 3) { sn_close_old_listen(0); if (g_snRole && !g_snInPump) { g_snInPump = 1; sn_pump(); g_snInPump = 0; } return ret_int(L, g_snRole ? sn_state() : 0); }
         if (k == 1) {
             SnConfig o[8]; sn_stop();
             g_snLinkPort = (int)num(arg(L, 2), 47800);

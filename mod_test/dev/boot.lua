@@ -19,7 +19,7 @@ MPZ.sGame = dir(1)                    -- folder of the game's executable (ends w
 local sCmd = MPZ.sBase .. "cmd.lua"
 -- network link and file transfer, shared by every module
 MPZ.N = {}
-for _, f in global.ipairs({ "listen", "connect", "send", "poll", "word", "close" }) do MPZ.N[f] = lib("mpz_net_" .. f) end
+for _, f in global.ipairs({ "listen", "connect", "send", "send_to", "poll", "word", "close", "from", "event", "drop", "admit", "count" }) do MPZ.N[f] = lib("mpz_net_" .. f) end
 for _, f in global.ipairs({ "send", "recv", "done", "progress", "copy" }) do MPZ.N["file_" .. f] = lib("mpz_file_" .. f) end
 MPZ.N.mkdir, MPZ.N.fsize = lib("mpz_mkdir"), lib("mpz_fsize")
 MPZ.N.text, MPZ.N.text_word, MPZ.N.file_write = lib("mpz_text"), lib("mpz_text_word"), lib("mpz_file_write")

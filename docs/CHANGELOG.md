@@ -21,6 +21,10 @@
   through it, the zoo included (2.2 MB in about 35 s in our tests).
 - **Other game modes**: challenge zoos are hosted as they are, franchise and career zoos as a challenge or a sandbox, as
   the game's own menu offers; the guest's game loads the zoo in the same mode.
+- **Up to 9 players** (a host and 8 guests): every guest talks to the host, which answers it and passes each action on to
+  the other guests with their own part ids; the chat and the players' list go to everyone, each guest's "ready" counts.
+  A full synchronisation (start, a late arrival, a repair) goes to every guest at once. Several guests can come through
+  Steam's network at the same time.
 - **The hub** (animal market, storage, research) no longer ends the game: the session pauses while a player is there, and
   when the host comes back its zoo is sent to the guest again, purchases and research included. The pause menu's
   "return to the main menu" (which keeps the zoo loaded behind the menu) is told apart from the hub.

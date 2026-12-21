@@ -311,13 +311,31 @@ local function xform(o)
   return table.concat({ f9(p:GetX()), f9(p:GetY()), f9(p:GetZ()), f9(f:GetX()), f9(f:GetY()), f9(f:GetZ()),
     f9(u:GetX()), f9(u:GetY()), f9(u:GetZ()), f9(o.GetScale and o:GetScale() or 1) }, "|")
 end
--- part ids differ between the two games for parts built after loading: tPeerId[my id] = the peer's id
-local tPeerId = {}
+-- Part ids differ between the games for parts built after loading: tPeerIdOf[slot][my id] = that peer's id. A guest has one
+-- peer, its host (slot 1); the host one table per guest.
+local tPeerIdOf = {}
+local function idsOf(k) k = k or 1 local t = tPeerIdOf[k] if not t then t = {} tPeerIdOf[k] = t end return t end
+local tPeerId = idsOf(1)
 local tStats = { nSent = 0, nRecv = 0, nOk = 0, nRefused = 0, nError = 0 }
-local function pid(id) return tostring(tPeerId[id] or id) end
-local function known(id) return type(id) == "number" and (tPeerId[id] ~= nil or id <= nBase) end
-local tBpMine, tBpTheirs = {}, {}   -- new parts of each blueprint placed here / reported by the peer, oldest first
-local function matchBlueprints()
+-- the peers an action of this game goes to: a guest's host, or the host's guests that said a valid HELLO
+local function peers()
+  if MPZ.Link and MPZ.Link.sRole == "host" and MPZ.Link.Guests then return MPZ.Link.Guests() end
+  return { 1 }
+end
+-- a part id in an outgoing frame: written as a mark that out() turns into each peer's own id for it
+local function pid(id) return "\1" .. tostring(id) .. "\2" end
+local function theirId(k, id) id = tonumber(id) if not id then return nil end local t = idsOf(k)[id] if t then return t end if id <= nBase then return id end return nil end
+local function known(id)
+  if type(id) ~= "number" then return false end
+  if id <= nBase then return true end
+  for _, k in ipairs(peers()) do if idsOf(k)[id] then return true end end
+  return false
+end
+local tBpMineOf, tBpTheirsOf = {}, {}   -- per peer: new parts of each blueprint placed here / reported by that peer, oldest first
+local function bpq(t, k) k = k or 1 t[k] = t[k] or {} return t[k] end
+local function matchBlueprints(k)
+  k = k or 1
+  local tBpMine, tBpTheirs, tPeerId = bpq(tBpMineOf, k), bpq(tBpTheirsOf, k), idsOf(k)
   while #tBpMine > 0 and #tBpTheirs > 0 do
     local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
     local g, r, nSkip = {}, {}, 0
@@ -328,14 +346,22 @@ local function matchBlueprints()
       if #x.m == #x.t then for i, id in ipairs(x.m) do tPeerId[id] = x.t[i] r[#r + 1] = x.t[i] .. ":" .. id end
       else nSkip = nSkip + #x.m end
     end
-    L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip)
-    if #r > 0 then N.send("IDMAP|" .. table.concat(r, ",")) end
+    L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " (peer " .. k .. ")")
+    if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
   end
 end
-local function out(s)
+-- sends to every peer, each with its own ids for the parts marked by pid(); a peer that does not know one of them gets nothing
+local function out(s, nExcept)
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
-  L("send " .. s .. " -> " .. tostring(N.send(s)))
+  for _, k in ipairs(peers()) do
+    if k ~= nExcept then
+      local bMissing = false
+      local sK = s:gsub("\1(%d+)\2", function(id) local t = theirId(k, id) if not t then bMissing = true return "?" end return tostring(t) end)
+      if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80))
+      else L("send to " .. k .. " " .. sK .. " -> " .. tostring(N.send_to(k, sK))) end
+    end
+  end
 end
 local undo = api.undo
 local fnAfterCommit
@@ -479,8 +505,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
-          tBpMine[#tBpMine + 1] = new
-          matchBlueprints()
+          for _, k in ipairs(peers()) do local q = bpq(tBpMineOf, k) q[#q + 1] = new matchBlueprints(k) end
         end
       end
       if #rec.tDel > 0 then
@@ -551,7 +576,8 @@ local function commit(clh, vPos)
 end
 local function newHier() return prevCreate(ed) end   -- unrecorded hierarchy
 local H = {}
-MPZ.Coop = { H = H, N = N, tPeerId = tPeerId, tStats = tStats, nBase = nBase }
+local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
+MPZ.Coop = { H = H, N = N, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Out = out, Pid = pid, tStats = tStats, nBase = nBase }
 MPZ.tTasks = MPZ.tTasks or {}
 -- PLACE|peerId|name|px|py|pz|fx|fy|fz|ux|uy|uz|scale
 H.PLACE = function(a)
@@ -562,7 +588,7 @@ H.PLACE = function(a)
   local vPos = setXform(obj, a, 4)
   local id = obj:GetPlacementPartID()
   local bOk = commit(clh, vPos)
-  if bOk then tPeerId[id] = tonumber(a[2]) end
+  if bOk then idsOf(nFrom)[id] = tonumber(a[2]) end
   return (bOk and "OK" or "REFUSED") .. "|PLACE|" .. a[2] .. "|" .. tostring(id)
 end
 -- MOVE|localId|px|...|scale
@@ -648,7 +674,8 @@ end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 H.IDMAP = function(a)
   local n = 0
-  for mine, theirs in a[2]:gmatch("(%d+):(%d+)") do tPeerId[tonumber(mine)] = tonumber(theirs) n = n + 1 end
+  local t = idsOf(nFrom)
+  for mine, theirs in a[2]:gmatch("(%d+):(%d+)") do t[tonumber(mine)] = tonumber(theirs) n = n + 1 end
   return "OK|IDMAP|" .. n
 end
 local function pv(s) local x, y, z = s:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)) end
@@ -930,48 +957,88 @@ MPZ.bCoopStop = false
 MPZ.nPumpGen = (MPZ.nPumpGen or 0) + 1
 local nPumpGen = MPZ.nPumpGen
 MPZ.tTasks = MPZ.tTasks or {}
+-- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
+-- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
+local tForward = { PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
+  TERRAIN = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true }
+local function forward(a, res, nFromK)
+  if not (bLink and MPZ.Link.sRole == "host") then return end
+  local tOthers = {}
+  for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
+  if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
+  local c = a[1]
+  local sRest = function(i) return table.concat(a, "|", i) end
+  if c == "PLACE" then
+    local r = {} for part in (tostring(res) .. "|"):gmatch("(.-)|") do r[#r + 1] = part end   -- OK|PLACE|theirs|mine
+    out("PLACE|" .. tostring(r[4]) .. "|" .. sRest(3), nFromK)
+  elseif c == "MOVE" then
+    out("MOVE|" .. pid(a[2]) .. "|" .. sRest(3), nFromK)
+  elseif c == "DELETE" then
+    local t = {} for part in a[2]:gmatch("[^,]+") do local sId, sName = part:match("^([^~]+)~?(.*)$") t[#t + 1] = pid(sId) .. "~" .. sName end
+    out("DELETE|" .. table.concat(t, ","), nFromK)
+  elseif c == "BLUEPRINT" then
+    -- the parts it made here, to match with the ones each other guest reports
+    local new = {} for sId, sName in tostring(res):gmatch("(%d+)~([^,]+)") do new[tonumber(sId)] = sName end
+    for _, k in ipairs(tOthers) do local q = bpq(tBpMineOf, k) q[#q + 1] = new end
+    out(sRest(1), nFromK)
+  else
+    out(sRest(1), nFromK)
+  end
+end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-  local co
+  local co, coFrom, coA
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
     if not co and not (bLink and MPZ.Link.bHold) then
       local s = table.remove(tInject, 1)
+      local k = 1
       if not s then
         local n = N.poll()
         if bLink then MPZ.Link.Seen(n) end
-        if n >= 0 then s = readFrame(n) end
+        if n >= 0 then s = readFrame(n) k = N.from() end
       end
       if s and tLinkCmd[s:match("^[^|]*")] then
-        if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s) if not ok then L("link frame error " .. tostring(err)) end end
+        if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
         s = nil
       end
-      if s and bLink and MPZ.Link.sRole == "host" and not MPZ.Link.bPeerHello then s = nil end   -- no valid HELLO (version, password) yet
+      if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
       if s then
-        if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s) end -- the animal stream would flood the log
+        if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
         local a = {}
         for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
         local h = MPZ.Coop.H[a[1]]
         if tReply[a[1]] then
           -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
           tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
-          if a[1] == "OK" and a[2] == "PLACE" then tPeerId[tonumber(a[3])] = tonumber(a[4]) end
+          if a[1] == "OK" and a[2] == "PLACE" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
           if a[1] == "OK" and a[2] == "BLUEPRINT" then
             local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
-            tBpTheirs[#tBpTheirs + 1] = t
-            matchBlueprints()
+            local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
+            matchBlueprints(k)
           end
         elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" then
-          -- the zoo file is on its way to the guest: an action it made before stopping would exist here only
-          L("refused during synchronisation: " .. s:sub(1, 60)) N.send("REFUSED|" .. tostring(a[1]) .. "|synchronising")
-        elseif h then tStats.nRecv = tStats.nRecv + 1 co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end) else N.send("ERROR|unknown|" .. tostring(a[1])) end
+          -- the zoo file is on its way to the guests: an action made before stopping would exist here only
+          L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
+        elseif h then
+          tStats.nRecv = tStats.nRecv + 1
+          coFrom, coA = k, a
+          co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
+        else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
       end
     end
     if co then
       bRemote = true
+      nFrom = coFrom
       local ok, res = coroutine.resume(co)
       bRemote = false
       if not ok then res = "ERROR|" .. tostring(res) end
-      if not ok or coroutine.status(co) == "dead" then co = nil if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end N.send(tostring(res)) end
+      if not ok or coroutine.status(co) == "dead" then
+        co = nil
+        if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
+        N.send_to(coFrom, tostring(res))
+        local okF, errF = pcall(forward, coA, res, coFrom)
+        if not okF then L("forward error " .. tostring(errF)) end
+      end
     end
     if api.task.YieldFrame() then break end
   end

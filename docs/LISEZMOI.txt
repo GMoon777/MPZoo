@@ -1,5 +1,5 @@
-MPZoo - jouer à deux dans le même zoo de Planet Zoo 2
-=====================================================
+MPZoo - jouer à plusieurs dans le même zoo de Planet Zoo 2
+=========================================================
 
 MPZoo est un mod gratuit et libre (GPL-3.0). Il n'est ni fait ni soutenu par Frontier Developments.
 Chaque joueur doit posséder Planet Zoo 2 sur Steam : le mod ne contourne aucune protection et ne
@@ -15,7 +15,7 @@ INSTALLER
 3. À chaque démarrage, le launcher cherche une nouvelle version de MPZoo sur GitHub, l'installe et
    met à jour le mod dans le jeu. Pour l'empêcher : autoupdate=0 dans
    %APPDATA%\MPZoo\launcher.ini (autoupdate=ask : demander avant).
-Les deux joueurs doivent avoir la même version de MPZoo et la même version du jeu.
+Tous les joueurs doivent avoir la même version de MPZoo et la même version du jeu.
 
 JOUER
 -----
@@ -67,7 +67,9 @@ chargement quelques secondes : c'est normal.
 
 LIMITES CONNUES
 ---------------
-  - Deux joueurs (un hôte, un invité).
+  - Jusqu'à 9 joueurs : un hôte et 8 invités. Chaque invité parle à l'hôte, qui transmet les actions
+    aux autres. Quand un joueur arrive en cours de partie, tous les invités reçoivent de nouveau le
+    zoo de l'hôte (environ 25 secondes de chargement).
   - Les visiteurs sont simulés par chaque jeu : leur nombre suit la même cible mais ils ne sont pas
     les mêmes personnes au même endroit.
   - Le hub (marché aux animaux, stockage, recherche) sert à l'hôte pour la partie commune : quand il

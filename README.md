@@ -1,6 +1,6 @@
 # MPZoo – Multiplayer for Planet Zoo 2
 
-**Build and run the same zoo with a friend in Planet Zoo 2, over the internet or a local network.**
+**Build and run the same zoo with your friends in Planet Zoo 2 (up to 9 players), over the internet or a local network.**
 
 [![Latest release](https://img.shields.io/github/v/release/dkdknight/MPZoo?label=download)](https://github.com/dkdknight/MPZoo/releases/latest)
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/DfMxFUQZCR)
@@ -12,7 +12,7 @@ Each player plays in their own copy of the game. One player hosts: their zoo is 
 
 **Join the [Discord](https://discord.gg/DfMxFUQZCR)** to find players, get help and follow the development, and share your feedback and ideas in the [Discussions](https://github.com/dkdknight/MPZoo/discussions). MPZoo is made by the author of [MPFever](https://github.com/dkdknight/MPFever), the multiplayer mod for Transport Fever 3.
 
-> **MPZoo is young and in active development.** It is validated for **two players**, in sandbox and challenge modes. **Back up your zoos**, and please [report problems](#reporting-a-problem) with your logs: every report helps.
+> **MPZoo is young and in active development.** It is validated for two players, and up to 9 players (a host and 8 guests) work the same way, in sandbox and challenge modes. **Back up your zoos**, and please [report problems](#reporting-a-problem) with your logs: every report helps.
 
 Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a trademark of Frontier Developments plc.
 
@@ -78,7 +78,8 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 
 ## Known limitations
 
-- **Two players.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
+- **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and a scripted third player: please report what you see with three or more real players. When a player joins during a game, every guest receives the host's zoo again (about 25 s of loading).
+- **Game modes.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
 - **The hub** (animal market, storage, research): the host uses it for the shared game; when the host comes back to the zoo, its zoo is sent to the guest again, with what was bought or researched (about 25 s of loading for the guest). What the guest does in the hub stays in its own game; the guest gets the host's zoo when it comes back. The game goes on meanwhile.
 - **Challenges** are not replicated action by action: the guest gets them with the host's zoo.
@@ -139,6 +140,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
+- `mod_test/multi_test.py`: three players on two PCs (a scripted third player): every action passed on with each game's own ids, chat, players' list, departure, late arrival.
 - `mod_test/steam_test.py [--lan]` and `money_test.py`: a whole game on two PCs, through Steam's network or by address, and a limited budget spent on both sides.
 - `python mod_test/fake_peer.py guest` / `host <port> [zoo file]`: a scripted second player for the lobby of a real game on the same PC.
 - `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs.
