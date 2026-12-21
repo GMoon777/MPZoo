@@ -11,7 +11,7 @@ import os, re, shutil, subprocess, sys, zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 J = lambda *a: os.path.join(ROOT, *a)
 # the Lua files the game loads at run time (the other files of mod_test/dev are test and probe scripts)
-LUA = ['boot', 'link', 'session', 'coop', 'anim', 'speed', 'simsync', 'staffsync', 'ratingsync', 'animalsync', 'setsync', 'zonesync', 'driftsync', 'menu', 'version']
+LUA = ['boot', 'link', 'session', 'coop', 'anim', 'speed', 'simsync', 'staffsync', 'ratingsync', 'animalsync', 'setsync', 'zonesync', 'driftsync', 'menu', 'lobby', 'ui', 'version']
 def run(cmd, **kw):
     print('>', cmd if isinstance(cmd, str) else ' '.join(cmd)); r = subprocess.run(cmd, **kw)
     if r.returncode: sys.exit('FAILED: %s' % (cmd,))
@@ -38,6 +38,10 @@ out = subprocess.run([sys.executable, J('mod_test', 'menu_test.py')], capture_ou
 m = re.search(r'(\d+) / (\d+) reussis', out)
 if not m or m.group(1) != m.group(2): sys.exit('menu tests failed:\n' + out[-1500:])
 print('menu tests', m.group(0))
+out = subprocess.run([sys.executable, J('mod_test', 'lobby_test.py')], capture_output=True, text=True, encoding='utf8', errors='replace', env=dict(os.environ, PYTHONIOENCODING='utf-8:replace')).stdout
+m = re.search(r'(\d+) / (\d+) reussis', out)
+if not m or m.group(1) != m.group(2): sys.exit('lobby tests failed:\n' + out[-1500:])
+print('lobby tests', m.group(0))
 # 2. native library
 obj = J('release', 'obj'); os.makedirs(obj, exist_ok=True)
 bat = os.path.join(obj, 'cl.bat')

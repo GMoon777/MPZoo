@@ -20,14 +20,25 @@ Les deux joueurs doivent avoir la même version de MPZoo et la même version du 
 JOUER
 -----
 1. Cliquez « Jouer à Planet Zoo 2 » dans le launcher (ou lancez le jeu depuis Steam).
-2. Au menu principal du jeu, cliquez la carte « Multijoueur ». (Si la carte manque, la même fenêtre
-   s'ouvre depuis la carte « Bac à sable ».)
-  - L'hôte (celui dont on joue le zoo) choisit « Héberger une partie », y lit l'adresse à donner à
-    l'invité, ferme la fenêtre puis charge son zoo comme d'habitude.
-  - L'invité copie l'adresse reçue (Ctrl+C) avant d'ouvrir la fenêtre : le bouton « Rejoindre <adresse> »
-    apparaît (rien à saisir dans le jeu). La dernière adresse utilisée est aussi proposée.
-    Il RESTE ENSUITE AU MENU PRINCIPAL : le zoo de l'hôte arrive et se charge tout seul (20 à 40 secondes).
-    Le presse-papiers n'est lu qu'à l'ouverture de cette fenêtre, et seulement pour y chercher une adresse.
+2. Au menu principal du jeu, cliquez la carte « Multijoueur ». Une fenêtre s'ouvre, avec deux onglets
+   et votre pseudo (celui de Steam par défaut).
+  - « Héberger une partie » : choisissez une de vos sauvegardes en bac à sable et cliquez « Héberger ».
+    Votre SALON s'ouvre : il affiche l'adresse à donner à l'autre joueur, les joueurs présents et une
+    discussion. « Inviter des amis Steam » envoie une invitation qui contient cette adresse.
+  - « Rejoindre une partie » : saisissez l'adresse donnée par l'hôte (192.168.1.20, ou adresse:port),
+    le mot de passe s'il en a mis un, puis « Rejoindre ». Une adresse copiée (Ctrl+C) ou la dernière
+    utilisée est déjà inscrite. Accepter une invitation Steam fait la même chose sans rien saisir.
+3. Dans le salon, l'invité clique « Je suis prêt », puis l'hôte clique « Lancer la partie » : le zoo
+   de l'hôte se charge, est envoyé à l'invité et se charge tout seul chez lui (20 à 40 secondes).
+   Personne n'a besoin d'avoir la sauvegarde à l'avance.
+4. Dans le zoo, le bouton « MPZoo » (en haut à droite) ouvre le panneau de la partie : joueurs, état
+   de la connexion, discussion (les nouveaux messages s'affichent aussi quelques secondes quand le
+   panneau est fermé), « Resynchroniser », « Inviter », « Quitter ».
+Un invité peut aussi rejoindre une partie déjà lancée : il reçoit le zoo aussitôt. Revenir au menu
+principal met fin à la partie multijoueur pour ce joueur (pour les deux si c'est l'hôte).
+Si la carte « Multijoueur » manque (après une mise à jour du jeu), une fenêtre plus simple s'ouvre
+depuis la carte « Bac à sable ». Le presse-papiers n'est lu qu'à l'ouverture de la fenêtre, et
+seulement pour y chercher une adresse.
 Port et mot de passe (facultatifs) : fichier MPZoo\config.lua du dossier du jeu, par exemple
   return { port = 47800, password = "secret" }   -- le même mot de passe des deux côtés
 
@@ -49,19 +60,20 @@ Le mod surveille en permanence que les deux zoos sont identiques. S'il voit un �
 naissance chez l'hôte), le zoo de l'hôte est renvoyé à l'invité, dont le jeu affiche alors l'écran de
 chargement quelques secondes : c'est normal.
 
-LIMITES CONNUES (version 0.3)
------------------------------
+LIMITES CONNUES
+---------------
   - Deux joueurs (un hôte, un invité).
   - Les visiteurs sont simulés par chaque jeu : leur nombre suit la même cible mais ils ne sont pas
     les mêmes personnes au même endroit.
   - Le marché aux animaux, le stockage et la recherche se font de préférence chez l'hôte : ce que
     l'hôte y fait arrive chez l'invité par la resynchronisation.
-  - Seul l'hôte sauvegarde la partie commune. Si l'invité quitte le zoo (menu, hub), le co-op est en
-    pause pour lui et reprend à son retour.
+  - Seul l'hôte sauvegarde la partie commune. On héberge depuis une sauvegarde en bac à sable.
+  - Une invitation Steam transmet l'adresse de l'hôte : le PC de l'invité doit quand même pouvoir
+    la joindre (même réseau, port ouvert ou réseau privé). Le relais par le réseau de Steam n'est
+    pas encore là.
   - Essayé en mode bac à sable. Les autres modes ne sont pas encore validés.
   - Si la connexion se coupe, l'invité se reconnecte tout seul et reçoit de nouveau le zoo de l'hôte.
-    Si l'invité est revenu au menu principal, il lui suffit de charger n'importe quel zoo : celui de
-    l'hôte le remplace aussitôt.
+    Si l'invité est revenu au menu principal, il rejoint de nouveau par « Rejoindre une partie ».
   - Après une mise à jour du jeu, le mod peut cesser de fonctionner jusqu'à sa propre mise à jour.
 
 EN CAS DE PROBLÈME
@@ -69,4 +81,6 @@ EN CAS DE PROBLÈME
 Le launcher affiche l'état de la partie. Le journal complet est le fichier MPZoo\out.log dans le
 dossier du jeu (« Ouvrir le dossier du mod ») : joignez-le à tout signalement sur
 https://github.com/dkdknight/MPZoo/issues
-Pour jouer sans le mod : « Jouer seul », ou « Désinstaller ».
+Pour jouer sans le mod : n'ouvrez simplement pas la carte « Multijoueur », ou « Désinstaller ».
+À la fermeture du jeu, le launcher affiche une fenêtre de remerciement avec les moyens de soutenir
+le mod (Ko-fi, Discord, GitHub).

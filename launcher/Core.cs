@@ -244,6 +244,8 @@ namespace MPZoo
                 var sb = new StringBuilder("-- Written by MPZoo.\nreturn {");
                 sb.Append(" port = " + (port.Success ? port.Groups[1].Value : "47800") + ", password = " + (pass.Success ? pass.Groups[1].Value : "\"\""));
                 if (last.Success) sb.Append(", last = " + last.Groups[1].Value);
+                var name = Regex.Match(old, "\\bname\\s*=\\s*(\"[^\"\\\\\n]*\")");
+                if (name.Success) sb.Append(", name = " + name.Groups[1].Value);
                 sb.Append(" }\n");
                 File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
                 return null;

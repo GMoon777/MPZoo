@@ -137,6 +137,8 @@ local function onFrame(s)
     if a[4] and a[4] ~= sMine then L("game versions differ: executable of " .. sMine .. " bytes here, " .. tostring(a[4]) .. " bytes for the guest") end
     if M.sRole == "host" then M.bWantSync = true end
   elseif c == "KA" then return
+  elseif c == "LOBBY" or c == "CHAT" then
+    if MPZ.Lobby and MPZ.Lobby.OnFrame then local ok, err = pcall(MPZ.Lobby.OnFrame, a) if not ok then L("lobby frame error " .. tostring(err)) end end
   elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
   elseif c == "RESYNC" then
     L("recv " .. s)

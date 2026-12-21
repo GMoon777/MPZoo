@@ -46,19 +46,23 @@ Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a tradem
 1. Download **`MPZoo-<version>.zip`** from the [releases](https://github.com/dkdknight/MPZoo/releases/latest) and extract the whole folder anywhere (not in the game's folder).
 2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod by itself: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
 3. Click **Play Planet Zoo 2** (or start the game from Steam).
-4. On the main menu, click the new **Multiplayer** card:
-   - **The host** clicks **Host a game**, reads the address to give to their friend, closes the dialog and loads a zoo as usual (Resume, My saves, Sandbox).
-   - **The guest** copies the address they received (Ctrl+C), clicks the card and **Join \<address\>**, then **stays on the main menu**: the host's zoo arrives and loads by itself (20 to 40 seconds).
+4. On the main menu, click the new **Multiplayer** card. A window opens with two tabs and your player name (your Steam name by default):
+   - **Host a game**: pick one of your sandbox saves and click **Host**. Your **lobby** opens: it shows the address to give to your friend, the players, and a chat. **Invite Steam friends** sends them an invitation that carries this address.
+   - **Join a game**: type the address the host gave you (`192.168.1.20`, or `address:port`), the password if the host set one, and click **Join**. An address copied to the clipboard, or the last one used, is already filled in. Accepting a Steam invitation (or **Join Game** on a friend) does the same without typing.
+5. In the lobby, the guest clicks **I am ready**, and the host clicks **Start the game**: the host's zoo loads, is sent to the guest and loads there by itself (20 to 40 seconds). Nobody needs the save beforehand.
+6. In the zoo, the **MPZoo** button (top right) opens the session panel: players, connection state, **chat** (new messages also show for a few seconds when the panel is closed), **Resynchronise**, **Invite**, **Leave**.
 
 <p align="center"><img src="docs/menu.jpg" alt="The Multiplayer card on the main menu of Planet Zoo 2" width="420"></p>
 
-If the card does not appear (after a game update, for instance), the same dialog opens from the **Sandbox** card, with one more button, **Play alone**, to open the sandbox as usual.
+A guest can also join while the game is already running: they receive the zoo at once. Going back to the main menu ends the multiplayer game for that player (for both when the host does it).
+
+If the card does not appear (after a game update, for instance), a simpler dialog opens from the **Sandbox** card instead: host, join the copied address, play alone.
 
 **Updates are automatic**: each time it starts, the launcher asks GitHub for a newer release, installs it (size and SHA-256 checked), restarts and updates the mod in the game. `autoupdate=0` in `%APPDATA%\MPZoo\launcher.ini` turns this off, `autoupdate=ask` asks first.
 
 The port (47800) and an optional password, the same on both sides, are set in `MPZoo\config.lua` in the game's folder: `return { port = 47800, password = "secret" }`.
 
-A lost connection reconnects by itself, and the guest receives the host's zoo again.
+A lost connection reconnects by itself, and the guest receives the host's zoo again. When the game closes, the launcher shows a short thank-you window with the ways to support the mod.
 
 ## What is shared
 
@@ -79,7 +83,9 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 - **Animal market, storage and challenges** are not replicated action by action: the guest gets them when it receives the host's zoo again.
 - **The research / market screens** take the guest out of the zoo; loading any zoo brings them back into the host's.
 - **The conservation rating** is computed by each game and can differ.
-- **The Multiplayer card** depends on the game's interface page: after a game update it may not appear, and the dialog then opens from the Sandbox card.
+- **The Multiplayer window** (card, menu, lobby, chat) depends on the game's interface page: after a game update it may not appear, and a simpler dialog then opens from the Sandbox card.
+- **Steam invitations carry the host's address**: the guest's PC must still be able to reach the host (same network, forwarded port or private network). A relay through Steam's own network is not there yet.
+- **Hosting from the menu uses a sandbox save.** Create and save a sandbox zoo first.
 - After a game update, the mod may stop working until it is updated too.
 
 What changed: [CHANGELOG](docs/CHANGELOG.md).
@@ -88,10 +94,11 @@ What changed: [CHANGELOG](docs/CHANGELOG.md).
 
 | Problem | What to do |
 |---|---|
-| The Multiplayer dialog does not open | Check in the launcher that the mod is installed (« Mod installed »), and restart the game. |
-| No **Join** button in the dialog | Copy the host's address first (for example `192.168.1.20`, or `address:port`), then open the dialog again. |
-| The guest stays on « Connecting… » | Check the address, that the host has clicked *Host a game*, and that port 47800 reaches the host (router, Windows firewall). |
-| The host refuses the guest | Both players need the same MPZoo version, and the same password if one is set in `MPZoo\config.lua`. |
+| The Multiplayer window does not open | Check in the launcher that the mod is installed (« Mod installed »), and restart the game. |
+| No save in **Host a game** | Only sandbox zoos can be hosted: create a sandbox zoo, save it, and open the window again. |
+| « Could not connect to … » | Check the address, that the host's lobby is open, and that port 47800 reaches the host (router, Windows firewall). |
+| The host refuses the guest | Both players need the same MPZoo version, and the same password if the host set one in `MPZoo\config.lua`. |
+| The Steam invitation window does not open | Enable the Steam overlay for the game. |
 | The guest's game shows the loading screen during play | The two zoos differed and the guest received the host's zoo again. If it happens often, please report it with the logs. |
 
 ## Reporting a problem
@@ -110,7 +117,7 @@ Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' 
 |---|---|---|
 | Launcher | `launcher/` (C#, .NET Framework 4.8) | Updates itself from the GitHub releases, finds the game, installs / updates / uninstalls the mod, starts the game through Steam, shows the session's status from the mod's log. |
 | Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
-| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
+| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `lobby.lua`: host / join / lobby / chat / Steam invitations. `ui.lua`: the window drawn in the game's interface page. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
 | Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer, and the script that adds the Multiplayer card to the menu page, run through the public API of the JavaScript engine shipped with the game (`v8.dll`). No function of the game is hooked or patched in memory, and its executable is never touched. |
 | Tests | `mod_test/*.py` (Python + lupa) | Checks without the game, and two-PC benches driving two real games. |
 
@@ -132,14 +139,15 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 ### Tests
 
-- `python mod_test/offline_test.py` and `python mod_test/menu_test.py`: the mod's real Lua files against a mocked game. Run by the build.
+- `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
+- `python mod_test/fake_peer.py guest` / `host <port> [zoo file]`: a scripted second player for the lobby of a real game on the same PC.
 - `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs.
 
 ---
 
 ## Privacy
 
-MPZoo has no account, no advertising and no statistics. The two games talk to each other only (TCP port 47800). The launcher contacts GitHub, and nothing else, to look for a new release (`autoupdate=0` turns it off); it sends nothing about you or your game. The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
+MPZoo has no account, no advertising and no statistics. In the game, the mod asks Steam (through the game's own Steam library) for your player name, and, when you host, shows your friends a "Join Game" line and sends your invitations: these carry the addresses of your PC shown in the lobby, to the friends you invite or who can see you in a game. The two games talk to each other only (TCP port 47800). The launcher contacts GitHub, and nothing else, to look for a new release (`autoupdate=0` turns it off); it sends nothing about you or your game. The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
 
 ## Credits and support
 

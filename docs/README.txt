@@ -20,14 +20,24 @@ Both players need the same version of MPZoo and the same version of the game.
 PLAY
 ----
 1. Click "Play Planet Zoo 2" in the launcher (or start the game from Steam).
-2. On the game's main menu, click the "Multiplayer" card. (If the card is missing, the same dialog
-   opens from the "Sandbox" card.)
-  - The host (whose zoo is played) chooses "Host a game", reads there the address to give to the
-    guest, closes the dialog, then loads their zoo as usual.
-  - The guest copies the address they received (Ctrl+C) before opening the dialog: the button
-    "Join <address>" appears (nothing to type in the game). The last address used is offered too.
-    They then STAY ON THE MAIN MENU: the host's zoo arrives and loads by itself (20 to 40 seconds).
-    The clipboard is only read when this dialog opens, and only to look for an address in it.
+2. On the game's main menu, click the "Multiplayer" card. A window opens, with two tabs and your
+   player name (your Steam name by default).
+  - "Host a game": pick one of your sandbox saves and click "Host". Your LOBBY opens: it shows the
+    address to give to the other player, the players and a chat. "Invite Steam friends" sends an
+    invitation that carries this address.
+  - "Join a game": type the address the host gave you (192.168.1.20, or address:port), the password
+    if they set one, then "Join". An address copied to the clipboard (Ctrl+C) or the last one used
+    is already filled in. Accepting a Steam invitation does the same without typing.
+3. In the lobby, the guest clicks "I am ready", then the host clicks "Start the game": the host's
+   zoo loads, is sent to the guest and loads there by itself (20 to 40 seconds). Nobody needs the
+   save beforehand.
+4. In the zoo, the "MPZoo" button (top right) opens the session panel: players, connection state,
+   chat (new messages also show for a few seconds when the panel is closed), "Resynchronise",
+   "Invite", "Leave".
+A guest can also join a game that is already running: they receive the zoo at once. Going back to
+the main menu ends the multiplayer game for that player (for both when the host does it).
+If the "Multiplayer" card is missing (after a game update), a simpler dialog opens from the
+"Sandbox" card. The clipboard is only read when the window opens, and only to look for an address.
 Port and password (optional): file MPZoo\config.lua in the game folder, for example
   return { port = 47800, password = "secret" }   -- the same password on both sides
 
@@ -60,11 +70,16 @@ KNOWN LIMITS (version 0.3)
     for them and resumes when they come back.
   - Tested in sandbox mode. The other modes are not validated yet.
   - When the connection drops, the guest reconnects by itself and receives the host's zoo again.
-    A guest who went back to the main menu only has to load any zoo: the host's replaces it at once.
+    A guest who went back to the main menu joins again with "Join a game".
+  - A Steam invitation carries the host's address: the guest's PC must still be able to reach it
+    (same network, forwarded port or private network). A relay through Steam's network is not
+    there yet. Hosting uses a sandbox save.
   - After a game update the mod may stop working until it is updated too.
 
 IF SOMETHING GOES WRONG
 -----------------------
 The launcher shows the session's status. The full log is the file MPZoo\out.log in the game folder
 ("Open the mod folder"): attach it to any report on https://github.com/dkdknight/MPZoo/issues
-To play without the mod: "Play alone", or "Uninstall".
+To play without the mod: simply do not open the "Multiplayer" card, or "Uninstall".
+When the game closes, the launcher shows a thank-you window with the ways to support the mod
+(Ko-fi, Discord, GitHub).

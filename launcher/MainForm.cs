@@ -73,6 +73,22 @@ namespace MPZoo
             if (i > 0 && i + 1 < args.Length)
             {
                 // draws the window into a picture and exits: used to check the layout without touching the screen
+                // --thanks: the window shown when the game closes, instead of the main one
+                if (Array.IndexOf(args, "--thanks") > 0)
+                {
+                    using (var d = new ThanksDialog())
+                    {
+                        d.StartPosition = FormStartPosition.CenterScreen;
+                        d.Show();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(d.Width, d.Height))
+                        {
+                            d.DrawToBitmap(bmp, new Rectangle(0, 0, d.Width, d.Height));
+                            bmp.Save(args[i + 1], System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    return;
+                }
                 // --update-dialog: the update window instead of the main one
                 if (Array.IndexOf(args, "--update-dialog") > 0)
                 {
@@ -109,6 +125,8 @@ namespace MPZoo
                 }
                 return;
             }
+            // MPZoo.exe --thanks: the window shown when the game closes, alone
+            if (Array.IndexOf(args, "--thanks") > 0) { using (var d = new ThanksDialog { StartPosition = FormStartPosition.CenterScreen, ShowInTaskbar = true }) Application.Run(d); return; }
             Application.Run(new MainForm(true) { JustUpdated = Array.IndexOf(args, "--updated") > 0 });
         }
     }
@@ -148,7 +166,7 @@ namespace MPZoo
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(S(820), S(722));
+            ClientSize = new Size(S(820), S(798));
             AutoScaleMode = AutoScaleMode.None;
             BuildUi();
             timer.Tick += (s, e) => OnTick();
@@ -219,18 +237,18 @@ namespace MPZoo
             var notes = Btn(cu, ButtonKind.Ghost, T("Nouveautés", "What's new"), 452, 31, 110, (s, e) => OpenUrl(pendingUpdate?.PageUrl ?? Updater.ReleasesPage));
 
             // how to play
-            var ch = NewCard(318, 128, T("Comment jouer", "How to play"));
-            var steps = Lbl(ch, T("1.  Lancez le jeu avec le bouton ci-dessous : le mod est déjà installé.\n2.  Au menu principal du jeu, cliquez la carte « Multijoueur ».\n3.  L'hôte choisit « Héberger une partie » et donne son adresse ; l'invité la copie (Ctrl+C) puis choisit « Rejoindre ».",
-                "1.  Start the game with the button below: the mod is already installed.\n2.  On the game's main menu, click the \"Multiplayer\" card.\n3.  The host chooses \"Host a game\" and gives their address; the guest copies it (Ctrl+C), then chooses \"Join\"."), 20, 40, 732, 80, Theme.Ui(9.75f), Theme.Muted);
+            var ch = NewCard(318, 160, T("Comment jouer", "How to play"));
+            var steps = Lbl(ch, T("1.  Lancez le jeu avec le bouton ci-dessous : le mod est déjà installé.\n2.  Au menu principal du jeu, cliquez la carte « Multijoueur ».\n3.  L'hôte choisit une sauvegarde dans « Héberger une partie » : un salon s'ouvre, avec son adresse.\n4.  L'invité entre cette adresse dans « Rejoindre une partie » (ou accepte une invitation Steam), puis clique « Prêt ».\n5.  L'hôte lance la partie : son zoo est envoyé à l'invité et se charge tout seul.",
+                "1.  Start the game with the button below: the mod is already installed.\n2.  On the game's main menu, click the \"Multiplayer\" card.\n3.  The host picks a savegame in \"Host a game\": a lobby opens, with its address.\n4.  The guest enters this address in \"Join a game\" (or accepts a Steam invitation), then clicks \"Ready\".\n5.  The host starts the game: the zoo is sent to the guest and loads by itself."), 20, 40, 732, 112, Theme.Ui(9.75f), Theme.Muted);
             steps.AutoEllipsis = false;
 
             // start
-            btnLaunch = Btn(this, ButtonKind.Primary, T("Jouer à Planet Zoo 2", "Play Planet Zoo 2"), 24, 462, 772, (s, e) => DoLaunch());
-            lblRunning = Lbl(this, "", 24, 512, 772, 18, Theme.Ui(9f), Theme.Muted);
+            btnLaunch = Btn(this, ButtonKind.Primary, T("Jouer à Planet Zoo 2", "Play Planet Zoo 2"), 24, 494, 772, (s, e) => DoLaunch());
+            lblRunning = Lbl(this, "", 24, 544, 772, 18, Theme.Ui(9f), Theme.Muted);
             lblRunning.TextAlign = ContentAlignment.MiddleCenter;
 
             // what the mod reports
-            var cl = NewCard(538, 146, T("État de la partie", "Session status"));
+            var cl = NewCard(570, 146, T("État de la partie", "Session status"));
             log = new RichTextBox
             {
                 Left = S(18), Top = S(38), Width = S(738), Height = S(98), ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Theme.Surface, ForeColor = Theme.Muted,
@@ -242,7 +260,19 @@ namespace MPZoo
 
             var foot = Lbl(this, T("Mod gratuit et libre (GPL-3.0), sans lien avec Frontier Developments. Chaque joueur doit posséder le jeu.",
                 "Free and open mod (GPL-3.0), not affiliated with Frontier Developments. Each player must own the game."), 24, 688 - 14 + 4, 772, 18, Theme.Ui(8.25f), Theme.Faint);
-            foot.Top = S(722) - foot.Height - S(8);
+            foot.Top = S(798) - foot.Height - S(8);
+            // supporting the mod, always at hand (the same links open by themselves when the game closes)
+            int bx = S(24);
+            foreach (var p in new[] { Tuple.Create(T("♥ Soutenir sur Ko-fi", "♥ Support on Ko-fi"), Links.KoFi, ButtonKind.Secondary), Tuple.Create("Discord", Links.Discord, ButtonKind.Ghost),
+                Tuple.Create("GitHub", Links.GitHub, ButtonKind.Ghost), Tuple.Create(T("Signaler un problème", "Report a problem"), Links.Issues, ButtonKind.Ghost) })
+            {
+                var url = p.Item2;
+                var b = new ModernButton(p.Item3) { Text = p.Item1, Left = bx, Top = S(726), Height = S(32) };
+                b.Fit();
+                b.Click += (s, e) => Links.Open(url);
+                Controls.Add(b);
+                bx = b.Right + S(8);
+            }
             foot.TextAlign = ContentAlignment.MiddleCenter;
 
             ResumeLayout();
@@ -368,6 +398,7 @@ namespace MPZoo
                     "Planet Zoo 2 is running: on its main menu, click the \"Multiplayer\" card.") : "";
                 btnLaunch.Enabled = !run && Core.IsGameDir(set.GameDir);
                 if (!run) AutoInstall();   // what waited for the game to close
+                if (!run && live) ShowThanks();
             }
             // the game did not appear a minute after "Play": the button comes back
             if (!run && launchedAt != DateTime.MinValue && (DateTime.Now - launchedAt).TotalSeconds > 60) { launchedAt = DateTime.MinValue; btnLaunch.Enabled = Core.IsGameDir(set.GameDir); }
@@ -375,6 +406,23 @@ namespace MPZoo
             if (live && !run && nextCheck != DateTime.MaxValue && DateTime.Now >= nextCheck && set.AutoUpdate != "0") CheckUpdate();
             foreach (var e in watcher.Poll()) AddEvent(e.Item1, e.Item2, e.Item3);
         }
+
+        /// <summary>The game just closed: a thank you and the ways to support the mod, once per game run.</summary>
+        void ShowThanks()
+        {
+            if (thanksOpen || IsDisposed) return;
+            thanksOpen = true;
+            bool quit;
+            try
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                using (var d = new ThanksDialog()) { d.ShowDialog(this); quit = d.QuitAll; }
+            }
+            finally { thanksOpen = false; }
+            if (quit) Close();
+        }
+        bool thanksOpen;
 
         internal void AddEvent(string time, string text, int kind)
         {

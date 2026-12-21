@@ -2,15 +2,24 @@
 
 ## 0.4.0 (2026-12-21) - multiplayer menu in the game
 
-- Main menu: a new **Multiplayer** card opens a dialog: host a game, join a game, stop.
-  The host reads there the address to give; the guest joins the address copied to the clipboard (nothing to type in the
-  game) or the last address used.
+- Main menu: a new **Multiplayer** card opens the multiplayer window, with a player name (the Steam name by default)
+  and two tabs. **Host a game**: choose one of your sandbox saves. **Join a game**: type the host's address (the one in
+  the clipboard or the last one used is filled in) and an optional password.
+- **Lobby**: the host waits there for the guest, sees the address to give, the players and their **ready** state, and
+  clicks **Start the game** when everybody is ready; the save is then loaded and sent to the guest. A guest can also join
+  a game that is already running.
+- **Chat**, in the lobby and in the zoo. In the zoo, the **MPZoo** button opens the session panel (players, connection
+  state, chat, resynchronise, invite, leave); new messages show for a few seconds when the panel is closed.
+- **Steam invitations**: "Invite Steam friends" opens Steam's invitation window, and friends see "Join Game". The
+  invitation carries the host's addresses; the guest's game joins the lobby by itself, also when Steam had to start it.
+- Launcher: a thank-you window with the ways to support the mod (Ko-fi, Discord, GitHub) opens each time the game
+  closes; the same links stay at the bottom of the main window.
 - Launcher, as in MPFever: it updates itself from the GitHub releases (checked at each start, size and SHA-256 of the
   download verified, `autoupdate=0` or `ask` in `%APPDATA%\MPZoo\launcher.ini`), installs and updates the mod in the
   game by itself, and has one button, **Play Planet Zoo 2**. Hosting and joining are now chosen in the game only.
 - The card is added to the menu's interface page by a short script, run through the public API of the JavaScript engine
   shipped with the game (`v8.dll`). No file of the game is modified, and its executable is not touched.
-- If the card cannot be added (after a game update, for instance), the same dialog opens from the **Sandbox** card.
+- If the window cannot be added (after a game update, for instance), a simple dialog opens from the **Sandbox** card.
 
 ## 0.3.0 (2026-12-21) - first release with a launcher
 

@@ -919,7 +919,7 @@ local bLink = MPZ.Link ~= nil and MPZ.Link.sRole ~= nil
 if bLink then L("using the link (" .. tostring(MPZ.Link.sRole) .. ")")
 elseif MPZ.sCoopPeer then L("connect " .. MPZ.sCoopPeer .. " -> " .. tostring(N.connect(MPZ.sCoopPeer, 47800)))
 else L("listen -> " .. tostring(N.listen(47800))) end
-local tLinkCmd = { HELLO = true, RESYNC = true, FILE = true, BYE = true, KA = true }
+local tLinkCmd = { HELLO = true, RESYNC = true, FILE = true, BYE = true, KA = true, LOBBY = true, CHAT = true }
 local tInject = {}   -- frames handed over by the link after a full synchronisation, handled before anything new
 MPZ.nCoopBeat = MPZ.nTicks
 local tReply = { OK = "nOk", REFUSED = "nRefused", ERROR = "nError", PONG = "nOk" }

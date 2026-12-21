@@ -483,9 +483,62 @@ static int js_run(void* iso, void* ctx, const char* code, int keep) {
     V.TryCatchDel(tc);
     return ok;
 }
+// ---- the bridge between the mod's Lua and the script it installed in the page (window.MPZ)
+// Lua -> page: mpz_js_push(code) queues a piece of script; page -> Lua: the page pushes texts into window.__mpzOut, which
+// the library collects (about 30 times per second) into an inbox read by mpz_js_take() / mpz_big_word(i).
+static CRITICAL_SECTION g_jsLock; static int g_jsLockInit;
+static char* g_jsQueue; static size_t g_jsQueueLen;       // waiting to be run in the page (Lua thread writes)
+static char* g_jsPending; static size_t g_jsPendingLen;   // taken by the page's thread, not delivered yet
+static char* g_jsInbox; static size_t g_jsInboxLen;       // what the page said, entries separated by \x1e
+static char* g_big; static size_t g_bigLen;               // the large text now held for Lua
+static ULONGLONG g_jsLastPump; static volatile long g_jsBridge;
+static void js_lock(void) { if (!g_jsLockInit) { InitializeCriticalSection(&g_jsLock); g_jsLockInit = 1; } EnterCriticalSection(&g_jsLock); }
+static void js_unlock(void) { LeaveCriticalSection(&g_jsLock); }
+static int buf_add(char** b, size_t* n, const char* t, size_t k, size_t cap) {
+    if (*n + k + 1 > cap) return 0;
+    char* r = *b ? (char*)HeapReAlloc(GetProcessHeap(), 0, *b, *n + k + 1) : (char*)HeapAlloc(GetProcessHeap(), 0, k + 1);
+    if (!r) return 0;
+    memcpy(r + *n, t, k); r[*n + k] = 0; *b = r; *n += k; return 1;
+}
+static void big_set(const char* t, size_t k) {
+    if (g_big) { HeapFree(GetProcessHeap(), 0, g_big); g_big = NULL; } g_bigLen = 0;
+    if (t && k) buf_add(&g_big, &g_bigLen, t, k, 64u * 1024 * 1024);
+}
+static void js_pump(void* iso, void* ctx) {
+    static const char head[] = "(function(){if(!window.MPZ||!window.__mpzOut)return '\\u0001';try{";
+    static const char tail[] = "\n}catch(e){window.__mpzOut.push('err\\u001f'+String(e));}var o=window.__mpzOut;return o.length?o.splice(0,o.length).join('\\u001e'):'';})()";
+    char* code = NULL; size_t n = 0; char tc[256], u8[64]; void *src = NULL, *scr = NULL, *val = NULL; int back = 1;
+    js_lock();
+    if (g_jsQueue) { buf_add(&g_jsPending, &g_jsPendingLen, g_jsQueue, g_jsQueueLen, 16u * 1024 * 1024); HeapFree(GetProcessHeap(), 0, g_jsQueue); g_jsQueue = NULL; g_jsQueueLen = 0; }
+    js_unlock();
+    buf_add(&code, &n, head, sizeof head - 1, 32u * 1024 * 1024);
+    if (g_jsPending) buf_add(&code, &n, g_jsPending, g_jsPendingLen, 32u * 1024 * 1024);
+    buf_add(&code, &n, tail, sizeof tail - 1, 32u * 1024 * 1024);
+    if (!code) return;
+    V.TryCatchNew(tc, iso);
+    V.NewFromUtf8((void**)&src, iso, code, 0, (int)n);
+    if (src) V.Compile((void**)&scr, ctx, src, NULL);
+    if (scr) V.Run(scr, (void**)&val, ctx);
+    if (val && !V.HasCaught(tc)) {
+        V.Utf8New(u8, iso, val); char* t = V.Utf8Str(u8);
+        if (t && t[0] == 1) back = 0;                        // not the mod's page (or not installed yet): the queue waits
+        else if (t && t[0]) { js_lock(); if (g_jsInboxLen) buf_add(&g_jsInbox, &g_jsInboxLen, "\x1e", 1, 8u * 1024 * 1024); buf_add(&g_jsInbox, &g_jsInboxLen, t, strlen(t), 8u * 1024 * 1024); js_unlock(); }
+        V.Utf8Del(u8);
+    } else { g_jsStat[1]++;   // a queued piece that does not compile is dropped, with a trace
+        void* ex = NULL; if (V.HasCaught(tc)) V.Exception(tc, (void**)&ex);
+        if (ex) { V.Utf8New(u8, iso, ex); char* t = V.Utf8Str(u8); js_out("ERROR (bridge)\n", t ? t : "?"); V.Utf8Del(u8); }
+    }
+    V.TryCatchDel(tc);
+    HeapFree(GetProcessHeap(), 0, code);
+    if (back && g_jsPending) { HeapFree(GetProcessHeap(), 0, g_jsPending); g_jsPending = NULL; g_jsPendingLen = 0; }
+}
 static void js_completed(void* iso) {
     g_jsStat[2]++;
-    if (g_jsIn || (!g_jsArmed[0] && !g_jsArmed[1])) return;
+    if (g_jsIn) return;
+    if (!g_jsArmed[0] && !g_jsArmed[1]) {
+        if (!g_jsBridge) return;
+        ULONGLONG t = GetTickCount64(); if (t - g_jsLastPump < 30) return;
+    }
     g_jsIn = 1;
     __try {
         char hs[64]; void *ctx = NULL, *glob = NULL;
@@ -499,6 +552,7 @@ static void js_completed(void* iso) {
                 for (i = 0; i < 64 && i < g_jsSeenN; i++) if (g_jsSeen[i] == h) { seen = 1; break; }
                 if (h && !seen) { g_jsSeen[g_jsSeenN % 64] = h; g_jsSeenN++; g_jsStat[3]++; g_jsStat[0]++; js_run(iso, ctx, g_jsCode[1], 0); }
             }
+            if (g_jsBridge) { ULONGLONG t = GetTickCount64(); if (t - g_jsLastPump >= 30) { g_jsLastPump = t; js_pump(iso, ctx); } }
         }
         V.HandleScopeDel(hs);
     } __except (1) { g_jsStat[1] += 1000000; g_jsArmed[0] = g_jsArmed[1] = 0; }   // never again after a fault
@@ -600,4 +654,96 @@ __declspec(dllexport) int mpz_js_set(void* L) {
 }
 __declspec(dllexport) int mpz_js_stat(void* L) {
     __try { long long k = num(arg(L, 1), 0); return ret_int(L, k >= 0 && k < 6 ? g_jsStat[k] : 0); } __except (1) { return 0; }
+}
+
+// mpz_js_push(code) -> 1: a piece of script for the mod's page, run in order with the others
+__declspec(dllexport) int mpz_js_push(void* L) {
+    __try {
+        size_t n = 0; const char* t = str(arg(L, 1), &n); int ok;
+        if (!t || !n) return ret_int(L, 0);
+        js_lock(); ok = buf_add(&g_jsQueue, &g_jsQueueLen, t, n, 8u * 1024 * 1024) && buf_add(&g_jsQueue, &g_jsQueueLen, "\n;", 2, 8u * 1024 * 1024); js_unlock();
+        g_jsBridge = 1;
+        return ret_int(L, ok);
+    } __except (1) { return 0; }
+}
+// mpz_js_take() -> length of what the page said since the last call (entries separated by \x1e), read with mpz_big_word(i)
+__declspec(dllexport) int mpz_js_take(void* L) {
+    __try {
+        js_lock(); big_set(g_jsInbox, g_jsInboxLen);
+        if (g_jsInbox) { HeapFree(GetProcessHeap(), 0, g_jsInbox); g_jsInbox = NULL; g_jsInboxLen = 0; }
+        js_unlock();
+        return ret_int(L, (long long)g_bigLen);
+    } __except (1) { return 0; }
+}
+__declspec(dllexport) int mpz_big_word(void* L) {
+    __try { long long i = num(arg(L, 1), 0), v = 0;
+        if (g_big && i >= 0 && (size_t)(i * 8) < g_bigLen) { size_t k = g_bigLen - i * 8; if (k > 8) k = 8; memcpy(&v, g_big + i * 8, k); }
+        return ret_int(L, v); } __except (1) { return 0; }
+}
+
+// ---------------------------------------------------------------- Steam (the game's own, already started, steam_api64.dll)
+// Only public functions of Steam's API are called, as any game or mod does: the player's name, the "join" line shown to
+// friends, the invitation window, and the invitation a friend accepted. Nothing is started or initialised by the mod.
+//   mpz_steam(1)        -> the player's Steam name (text read with mpz_big_word)
+//   mpz_steam(3, text)  -> 1: friends may join, and invitations carry this text ("+mpzoo_connect address:port,...")
+//   mpz_steam(4, text)  -> 1: opens Steam's invitation window
+//   mpz_steam(5)        -> 1: the "join" line is removed
+//   mpz_steam(6)        -> the invitation accepted since the last call (the text after +mpzoo_connect), also the one the
+//                          game was started with; length 0 when there is none
+static struct { void** vt; unsigned char flags; int id; } g_steamCb;
+static void* g_steamVt[3]; static int g_steamReg, g_steamCmdSeen; static char g_steamJoin[300];
+static void steam_run_result(void* self, void* p, char io, unsigned long long h) { }
+static void steam_run(void* self, void* p) {   // GameRichPresenceJoinRequested_t { CSteamID friend; char connect[256]; }
+    __try { if (p) { js_lock(); memcpy(g_steamJoin, (char*)p + 8, 256); g_steamJoin[256] = 0; js_unlock(); } } __except (1) { }
+}
+static int steam_size(void* self) { return 8 + 256; }
+static void* steam_fn(const char* name) { HMODULE h = GetModuleHandleA("steam_api64.dll"); return h ? (void*)GetProcAddress(h, name) : NULL; }
+static void* steam_friends(void) { void* (*f)(void) = (void* (*)(void))steam_fn("SteamAPI_SteamFriends_v018"); return f ? f() : NULL; }
+__declspec(dllexport) int mpz_steam(void* L) {
+    __try {
+        long long k = num(arg(L, 1), 0); size_t n = 0; const char* t = str(arg(L, 2), &n); char text[256];
+        void* fr = steam_friends();
+        if (!fr) return ret_int(L, k == 1 || k == 6 ? 0 : -1);
+        if (t && n < sizeof text) { memcpy(text, t, n); text[n] = 0; } else text[0] = 0;
+        if (k == 1) {
+            const char* (*f)(void*) = (const char* (*)(void*))steam_fn("SteamAPI_ISteamFriends_GetPersonaName");
+            const char* name = f ? f(fr) : NULL; big_set(name, name ? strlen(name) : 0);
+            return ret_int(L, (long long)g_bigLen);
+        }
+        if (k == 3) {
+            char (*f)(void*, const char*, const char*) = (char (*)(void*, const char*, const char*))steam_fn("SteamAPI_ISteamFriends_SetRichPresence");
+            if (!f || !text[0]) return ret_int(L, 0);
+            f(fr, "status", "MPZoo"); return ret_int(L, f(fr, "connect", text) ? 1 : 0);
+        }
+        if (k == 4) {
+            void (*f)(void*, const char*) = (void (*)(void*, const char*))steam_fn("SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialogConnectString");
+            if (!f || !text[0]) return ret_int(L, 0);
+            f(fr, text); return ret_int(L, 1);
+        }
+        if (k == 5) {
+            void (*f)(void*) = (void (*)(void*))steam_fn("SteamAPI_ISteamFriends_ClearRichPresence");
+            if (f) f(fr); return ret_int(L, f ? 1 : 0);
+        }
+        if (k == 6) {
+            char got[300]; const char* key = "+mpzoo_connect"; const char* q;
+            if (!g_steamReg) {   // told by Steam when the player accepts an invitation or clicks "Join game" on a friend
+                void (*reg)(void*, int) = (void (*)(void*, int))steam_fn("SteamAPI_RegisterCallback");
+                g_steamVt[0] = (void*)steam_run_result; g_steamVt[1] = (void*)steam_run; g_steamVt[2] = (void*)steam_size;   // MSVC's order for CCallbackBase
+                g_steamCb.vt = g_steamVt; g_steamCb.flags = 0; g_steamCb.id = 337;
+                if (reg) reg(&g_steamCb, 337);
+                g_steamReg = 1;
+            }
+            js_lock(); memcpy(got, g_steamJoin, sizeof got); g_steamJoin[0] = 0; js_unlock();
+            if (!got[0] && !g_steamCmdSeen) {   // the game was started by an accepted invitation
+                const char* cl = GetCommandLineA(); g_steamCmdSeen = 1;
+                if (cl) { size_t m = strlen(cl); if (m >= sizeof got) m = sizeof got - 1; memcpy(got, cl, m); got[m] = 0; if (!strstr(got, key)) got[0] = 0; }
+            }
+            q = strstr(got, key);
+            if (!q) { big_set(NULL, 0); return ret_int(L, 0); }
+            q += strlen(key); while (*q == ' ') q++;
+            { size_t m = 0; while (q[m] > ' ' && q[m] != '"' && q[m] != '+' && m < 200) m++; big_set(q, m); }
+            return ret_int(L, (long long)g_bigLen);
+        }
+        return ret_int(L, 0);
+    } __except (1) { return ret_int(L, -2); }
 }

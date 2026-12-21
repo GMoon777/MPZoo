@@ -1,0 +1,367 @@
+-- The multiplayer menu's logic: host a game from a chosen save, join one by its address, wait together in a lobby,
+-- chat, Steam invitations. The window itself is drawn in the game's interface page by ui.lua; this file talks to it
+-- through the library (texts pushed to the page, the page's clicks read back) and to the other player through link.lua.
+--
+-- Messages added to the link: LOBBY|NAME|name (guest), LOBBY|READY|0 or 1 (guest), LOBBY|STATE|host's name|save|lobby or game,
+--   LOBBY|START (the host loads the zoo), LOBBY|CLOSED|why, CHAT|name|text.
+-- Phases shown by the page: none, lobbyHost, connecting, lobbyGuest, starting, game.
+local global = _G
+local api, pcall, tostring, tonumber, type, pairs, ipairs, string, table = global.api, global.pcall, global.tostring, global.tonumber,
+  global.type, global.pairs, global.ipairs, global.string, global.table
+local MPZ = global.MPZ
+local N = MPZ.N
+local B = MPZ.Lobby or {}
+MPZ.Lobby = B
+B.tChat = B.tChat or {}
+B.sPhase = B.sPhase or "none"
+local function L(s) MPZ.log("LOBBY " .. tostring(s)) end
+local function T(fr, en) return MPZ.Menu.T(fr, en) end
+local function now() return api.time.GetTotalTimeUnscaled() end
+local function cfg() return MPZ.Menu.Config() end
+
+---------------------------------------------------------------- texts to and from the page
+local tEsc = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["<"] = "\\u003c", ["\226\128\168"] = "\\u2028", ["\226\128\169"] = "\\u2029" }
+local function json(v)
+  local t = type(v)
+  if t == "string" then return '"' .. v:gsub('[%c"\\<]', function(c) return tEsc[c] or string.format("\\u%04x", c:byte()) end):gsub("\226\128[\168\169]", tEsc) .. '"'
+  elseif t == "number" then return (v ~= v or v == 1 / 0 or v == -1 / 0) and "0" or (v == global.math.floor(v) and string.format("%d", v) or tostring(v))
+  elseif t == "boolean" then return v and "true" or "false"
+  elseif t == "table" then
+    local p = {}
+    if #v > 0 or v.bList then for _, x in ipairs(v) do p[#p + 1] = json(x) end return "[" .. table.concat(p, ",") .. "]" end
+    local k = {}
+    for key in pairs(v) do k[#k + 1] = tostring(key) end
+    table.sort(k)
+    for _, key in ipairs(k) do p[#p + 1] = json(key) .. ":" .. json(v[key]) end
+    return "{" .. table.concat(p, ",") .. "}"
+  end
+  return "null"
+end
+B.Json = json
+local function push(s) if N.js_push then return N.js_push(s) end end
+-- what the library holds as a large text (the page's messages, a Steam text)
+local function big(n)
+  if not n or n <= 0 then return "" end
+  local t = {}
+  for i = 0, (n - 1) // 8 do t[#t + 1] = string.pack("<i8", N.big_word(i)) end
+  return table.concat(t):sub(1, n)
+end
+-- a text as one field of a link frame, and as a name
+local function field(s, n) return (tostring(s or ""):gsub("[|%c]", " "):sub(1, n or 300)) end
+local function cleanName(s)
+  s = tostring(s or ""):gsub("[|%c<>\"]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if #s > 24 then s = s:sub(1, 24):gsub("[\192-\255][\128-\191]*$", "") end   -- never half a character
+  return s
+end
+
+---------------------------------------------------------------- who is who
+B.Name = function()
+  if B.sName and B.sName ~= "" then return B.sName end
+  local s = cleanName(cfg().name)
+  if s == "" and N.steam then local ok, n = pcall(N.steam, 1) if ok then s = cleanName(big(n)) end end
+  if s == "" then s = T("Joueur", "Player") end
+  B.sName = s
+  return s
+end
+local function link() return MPZ.Link end
+local function send(s) if link() and link().bUp then return N.send(s) end end
+local function atMenu()
+  local ok, hud = pcall(function() return global.require("StartScreen.Shared.BaseStartScreenMode").GetCurrentMode().startScreenHUD end)
+  return ok and hud or nil
+end
+
+---------------------------------------------------------------- chat
+-- kind "msg" (somebody said it) or "sys" (an event of the game)
+B.Chat = function(sKind, sName, sText, bMine)
+  local t = { kind = sKind, name = sName or "", text = sText or "", me = bMine and true or false }
+  B.tChat[#B.tChat + 1] = t
+  if #B.tChat > 50 then table.remove(B.tChat, 1) end
+  push("MPZ.chat(" .. json(t) .. ")")
+end
+local function sys(s) L(s) B.Chat("sys", "MPZoo", s) end
+B.Say = function(sText)
+  sText = field(sText, 300):gsub("^%s+", ""):gsub("%s+$", "")
+  if sText == "" then return end
+  B.Chat("msg", B.Name(), sText, true)
+  if not send("CHAT|" .. field(B.Name(), 24) .. "|" .. sText) and link() and link().sRole then
+    B.Chat("sys", "MPZoo", T("Non envoyé : l'autre joueur n'est pas connecté.", "Not sent: the other player is not connected."))
+  end
+end
+
+---------------------------------------------------------------- saves of the player (host tab)
+-- "[Key:Name=|value|, Other=|x|]" -> "value x": the game writes its texts as keys to translate
+local function plain(s)
+  s = tostring(s or "")
+  if s:sub(1, 1) ~= "[" then return s end
+  local t = {}
+  for v in s:gmatch("=|(.-)|") do t[#t + 1] = v end
+  if #t > 0 then return table.concat(t, " ") end
+  local n = s:match("Number=%{?(%d+)%}?")
+  if n then return T("Sauvegarde automatique ", "Autosave ") .. n end
+  return ""
+end
+B.Saves = function()
+  local hud, t = atMenu(), { bList = true }
+  if not hud then return t end
+  if not hud.tAvailableSaves then pcall(hud.CacheSaveData, hud) end
+  for i, tok in ipairs(hud.tAvailableSaves or {}) do
+    local ok, d = pcall(function() return hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(tok, i, 1) end)
+    if ok and type(d) == "table" then
+      local sAuto = tostring(d.sSaveType or ""):find("auto") and true or false
+      local sSave = plain(d.uiSaveName)
+      t[#t + 1] = { i = i, park = plain(d.uiParkName), save = sSave, date = plain(d.date), mode = tostring(d.sGameMode or ""), auto = sAuto,
+        animals = tonumber(d.nAnimalCount) or 0, guests = tonumber(d.nGuestCount) or 0, ok = tostring(d.sGameMode) == "Sandbox" }
+    end
+  end
+  return t
+end
+
+---------------------------------------------------------------- Steam
+local function steamConnect()
+  local t = {}
+  for _, a in ipairs(MPZ.Menu.MyAddresses()) do if #t < 4 then t[#t + 1] = a .. ":" .. tostring(MPZ.Menu.Port()) end end
+  return #t > 0 and ("+mpzoo_connect " .. table.concat(t, ",")) or nil
+end
+local function steamPresence(bOn)
+  if not N.steam then return end
+  local s = bOn and steamConnect()
+  local ok, r = pcall(N.steam, s and 3 or 5, s or "")
+  L("steam presence " .. tostring(bOn) .. " -> " .. tostring(ok and r))
+end
+B.Invite = function()
+  local s = N.steam and steamConnect()
+  local ok, r = pcall(function() return s and N.steam(4, s) end)
+  L("steam invite -> " .. tostring(ok and r))
+  if not (ok and r == 1) then B.sError = T("Steam n'a pas pu ouvrir la fenêtre d'invitation (l'interface Steam en jeu est-elle activée ?).",
+    "Steam could not open the invitation window (is the Steam overlay enabled?).") end
+end
+
+---------------------------------------------------------------- actions
+local function setPhase(s) if B.sPhase ~= s then L("phase " .. B.sPhase .. " -> " .. s) B.sPhase = s end end
+B.Reset = function()
+  B.tPeer, B.nSave, B.sSave, B.tTry, B.sHostName, B.sHostSave, B.bReady, B.bStarted = nil, nil, nil, nil, nil, nil, false, false
+  setPhase("none")
+end
+B.Host = function(nSave)
+  local hud = atMenu()
+  local tok = hud and hud.tAvailableSaves and hud.tAvailableSaves[nSave]
+  if not tok then B.sError = T("Sauvegarde introuvable.", "Savegame not found.") return end
+  local K = link()
+  if K.sRole then K.Stop() end
+  B.Reset()
+  B.nSave = nSave
+  for _, s in ipairs(B.Saves()) do if s.i == nSave then B.sSave = s.park ~= "" and s.park or s.save end end
+  L("host: " .. tostring(K.Start("host", nil, MPZ.Menu.Port(), cfg().password)))
+  setPhase("lobbyHost")
+  steamPresence(true)
+  sys(T("Salon ouvert. Lancez la partie quand tout le monde est là.", "Lobby open. Start the game when everybody is here."))
+end
+-- "address", "address:port" or several of them separated by commas (a Steam invitation carries all the host's addresses)
+B.Join = function(sAddr, sPassword)
+  local t = {}
+  for a in (tostring(sAddr or "") .. ","):gmatch("([^,]*),") do
+    local h, p = MPZ.Menu.Address(a)
+    if h then t[#t + 1] = { h = h, p = p or MPZ.Menu.Port() } end
+  end
+  if #t == 0 then B.sError = T("Cette adresse n'est pas valide. Exemple : 192.168.1.20 ou 192.168.1.20:47800", "This address is not valid. Example: 192.168.1.20 or 192.168.1.20:47800") return false end
+  local K = link()
+  if K.sRole then K.Stop() end
+  B.Reset()
+  if sPassword ~= nil then cfg().password = tostring(sPassword) end
+  B.tTry = { t = t, i = 1, tStart = now(), tSince = now() }
+  K.bAsked = false
+  L("join: " .. tostring(K.Start("guest", t[1].h, t[1].p, cfg().password)))
+  cfg().last = t[1].h .. (t[1].p ~= MPZ.Menu.Port() and (":" .. t[1].p) or "")
+  MPZ.Menu.Save()
+  setPhase("connecting")
+  return true
+end
+-- leaves the lobby or the game (host: closes it for the guest too)
+B.Leave = function(sWhy)
+  local K = link()
+  if K.sRole == "host" then send("LOBBY|CLOSED|" .. field(sWhy or "closed")) steamPresence(false)
+  elseif K.sRole == "guest" then send("BYE|left") end
+  if K.sRole then L("leave: " .. tostring(K.Stop())) end
+  B.Reset()
+end
+B.Start = function()
+  local K, hud = link(), atMenu()
+  if K.sRole ~= "host" or not hud or not B.nSave then return end
+  if B.tPeer and not B.tPeer.bReady then B.sError = T("L'autre joueur n'est pas encore prêt.", "The other player is not ready yet.") return end
+  send("LOBBY|START")
+  sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
+  B.bStarted = true
+  setPhase("starting")
+  local ok, err = pcall(hud.LoadZoo, hud, "userPark_" .. tostring(B.nSave), "Sandbox")
+  L("load save " .. tostring(B.nSave) .. " -> " .. tostring(ok) .. " " .. tostring(err))
+  if not ok then B.sError = T("Le jeu n'a pas pu charger cette sauvegarde.", "The game could not load this savegame.") B.bStarted = false setPhase("lobbyHost") end
+end
+
+---------------------------------------------------------------- frames from the other player (called by link.lua and by the session)
+B.OnFrame = function(a)
+  local K = link()
+  if a[1] == "CHAT" then B.Chat("msg", cleanName(a[2]), field(table.concat(a, " ", 3), 300)) return end
+  if a[1] ~= "LOBBY" then return end
+  local c = a[2]
+  if K.sRole == "host" then
+    if c == "NAME" then
+      local sNew = cleanName(a[3]) if sNew == "" then sNew = T("Invité", "Guest") end
+      if not B.tPeer then B.tPeer = { sName = sNew, bReady = false } sys(string.format(T("%s a rejoint la partie", "%s joined the game"), sNew))
+      else B.tPeer.sName = sNew end
+      B.SendState()
+    elseif c == "READY" and B.tPeer then B.tPeer.bReady = a[3] == "1" end
+  elseif K.sRole == "guest" then
+    if c == "STATE" then
+      B.sHostName, B.sHostSave = cleanName(a[3]), field(a[4], 80)
+      B.tTry = nil
+      if a[5] == "lobby" then if B.sPhase ~= "starting" then setPhase("lobbyGuest") end elseif B.sPhase ~= "game" then setPhase("starting") end
+    elseif c == "START" then
+      setPhase("starting")
+      sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
+    elseif c == "CLOSED" then
+      pcall(K.Stop)
+      B.Reset()
+      B.sError = T("L'hôte a fermé la partie.", "The host closed the game.")
+      B.Chat("sys", "MPZoo", B.sError)
+    end
+  end
+end
+B.SendState = function()
+  if link().sRole ~= "host" then return end
+  send("LOBBY|STATE|" .. field(B.Name(), 24) .. "|" .. field(B.sSave or "", 80) .. "|" .. ((B.sPhase == "lobbyHost") and "lobby" or "game"))
+end
+
+---------------------------------------------------------------- what the page asks
+local tUi = {}
+tUi.open = function()
+  B.bOpen = true
+  B.sError = nil
+  local s = MPZ.Menu.Text(2)   -- the clipboard, only looked at for an address
+  B.sClip = MPZ.Menu.Address(s) and s or nil
+  push("MPZ.saves(" .. json(B.Saves()) .. ")")
+end
+tUi.shut = function() B.bOpen = false end
+tUi.name = function(s) s = cleanName(s) if s ~= "" and s ~= B.sName then B.sName = s cfg().name = s MPZ.Menu.Save() if link().bUp then if link().sRole == "host" then B.SendState() else send("LOBBY|NAME|" .. field(s, 24)) end end end end
+tUi.host = function(s) B.sError = nil B.Host(tonumber(s) or 0) end
+tUi.start = function() B.sError = nil B.Start() end
+tUi.join = function(s, p) B.sError = nil B.Join(s, p) end
+tUi.leave = function() B.sError = nil B.Leave("closed") end
+tUi.ready = function(s) B.bReady = s == "1" send("LOBBY|READY|" .. (B.bReady and "1" or "0")) end
+tUi.chat = function(s) B.Say(s) end
+tUi.invite = function() B.sError = nil B.Invite() end
+tUi.resync = function() if link().sRole then sys(T("Resynchronisation demandée.", "Resynchronisation requested.")) L("resync -> " .. tostring(link().Resync())) end end
+tUi.hello = function() MPZ.Menu.OnPage("hello") end
+tUi.card = function() MPZ.Menu.OnPage("card") end
+tUi.err = function(s) L("page error: " .. tostring(s)) end
+tUi.log = function(s) L("page: " .. tostring(s)) end
+B.OnUi = function(s)
+  local a = {}
+  for part in (s .. "\31"):gmatch("(.-)\31") do a[#a + 1] = part end
+  local f = tUi[a[1]]
+  if f then local ok, err = pcall(f, a[2], a[3], a[4]) if not ok then L("ui " .. tostring(a[1]) .. " error " .. tostring(err)) end end
+end
+
+---------------------------------------------------------------- per-frame work
+local tErr = { ["wrong password"] = { "Mot de passe refusé par l'hôte.", "The host refused the password." } }
+local function linkError(s)
+  s = tostring(s or "")
+  if tErr[s] then return T(tErr[s][1], tErr[s][2]) end
+  if s:find("^version") then return T("L'hôte et vous n'avez pas la même version de MPZoo : installez tous les deux la dernière.", "The host and you do not have the same MPZoo version: both install the latest.") end
+  return s
+end
+B.State = function()
+  local K = link()
+  local t = { phase = B.sPhase, role = K.sRole or "", where = B.bAtMenu and "menu" or "game", name = B.Name(), version = tostring(MPZ.sVersion),
+    error = B.sError or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
+    save = (K.sRole == "host" and B.sSave or B.sHostSave) or "", clip = B.sClip or "", last = cfg().last or "", fr = MPZ.Menu.T(true, false),
+    steam = N.steam and true or false, session = MPZ.bSession and true or false }
+  local p = { bList = true }
+  if K.sRole == "host" then
+    p[1] = { name = B.Name(), host = true, me = true, ready = true }
+    if B.tPeer then p[2] = { name = B.tPeer.sName, host = false, me = false, ready = B.tPeer.bReady, up = K.bUp and true or false } end
+    local a = { bList = true }
+    for _, x in ipairs(MPZ.Menu.MyAddresses()) do a[#a + 1] = x end
+    t.addrs = a
+  elseif K.sRole == "guest" then
+    if B.sHostName then p[1] = { name = B.sHostName, host = true, me = false, ready = true, up = K.bUp and true or false } end
+    p[#p + 1] = { name = B.Name(), host = false, me = true, ready = B.bReady and true or false }
+    t.peer = tostring(K.sPeer or "")
+  end
+  t.players = p
+  return t
+end
+B.Tick = function()
+  B.nTick = (B.nTick or 0) + 1
+  if not N.js_take then return end
+  -- 1. what the page said
+  local n = N.js_take()
+  if n and n > 0 then for s in (big(n) .. "\30"):gmatch("(.-)\30") do if s ~= "" then B.OnUi(s) end end end
+  if B.nTick % 10 ~= 0 then return end
+  local K, t = link(), now()
+  local hud = atMenu()
+  local bWas = B.bAtMenu
+  B.bAtMenu = hud ~= nil
+  -- 2. the link, as the lobby sees it
+  if K.sRole == "guest" then
+    if K.bUp and not B.bSaidName then B.bSaidName = true send("LOBBY|NAME|" .. field(B.Name(), 24)) send("LOBBY|READY|" .. (B.bReady and "1" or "0")) end
+    if not K.bUp then B.bSaidName = false end
+    if K.sLastError and (B.sPhase == "connecting" or B.sPhase == "lobbyGuest") then   -- refused by the host
+      local s = linkError(K.sLastError)
+      pcall(K.Stop) B.Reset() B.sError = s
+    elseif B.sPhase == "connecting" and B.tTry and not K.bUp then
+      local y = B.tTry
+      if t - y.tStart > 40 then
+        local sTo = y.t[1].h
+        pcall(K.Stop) B.Reset()
+        B.sError = string.format(T("Connexion impossible à %s. Vérifiez l'adresse, que l'hôte a bien ouvert un salon et que son port est accessible.",
+          "Could not connect to %s. Check the address, that the host opened a lobby and that its port can be reached."), sTo)
+      elseif #y.t > 1 and t - y.tSince > 6 then   -- the next address of the invitation
+        y.i = y.i % #y.t + 1 y.tSince = t
+        K.sPeer, K.nPort, K.tRetry, K.nTries = y.t[y.i].h, y.t[y.i].p, 0, 0
+      end
+    elseif B.sPhase == "lobbyGuest" and not K.bUp and not B.tLost then B.tLost = t
+    elseif K.bUp then B.tLost = nil end
+    if B.tLost and t - B.tLost > 20 and B.sPhase == "lobbyGuest" then
+      pcall(K.Stop) B.Reset() B.tLost = nil
+      B.sError = T("Connexion à l'hôte perdue.", "Connection to the host lost.")
+    end
+    if (K.sState == "receiving" or K.sState == "loading") and B.sPhase ~= "game" then setPhase("starting") end
+  elseif K.sRole == "host" then
+    if B.tPeer and not K.bUp and not K.bPeerHello then
+      sys(string.format(T("%s a quitté la partie", "%s left the game"), B.tPeer.sName))
+      B.tPeer = nil
+    end
+    if t - (B.tState or 0) > 10 then B.tState = t B.SendState() end
+  elseif B.sPhase ~= "none" then B.Reset() end
+  -- a link started by config.lua (the launcher's command line, the automatic tests): no lobby, the old behaviour
+  if K.sRole and B.sPhase == "none" then B.bLegacy = true setPhase("legacy") end
+  if not K.sRole then B.bLegacy = false end
+  -- back on the main menu from the zoo: the multiplayer game is over (for the guest too when the host does it)
+  if K.sRole and not B.bLegacy and B.bAtMenu and B.sPhase == "game" and K.sState == "idle" then
+    B.tMenuSince = B.tMenuSince or t
+    if t - B.tMenuSince > 3 then B.tMenuSince = nil B.Leave("the host left the game") return end
+  else B.tMenuSince = nil end
+  if K.sRole and not B.bAtMenu and (MPZ.bSession or K.sState ~= "idle") and B.sPhase ~= "game" then
+    setPhase("game")
+    if K.sRole == "host" then B.SendState() end
+  end
+  -- 3. an invitation accepted in Steam (asked every second)
+  if N.steam and (B.nTick % 60) == 0 and (B.bAtMenu or K.sRole) then
+    local ok, m = pcall(N.steam, 6)
+    if ok and m and m > 0 then
+      local s = big(m)
+      L("steam invitation: " .. s)
+      if K.sRole then sys(T("Invitation Steam ignorée : vous êtes déjà dans une partie.", "Steam invitation ignored: you are already in a game."))
+      elseif B.Join(s) then push("MPZ.open()") end
+    end
+  end
+  -- 4. the page
+  local s = json(B.State())
+  if s ~= B.sPushed then B.sPushed = s push("MPZ.set(" .. s .. ")") end
+end
+-- the page was (re)installed: it knows nothing yet
+B.PageReset = function()
+  B.sPushed = nil
+  for _, c in ipairs(B.tChat) do push("MPZ.chat(" .. json(c) .. ")") end
+end
+return "lobby ready"

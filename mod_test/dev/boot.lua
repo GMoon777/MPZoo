@@ -24,6 +24,7 @@ for _, f in global.ipairs({ "send", "recv", "done", "progress", "copy" }) do MPZ
 MPZ.N.mkdir, MPZ.N.fsize = lib("mpz_mkdir"), lib("mpz_fsize")
 MPZ.N.text, MPZ.N.text_word, MPZ.N.file_write = lib("mpz_text"), lib("mpz_text_word"), lib("mpz_file_write")
 MPZ.N.js_init, MPZ.N.js_set, MPZ.N.js_stat = lib("mpz_js_init"), lib("mpz_js_set"), lib("mpz_js_stat")
+MPZ.N.js_push, MPZ.N.js_take, MPZ.N.big_word, MPZ.N.steam = lib("mpz_js_push"), lib("mpz_js_take"), lib("mpz_big_word"), lib("mpz_steam")
 MPZ.log("boot.lua start, thread " .. tostring(tid()) .. ", _VERSION=" .. tostring(global._VERSION) .. ", base=" .. MPZ.sBase .. ", game=" .. MPZ.sGame)
 local fnVer = global.loadfile(MPZ.sBase .. "version.lua")
 MPZ.sVersion = fnVer and fnVer() or "?"
@@ -44,6 +45,10 @@ MPZ.Tick = function(source)
   if MPZ.Menu and MPZ.Menu.Tick then
     local ok, err = pcall(MPZ.Menu.Tick)
     if not ok and err ~= MPZ.sMenuErr then MPZ.sMenuErr = err MPZ.log("menu tick error: " .. tostring(err)) end
+  end
+  if MPZ.Lobby and MPZ.Lobby.Tick and MPZ.Link then
+    local ok, err = pcall(MPZ.Lobby.Tick)
+    if not ok and err ~= MPZ.sLobbyErr then MPZ.sLobbyErr = err MPZ.log("lobby tick error: " .. tostring(err)) end
   end
   if MPZ.Link then
     local ok, err = pcall(MPZ.Link.Tick)
@@ -80,3 +85,6 @@ MPZ.log("link.lua -> " .. tostring(okL) .. " " .. tostring(rL))
 -- the multiplayer menu of the main menu
 local okM, rM = pcall(global.dofile, MPZ.sBase .. "menu.lua")
 MPZ.log("menu.lua -> " .. tostring(okM) .. " " .. tostring(rM))
+-- host / join / lobby / chat, shown by the window that menu.lua installs in the game's interface
+local okB2, rB2 = pcall(global.dofile, MPZ.sBase .. "lobby.lua")
+MPZ.log("lobby.lua -> " .. tostring(okB2) .. " " .. tostring(rB2))
