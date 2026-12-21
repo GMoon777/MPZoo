@@ -11,7 +11,7 @@ import os, re, shutil, subprocess, sys, zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 J = lambda *a: os.path.join(ROOT, *a)
 # the Lua files the game loads at run time (the other files of mod_test/dev are test and probe scripts)
-LUA = ['boot', 'link', 'session', 'coop', 'anim', 'speed', 'simsync', 'staffsync', 'ratingsync', 'animalsync', 'setsync', 'zonesync', 'driftsync', 'menu', 'lobby', 'ui', 'version']
+LUA = ['boot', 'link', 'session', 'coop', 'anim', 'speed', 'simsync', 'staffsync', 'ratingsync', 'animalsync', 'setsync', 'zonesync', 'driftsync', 'menu', 'lobby', 'report', 'ui', 'version']
 def run(cmd, **kw):
     print('>', cmd if isinstance(cmd, str) else ' '.join(cmd)); r = subprocess.run(cmd, **kw)
     if r.returncode: sys.exit('FAILED: %s' % (cmd,))
@@ -63,6 +63,10 @@ elif os.path.exists(ovl): print('Cobra Tools not found: using the prebuilt conte
 else: sys.exit('no content pack: mod/pack/MPZoo/Main.ovl is missing and Cobra Tools is not in third_party/cobra-tools')
 # 4. launcher
 run(['dotnet', 'build', J('launcher', 'MPZoo.csproj'), '-c', 'Release', '-v:minimal', '-nologo', '-p:Version=' + re.match(r'[\d.]+', version).group(0)])
+out = subprocess.run([sys.executable, J('mod_test', 'report_test.py'), os.path.join(obj, 'mpzoo.dll')], capture_output=True, text=True, encoding='utf8', errors='replace', env=dict(os.environ, PYTHONIOENCODING='utf-8:replace')).stdout
+m = re.search(r'(\d+) / (\d+) reussis', out)
+if not m or m.group(1) != m.group(2): sys.exit('report tests failed:\n' + out[-1500:])
+print('report tests', m.group(0))
 # 5. archive
 dist = J('release', 'dist', 'MPZoo')
 if os.path.exists(J('release', 'dist')): shutil.rmtree(J('release', 'dist'))

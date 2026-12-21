@@ -39,3 +39,5 @@ tools/proc_env.py
 tools/v8_exports.txt
 mod_test/dev/js_out.txt
 mod_test/dev/config.lua
+mod_test/dev/report/
+mod_test/dev/report.ask

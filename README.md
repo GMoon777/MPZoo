@@ -106,7 +106,9 @@ What changed: [CHANGELOG](docs/CHANGELOG.md).
 
 A question, or stuck? Ask on the [Discord](https://discord.gg/DfMxFUQZCR) or in the [Discussions](https://github.com/dkdknight/MPZoo/discussions).
 
-Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' logs**: `<game folder>\MPZoo\out.log` (and `out.old.log`). Say what you did just before and when, and who was the host. Without logs, a desync or a crash can rarely be found.
+Click **Report a problem**, in the MPZoo panel during a game or in the launcher. The mod gathers the log of every player of the session, the launcher asks what happened, then opens a GitHub issue already written and shows the zip to drop into it (a GitHub account is needed). Say what you did just before, and what the other players saw. If the game crashed, click the button in the launcher: it holds your log, so ask the other players to add theirs the same way.
+
+By hand: open an [issue](https://github.com/dkdknight/MPZoo/issues) with every player's `<game folder>\MPZoo\out.log` (and `out.old.log`). These files are not cleaned: they can hold IP addresses and Steam IDs.
 
 ---
 
@@ -118,7 +120,7 @@ Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' 
 |---|---|---|
 | Launcher | `launcher/` (C#, .NET Framework 4.8) | Updates itself from the GitHub releases, finds the game, installs / updates / uninstalls the mod, starts the game through Steam, shows the session's status from the mod's log. |
 | Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
-| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `lobby.lua`: host / join / lobby / chat / Steam invitations. `ui.lua`: the window drawn in the game's interface page. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
+| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `lobby.lua`: host / join / lobby / chat / Steam invitations. `ui.lua`: the window drawn in the game's interface page. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. `report.lua`: gathers the logs for a problem report. The other files there are test and probe scripts. |
 | Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer, the tunnel through Steam's network, and the script that adds the Multiplayer card to the menu page, run through the public API of the JavaScript engine shipped with the game (`v8.dll`). No function of the game is hooked or patched in memory, and its executable is never touched. |
 | Tests | `mod_test/*.py` (Python + lupa) | Checks without the game, and two-PC benches driving two real games. |
 
@@ -141,6 +143,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 ### Tests
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
+- `python mod_test/report_test.py`: "Report a problem" with the real library and launcher, four simulated players and a local report service: what is gathered, what is taken out, the pace, refusals. `report2_test.py`: the same in the game, on two PCs.
 - `mod_test/hub2_test.py`: the hub without reloading anybody, and animals bought at the market by the host and by a guest, placed, then found in both zoos.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
 - `mod_test/zone_test.py`: staff work zones with three players, each game getting its own ids.
@@ -154,7 +157,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 ## Privacy
 
-MPZoo has no account, no advertising and no statistics. In the game, the mod asks Steam (through the game's own Steam library) for your player name, and, when you host, shows your friends a "Join Game" line and sends your invitations: these carry your Steam ID and the addresses of your PC shown in the lobby, to the friends you invite or who can see you in a game. A game joined through Steam goes through Steam's network (Valve's relays when no direct path exists). The two games talk to each other only (TCP port 47800). The launcher contacts GitHub, and nothing else, to look for a new release (`autoupdate=0` turns it off); it sends nothing about you or your game. The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
+MPZoo has no account, no advertising and no statistics. In the game, the mod asks Steam (through the game's own Steam library) for your player name, and, when you host, shows your friends a "Join Game" line and sends your invitations: these carry your Steam ID and the addresses of your PC shown in the lobby, to the friends you invite or who can see you in a game. A game joined through Steam goes through Steam's network (Valve's relays when no direct path exists). The two games talk to each other only (TCP port 47800). The launcher contacts GitHub, and nothing else, to look for a new release (`autoupdate=0` turns it off); it sends nothing about you or your game. The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC, with one exception: when a player of your session clicks **Report a problem**, your game sends its mod log to that player (through the host) and tells you in the chat. IP addresses, Steam IDs, the Windows account name in paths, the password and the chat are taken out before it leaves your PC; the players' names stay. The report becomes public only if that player posts it on GitHub. To keep your log out of the others' reports, add `reportshare = false` in `MPZoo\config.lua`.
 
 ## Credits and support
 

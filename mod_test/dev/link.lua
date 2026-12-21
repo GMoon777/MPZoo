@@ -138,7 +138,10 @@ local function readFrame(n)
 end
 local function split(s) local a = {} for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end return a end
 local function send(s, sShown) local r = N.send(s) if s:sub(1, 5) ~= "FILE|" then L("send " .. (sShown or s) .. " -> " .. tostring(r)) end return r end
-local function sendTo(k, s, sShown) local r = N.send_to(k, s) if s:sub(1, 5) ~= "FILE|" then L("send to " .. k .. " " .. (sShown or s) .. " -> " .. tostring(r)) end return r end
+local function sendTo(k, s, sShown)
+  local r = N.send_to(k, s)
+  if s:sub(1, 5) == "CHAT|" and s:sub(1, 11) ~= "CHAT|MPZoo|" then sShown = "CHAT|(" .. #s .. " bytes)" end   -- what players say to each other is not logged
+  if s:sub(1, 5) ~= "FILE|" then L("send to " .. k .. " " .. (sShown or s) .. " -> " .. tostring(r)) end return r end
 M.SendTo = sendTo
 -- the host's guests that said a valid HELLO, in slot order
 M.Guests = function() local t = {} for k = 1, 8 do local p = M.tPeers[k] if p and p.bHello then t[#t + 1] = k end end return t end
@@ -334,6 +337,8 @@ local function onFrame(s, k)
       L("receiving into " .. sFileOs() .. " -> " .. tostring(N.file_recv(sFileOs())))
     elseif a[2] == "END" and M.sState == "receiving" then guestLoad()
     elseif a[2] == "END" and M.sState == "handoff" and M.sRole == "host" then M.HandoffLoad(a) end
+  elseif c == "REPORT" then
+    if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
   elseif c == "HANDOFF" then L("recv " .. s .. " from " .. k) M.OnHandoff(a, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
   elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date

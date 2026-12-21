@@ -69,10 +69,48 @@ namespace MPZoo
                 try { if (opt("--result") != null) System.IO.File.WriteAllText(opt("--result"), res); } catch { }
                 return;
             }
+            // Checks of the problem report without a window:
+            //   MPZoo.exe --report <zip> [--game folder] [--data mod's data folder] [--text "what happened"] [--report-to service] --result <file>
+            if (opt("--report") != null)
+            {
+                string res;
+                try
+                {
+                    string gd = opt("--game") ?? Settings.Load().GameDir, data = opt("--data") ?? Reporter.DataDir(gd), what = opt("--text") ?? "";
+                    Reporter.Collect(gd, data, what, opt("--report"));
+                    res = "ok";
+                    if (opt("--report-to") != null)
+                    {
+                        var to = Reporter.Service(opt("--report-to"));
+                        if (to == "") res = "refused address";
+                        else { var a = Reporter.Upload(to, opt("--report"), Reporter.Title(what), Reporter.Body(gd, data, what)); res = "sent|" + a.Issue + "|" + a.File; }
+                    }
+                }
+                catch (Exception e) { res = "error: " + e.Message; Environment.ExitCode = 1; }
+                try { if (opt("--result") != null) System.IO.File.WriteAllText(opt("--result"), res); } catch { }
+                return;
+            }
             int i = Array.IndexOf(args, "--shot");
             if (i > 0 && i + 1 < args.Length)
             {
                 // draws the window into a picture and exits: used to check the layout without touching the screen
+                // --report-dialog: the problem report's window instead of the main one
+                if (Array.IndexOf(args, "--report-dialog") > 0)
+                {
+                    using (var d = new ReportDialog("", Path.GetTempPath(), opt("--report-to") ?? "", true, false) { StartPosition = FormStartPosition.CenterScreen })
+                    {
+                        d.Sample(Lang.T("Mon ami a posé un enclos et mon jeu a rechargé le zoo juste après.", "My friend built a habitat and my game reloaded the zoo right after."),
+                            Lang.T("Dans le rapport : votre journal, et ceux de Alice, Bob.\nManquants : Chloé (pas de réponse)", "In the report: your log, and those of Alice, Bob.\nMissing: Chloe (no answer)"));
+                        d.Show();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(d.Width, d.Height))
+                        {
+                            d.DrawToBitmap(bmp, new Rectangle(0, 0, d.Width, d.Height));
+                            bmp.Save(args[i + 1], System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    return;
+                }
                 // --thanks: the window shown when the game closes, instead of the main one
                 if (Array.IndexOf(args, "--thanks") > 0)
                 {
@@ -269,7 +307,7 @@ namespace MPZoo
                 var url = p.Item2;
                 var b = new ModernButton(p.Item3) { Text = p.Item1, Left = bx, Top = S(726), Height = S(32) };
                 b.Fit();
-                b.Click += (s, e) => Links.Open(url);
+                b.Click += (s, e) => { if (url == Links.Issues) ShowReport(false); else Links.Open(url); };
                 Controls.Add(b);
                 bx = b.Right + S(8);
             }
@@ -398,28 +436,52 @@ namespace MPZoo
                     "Planet Zoo 2 is running: on its main menu, click the \"Multiplayer\" card.") : "";
                 btnLaunch.Enabled = !run && Core.IsGameDir(set.GameDir);
                 if (!run) AutoInstall();   // what waited for the game to close
-                if (!run && live) ShowThanks();
+                if (!run && live && !reportOpen) ShowThanks();
             }
             // the game did not appear a minute after "Play": the button comes back
             if (!run && launchedAt != DateTime.MinValue && (DateTime.Now - launchedAt).TotalSeconds > 60) { launchedAt = DateTime.MinValue; btnLaunch.Enabled = Core.IsGameDir(set.GameDir); }
             if (run) launchedAt = DateTime.MinValue;
             if (live && !run && nextCheck != DateTime.MaxValue && DateTime.Now >= nextCheck && set.AutoUpdate != "0") CheckUpdate();
             foreach (var e in watcher.Poll()) AddEvent(e.Item1, e.Item2, e.Item3);
+            // the button of the game's panel: every player's log is there
+            if (live && !reportOpen && !thanksOpen && Reporter.Ready(Reporter.DataDir(set.GameDir)))
+            {
+                bool unwanted = DateTime.Now < reportUnwanted;
+                reportUnwanted = DateTime.MinValue;
+                if (unwanted) Reporter.Forget(Reporter.DataDir(set.GameDir)); else ShowReport(true);
+            }
         }
+
+        /// <summary>The problem report's window; gathered: the game already has every player's log ready.</summary>
+        void ShowReport(bool gathered)
+        {
+            if (reportOpen || IsDisposed || !live) return;
+            reportOpen = true;
+            try
+            {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                using (var d = new ReportDialog(set.GameDir, Reporter.DataDir(set.GameDir), set.ReportUrl, gathered, true)) { d.ShowDialog(this); if (d.Abandoned) reportUnwanted = DateTime.Now.AddMinutes(3); }
+            }
+            finally { reportOpen = false; }
+        }
+        bool reportOpen;
+        DateTime reportUnwanted;            // a report asked here, then cancelled before it was gathered
 
         /// <summary>The game just closed: a thank you and the ways to support the mod, once per game run.</summary>
         void ShowThanks()
         {
             if (thanksOpen || IsDisposed) return;
             thanksOpen = true;
-            bool quit;
+            bool quit, report;
             try
             {
                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                 Activate();
-                using (var d = new ThanksDialog()) { d.ShowDialog(this); quit = d.QuitAll; }
+                using (var d = new ThanksDialog()) { d.ShowDialog(this); quit = d.QuitAll; report = d.Report; }
             }
             finally { thanksOpen = false; }
+            if (report) ShowReport(false);
             if (quit) Close();
         }
         bool thanksOpen;

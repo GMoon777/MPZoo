@@ -35,6 +35,8 @@ namespace MPZoo
         public string AutoUpdate = "1";
         /// <summary>False after the player removed the mod: it is then only put back by "Install" or "Play".</summary>
         public bool AutoInstall = true;
+        /// <summary>Another report service than MPZoo's (Reporter.DefaultService); 0: none, the reports are sent by hand.</summary>
+        public string ReportUrl = "";
 
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MPZoo", "launcher.ini");
 
@@ -54,6 +56,7 @@ namespace MPZoo
                         case "language": s.Language = v; break;
                         case "autoupdate": v = v.ToLowerInvariant(); if (v == "0" || v == "1" || v == "ask") s.AutoUpdate = v; break;
                         case "autoinstall": s.AutoInstall = v != "0"; break;
+                        case "reporturl": s.ReportUrl = v; break;
                     }
                 }
             }
@@ -66,7 +69,7 @@ namespace MPZoo
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllLines(FilePath, new[] { "game=" + GameDir, "language=" + Language, "autoupdate=" + AutoUpdate, "autoinstall=" + (AutoInstall ? "1" : "0") }, Encoding.UTF8);
+                File.WriteAllLines(FilePath, new[] { "game=" + GameDir, "language=" + Language, "autoupdate=" + AutoUpdate, "autoinstall=" + (AutoInstall ? "1" : "0"), "reporturl=" + ReportUrl }, Encoding.UTF8);
             }
             catch { }
         }
@@ -219,6 +222,8 @@ namespace MPZoo
             try
             {
                 var sb = new StringBuilder("-- Written by the MPZoo launcher at each start of the game.\nreturn {");
+                var file = Path.Combine(gameDir, "MPZoo", "config.lua");
+                if (File.Exists(file) && Regex.IsMatch(File.ReadAllText(file, Encoding.UTF8), @"\breportshare\s*=\s*false\b")) sb.Append(" reportshare = false,");
                 if (s.Role == "host") sb.Append(" role = \"host\",");
                 else if (s.Role == "guest") sb.Append(" role = \"guest\", peer = " + LuaString(s.Peer.Trim()) + ",");
                 sb.Append(" port = " + s.Port.ToString(CultureInfo.InvariantCulture) + ", password = " + LuaString(s.Password) + " }\n");
@@ -246,6 +251,7 @@ namespace MPZoo
                 if (last.Success) sb.Append(", last = " + last.Groups[1].Value);
                 var name = Regex.Match(old, "\\bname\\s*=\\s*(\"[^\"\\\\\n]*\")");
                 if (name.Success) sb.Append(", name = " + name.Groups[1].Value);
+                if (Regex.IsMatch(old, @"\breportshare\s*=\s*false\b")) sb.Append(", reportshare = false");
                 sb.Append(" }\n");
                 File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
                 return null;

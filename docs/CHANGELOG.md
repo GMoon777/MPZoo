@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 (2026-12-21) - report a problem
+
+- **Report a problem**, in the session panel of the game and in the launcher: the mod's log of every player of the session
+  is gathered in a few seconds, the launcher asks what happened, makes one zip and opens a GitHub issue already written.
+  Nothing leaves the reporting PC for GitHub before its player clicks.
+- Every game cleans its own log before sending it to the player who reports: IP addresses, Steam IDs, the Windows account
+  name in paths, the password and the chat are taken out; the launcher cleans everything a second time. The other players
+  are told in the chat. `reportshare = false` in `MPZoo\config.lua` keeps a player's log out of the others' reports.
+- The logs are sent a part at a time, so the game and the players' actions go on. A player who does not answer, or who
+  leaves, is named in the report and does not hold it.
+- What the players write in the chat is no longer written in the mod's log.
+
 ## 0.4.1 (2026-12-21)
 
 - Staff work zones: a part built during the game and added to a zone now reaches every game with that game's own id for

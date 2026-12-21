@@ -255,14 +255,20 @@ var bInvite2 = btn('mpz-sec', T('Inviter', 'Invite'), function () { send('invite
 var quitArmed = 0;
 var bStopWait = btn('mpz-sec', T('Ne plus attendre', 'Stop waiting'), function () { send('stopwait'); });
 bStopWait.className += ' mpz-small';
+var bReport = btn('mpz-sec', T('Signaler un problème', 'Report a problem'), function (ev, b) {
+  send('report'); off(b, true); setTimeout(function () { off(b, false); }, 60000);
+});
+bReport.className += ' mpz-small';
 var bQuit = btn('mpz-warn', '', function () {
   if (Date.now() - quitArmed < 4000) { quitArmed = 0; send('leave'); }
   else { quitArmed = Date.now(); paint(); setTimeout(paint, 4100); }
 });
 bResync.className += ' mpz-small'; bInvite2.className += ' mpz-small'; bQuit.className += ' mpz-small';
 var panBtns = h('div', 'mpz-row', null, bResync, bInvite2, bStopWait, h('div', 'mpz-grow'), bQuit);
-panBtns.style.marginBottom = '1.2vh'; bQuit.style.marginRight = '0';
-var panel = h('div', null, null, h('div', 'mpz-head', null, panTitle, panX), h('div', 'mpz-body', null, panPlayers, panState, panBtns, chatBox()));
+panBtns.style.marginBottom = '0.8vh';
+var panBtns2 = h('div', 'mpz-row', null, bReport);
+panBtns2.style.marginBottom = '1.2vh'; bQuit.style.marginRight = '0';
+var panel = h('div', null, null, h('div', 'mpz-head', null, panTitle, panX), h('div', 'mpz-body', null, panPlayers, panState, panBtns, panBtns2, chatBox()));
 panel.id = 'mpz_panel';
 panState.style.marginBottom = '1.2vh';
 var toasts = h('div'); toasts.id = 'mpz_toasts';

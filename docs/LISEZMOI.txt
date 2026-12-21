@@ -93,8 +93,10 @@ LIMITES CONNUES
 EN CAS DE PROBLÈME
 ------------------
 Le launcher affiche l'état de la partie. Le journal complet est le fichier MPZoo\out.log dans le
-dossier du jeu (« Ouvrir le dossier du mod ») : joignez-le à tout signalement sur
-https://github.com/dkdknight/MPZoo/issues
+dossier du jeu (« Ouvrir le dossier du mod »).
+Un problème ? Cliquez « Signaler un problème », dans le panneau MPZoo du jeu ou dans le launcher :
+le journal de chaque joueur est rassemblé (sans adresse, identifiant Steam ni discussion) et le
+message pour https://github.com/dkdknight/MPZoo/issues est préparé pour vous.
 Pour jouer sans le mod : n'ouvrez simplement pas la carte « Multijoueur », ou « Désinstaller ».
 À la fermeture du jeu, le launcher affiche une fenêtre de remerciement avec les moyens de soutenir
 le mod (Ko-fi, Discord, GitHub).

@@ -18,6 +18,10 @@
 #define BUFSZ (4 << 20)
 #define CHUNK 60000
 #define FILE_MARK 0x01          // first byte of a frame that carries file bytes (never shown to Lua)
+#define REP_MARK 0x02           // first byte of a frame that carries a part of a problem report (never shown to Lua)
+static void rep_bytes(int slot, const char* p, int n);   // (problem reports, below)
+static void rep_pump(void);
+static void rep_forget(int slot);
 
 static char g_dir[MAX_PATH * 3];   // data folder, UTF-8, ends with a backslash
 static char g_exe[MAX_PATH * 3];   // folder of the game executable, UTF-8, ends with a backslash
@@ -208,7 +212,7 @@ static void drop_slot(int k, int bEvent) {
     SOCKET s = g_peers[k];
     if (s != INVALID_SOCKET) { char b[4096]; int n = 0; shutdown(s, SD_SEND); while (n++ < 256 && recv(s, b, sizeof b, 0) > 0) { } closesocket(s); if (bEvent) net_event(-k); }
     g_peers[k] = INVALID_SOCKET; g_inLenP[k] = 0;
-    g_txTo &= ~(1u << k); g_admit &= ~(1u << k);
+    g_txTo &= ~(1u << k); g_admit &= ~(1u << k); rep_forget(k);
     if (peer_count() == 0) close_files();
 }
 static void drop_all(void) { for (int k = 1; k <= MAXP; k++) drop_slot(k, 0); g_evN = 0; close_files(); }
@@ -292,7 +296,7 @@ __declspec(dllexport) int mpz_net_send(void* L) {
     __try {
         size_t n = 0; const char* s = str(arg(L, 1), &n);
         EnterCriticalSection(&g_cs);
-        if (s && n < BUFSZ - 8 && !(n > 0 && (unsigned char)s[0] == FILE_MARK)) { if (send_frame_all(s, (int)n, NULL, 0) > 0) r = (long long)n; }
+        if (s && n < BUFSZ - 8 && !(n > 0 && ((unsigned char)s[0] == FILE_MARK || (unsigned char)s[0] == REP_MARK))) { if (send_frame_all(s, (int)n, NULL, 0) > 0) r = (long long)n; }
         LeaveCriticalSection(&g_cs);
         return ret_int(L, r);
     } __except (1) { return 0; }
@@ -303,7 +307,7 @@ __declspec(dllexport) int mpz_net_send_to(void* L) {
     __try {
         int k = (int)num(arg(L, 1), 0); size_t n = 0; const char* s = str(arg(L, 2), &n);
         EnterCriticalSection(&g_cs);
-        if (s && n < BUFSZ - 8 && !(n > 0 && (unsigned char)s[0] == FILE_MARK)) { if (send_frame_to(k, s, (int)n, NULL, 0)) r = (long long)n; }
+        if (s && n < BUFSZ - 8 && !(n > 0 && ((unsigned char)s[0] == FILE_MARK || (unsigned char)s[0] == REP_MARK))) { if (send_frame_to(k, s, (int)n, NULL, 0)) r = (long long)n; }
         LeaveCriticalSection(&g_cs);
         return ret_int(L, r);
     } __except (1) { return 0; }
@@ -341,7 +345,7 @@ __declspec(dllexport) int mpz_net_poll(void* L) {
         }
         if (peer_count() == 0) r = -2;
         else {
-            pump_file();
+            pump_file(); rep_pump();
             for (int j = 0; j < MAXP && r == -1; j++) {
                 int k = 1 + (g_rr + j) % MAXP;
                 for (int round = 0; round < 64 && g_peers[k] != INVALID_SOCKET && r == -1; round++) {
@@ -355,7 +359,8 @@ __declspec(dllexport) int mpz_net_poll(void* L) {
                     unsigned int len; memcpy(&len, in, 4);
                     if (len >= BUFSZ - 4) { drop_slot(k, 1); break; }
                     if ((unsigned int)g_inLenP[k] < 4 + len) break;
-                    if (len > 0 && in[4] == FILE_MARK) {
+                    if (len > 0 && in[4] == REP_MARK) rep_bytes(k, (const char*)in + 5, (int)len - 1);
+                    else if (len > 0 && in[4] == FILE_MARK) {
                         DWORD wr = 0;
                         if (g_rx != INVALID_HANDLE_VALUE) { WriteFile(g_rx, in + 5, len - 1, &wr, NULL); g_rxGot += wr; }
                     } else {
@@ -1083,4 +1088,176 @@ __declspec(dllexport) int mpz_steamnet(void* L) {
         }
         return ret_int(L, 0);
     } __except (1) { return ret_int(L, -9); }
+}
+
+// ---------------------------------------------------------------- problem reports
+// "Report a problem" gathers every player's log. Each game cleans its own log before a byte of it leaves the PC: IP
+// addresses, Steam IDs, the Windows account name in paths, the players' chat, and the texts given by mpz_report(8) (the
+// host's name, the password). What other players send is written under the data folder's report\ only, in files this
+// library names itself (player_<n>.log), and only while this game is gathering.
+//   mpz_report(1)              a new report: the folder is emptied -> 1; mpz_report(1, 1): only what was gathered for a guest
+//                              (n 9 to 16, relay_<n>.log): this player's own report may still wait for the launcher
+//   mpz_report(2, slot, n)     the parts that peer sends now go to player_<n>.log -> 1
+//   mpz_report(3, slot)        that file is closed -> its size, -1 when none was open
+//   mpz_report(4, slot, n, end) starts sending to that peer player_<n>.log, or this game's own cleaned log (n = 0), a part
+//                              at a time so that the players' actions still go through, then the text frame "<end>|<bytes>"
+//                              -> bytes, or -1 (nothing is sent then)
+//   mpz_report(7, slot)        1 while that sending goes on, 0 once it is over
+//   mpz_report(5, text)        writes players.txt, last: the launcher takes the report when it sees it -> 1
+//   mpz_report(6)              1 when the launcher asked for a report (file report.ask, removed)
+//   mpz_report(8, text)        one more text to take out of this game's log -> 1
+#define REP_LOG (1024 * 1024)   // the end of out.log that goes in
+#define REP_OLD (256 * 1024)    // the end of out.old.log
+#define REP_CAP (6 * 1024 * 1024)
+static HANDLE g_rep[MAXP + 1]; static long long g_repGot[MAXP + 1]; static int g_repInit;
+static char g_repHide[8][128]; static int g_repHideN;
+static void rep_init(void) { if (!g_repInit) { for (int k = 0; k <= MAXP; k++) g_rep[k] = INVALID_HANDLE_VALUE; g_repInit = 1; } }
+static void rep_bytes(int slot, const char* p, int n) {
+    DWORD w = 0;
+    if (!g_repInit || slot < 1 || slot > MAXP || g_rep[slot] == INVALID_HANDLE_VALUE || n <= 0) return;   // nothing was asked of this peer
+    if (g_repGot[slot] + n > REP_CAP) return;
+    WriteFile(g_rep[slot], p, (DWORD)n, &w, NULL); g_repGot[slot] += w;
+}
+static void rep_file(char* out, int n) { sprintf(out, "%sreport\\%s_%d.log", g_dir, n > MAXP ? "relay" : "player", n); }
+static int is_dig(char c) { return c >= '0' && c <= '9'; }
+// an IPv4 address at p (not a part of a longer number): its length, and whether it is a private or loopback one
+static int ip_at(const char* b, const char* p, const char* e, int* lan) {
+    const char* q = p; int v[4], i;
+    if (p > b && (is_dig(p[-1]) || p[-1] == '.')) return 0;
+    for (i = 0; i < 4; i++) {
+        int d = 0; v[i] = 0;
+        while (q < e && is_dig(*q) && d < 4) { v[i] = v[i] * 10 + (*q - '0'); q++; d++; }
+        if (!d || d > 3 || v[i] > 255) return 0;
+        if (i < 3) { if (q >= e || *q != '.') return 0; q++; }
+    }
+    if (q < e && (is_dig(*q) || (*q == '.' && q + 1 < e && is_dig(q[1])))) return 0;
+    *lan = v[0] == 10 || v[0] == 127 || (v[0] == 192 && v[1] == 168) || (v[0] == 172 && v[1] >= 16 && v[1] <= 31) || (v[0] == 169 && v[1] == 254);
+    return (int)(q - p);
+}
+static int starts_ci(const char* p, const char* e, const char* t) {
+    for (; *t; t++, p++) { char c; if (p >= e) return 0; c = *p; if (c >= 'A' && c <= 'Z') c += 32; if (c != *t) return 0; }
+    return 1;
+}
+// the text without what tells who and where the player is; out holds at least 4 * n + 64 bytes. Returns its length.
+static int rep_clean(const char* b, int n, char* out) {
+    const char *p = b, *e = b + n; char* o = out; int i, k, lan;
+    #define PUT(t) do { const char* t_ = (t); while (*t_) *o++ = *t_++; } while (0)
+    while (p < e) {
+        if (*p == 'C' && starts_ci(p, e, "chat|")) {   // CHAT|name|text: the text stays out
+            for (i = 0; p < e && *p != '\n' && i < 2; p++) { *o++ = *p; if (*p == '|') i++; }
+            if (i == 2) { k = 0; while (p < e && *p != '\n') { p++; k++; } PUT("(chat text)"); }
+            continue;
+        }
+        for (i = 0; i < g_repHideN; i++) { k = (int)strlen(g_repHide[i]); if (p + k <= e && !memcmp(p, g_repHide[i], k)) break; }
+        if (i < g_repHideN) { PUT("<hidden>"); p += strlen(g_repHide[i]); continue; }
+        if (is_dig(*p)) {
+            if ((k = ip_at(b, p, e, &lan)) > 0) { PUT(lan ? "<lan ip>" : "<public ip>"); p += k; continue; }
+            for (k = 0; p + k < e && is_dig(p[k]); k++) { }
+            if (k == 17 && !memcmp(p, "7656119", 7)) { PUT("<steam id>"); p += k; continue; }
+            memcpy(o, p, k); o += k; p += k; continue;   // a number, whole
+        }
+        if ((*p == '\\' || *p == '/') && (starts_ci(p + 1, e, "users\\") || starts_ci(p + 1, e, "users/"))) {
+            memcpy(o, p, 7); o += 7; p += 7;
+            while (p < e && *p != '\\' && *p != '/' && *p != '\n' && *p != '"') p++;
+            PUT("<user>"); continue;
+        }
+        *o++ = *p++;
+    }
+    #undef PUT
+    return (int)(o - out);
+}
+// the end of one of this game's logs, from the start of a line, cleaned
+static char* rep_own(const char* name, int max, int* len) {
+    char p[MAX_PATH * 3]; HANDLE h; LARGE_INTEGER sz, at; char *raw, *out = NULL; DWORD got = 0; int skip = 0;
+    *len = 0; path(p, name); h = open_utf8(p, 0);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx(h, &sz) && sz.QuadPart > 0) {
+        int n = sz.QuadPart > max ? max : (int)sz.QuadPart;
+        at.QuadPart = sz.QuadPart - n; SetFilePointerEx(h, at, NULL, FILE_BEGIN);
+        raw = (char*)HeapAlloc(GetProcessHeap(), 0, n + 1);
+        if (raw && ReadFile(h, raw, (DWORD)n, &got, NULL)) {
+            if (at.QuadPart > 0) while (skip < (int)got && raw[skip++] != '\n') { }
+            out = (char*)HeapAlloc(GetProcessHeap(), 0, 4 * (size_t)n + 64);
+            if (out) *len = rep_clean(raw + skip, (int)got - skip, out);
+        }
+        if (raw) HeapFree(GetProcessHeap(), 0, raw);
+    }
+    CloseHandle(h); return out;
+}
+#define REP_PART 16384
+#define REP_RATE 256            // bytes per millisecond, about 256 KB/s
+static char* g_repOut[MAXP + 1]; static int g_repOutLen[MAXP + 1], g_repOutAt[MAXP + 1]; static char g_repEnd[MAXP + 1][96];
+static ULONGLONG g_repTime;
+static void rep_forget(int slot) { if (g_repOut[slot]) HeapFree(GetProcessHeap(), 0, g_repOut[slot]); g_repOut[slot] = NULL; }
+static void rep_pump(void) {   // called by mpz_net_poll, at each frame of the game
+    ULONGLONG t = GetTickCount64(); char mark = REP_MARK; int k;
+    if (t - g_repTime < REP_PART / REP_RATE) return;
+    g_repTime = t;
+    for (k = 1; k <= MAXP; k++) if (g_repOut[k]) {
+        int n = g_repOutLen[k] - g_repOutAt[k];
+        if (n > REP_PART) n = REP_PART;
+        if (n > 0) { if (send_frame_to(k, &mark, 1, g_repOut[k] + g_repOutAt[k], n)) g_repOutAt[k] += n; }   // a lost peer: drop_slot forgot it
+        else { char e[128]; int m = sprintf(e, "%s|%d", g_repEnd[k], g_repOutLen[k]); rep_forget(k); send_frame_to(k, e, m, NULL, 0); }
+    }
+}
+static long long rep_start(int slot, char* b, int n, const char* end) {   // b is freed when sent
+    if (slot < 1 || slot > MAXP || g_peers[slot] == INVALID_SOCKET) { HeapFree(GetProcessHeap(), 0, b); return -1; }
+    rep_forget(slot); g_repOut[slot] = b; g_repOutLen[slot] = n; g_repOutAt[slot] = 0; strcpy(g_repEnd[slot], end); return n;
+}
+__declspec(dllexport) int mpz_report(void* L) {
+    long long r = 0; char p[MAX_PATH * 3];
+    __try {
+        long long k = num(arg(L, 1), 0); int slot = (int)num(arg(L, 2), 0), n = (int)num(arg(L, 3), 0), i;
+        EnterCriticalSection(&g_cs); rep_init();
+        if (k == 1) {
+            wchar_t w[MAX_PATH * 2];
+            for (i = 0; i <= MAXP; i++) if (g_rep[i] != INVALID_HANDLE_VALUE) { CloseHandle(g_rep[i]); g_rep[i] = INVALID_HANDLE_VALUE; }
+            path(p, "report"); if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, MAX_PATH * 2)) CreateDirectoryW(w, NULL);
+            path(p, "report\\players.txt"); if (slot != 1 && MultiByteToWideChar(CP_UTF8, 0, p, -1, w, MAX_PATH * 2)) DeleteFileW(w);
+            for (i = slot == 1 ? MAXP + 1 : 1; i <= 16; i++) { rep_file(p, i); if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, MAX_PATH * 2)) DeleteFileW(w); }
+            r = 1;
+        } else if (k == 2 && slot >= 1 && slot <= MAXP && n >= 1 && n <= 16) {
+            if (g_rep[slot] != INVALID_HANDLE_VALUE) CloseHandle(g_rep[slot]);
+            rep_file(p, n); g_rep[slot] = open_utf8(p, 1); g_repGot[slot] = 0; r = g_rep[slot] != INVALID_HANDLE_VALUE;
+        } else if (k == 3 && slot >= 1 && slot <= MAXP) {
+            r = -1; if (g_rep[slot] != INVALID_HANDLE_VALUE) { CloseHandle(g_rep[slot]); g_rep[slot] = INVALID_HANDLE_VALUE; r = g_repGot[slot]; }
+        } else if (k == 4) {
+            char end[80]; r = -1;
+            if (!arg_path(L, 4, end, sizeof end)) { }
+            else if (n == 0) {
+                int a = 0, b = 0; char *old = rep_own("out.old.log", REP_OLD, &a), *cur = rep_own("out.log", REP_LOG, &b);
+                char* all = cur ? (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)a + b + 1) : NULL;
+                if (all) { if (old) memcpy(all, old, a); memcpy(all + a, cur, b); r = rep_start(slot, all, a + b, end); }
+                if (old) HeapFree(GetProcessHeap(), 0, old); if (cur) HeapFree(GetProcessHeap(), 0, cur);
+            } else if (n >= 1 && n <= 16) {   // another player's, already cleaned on its own PC
+                HANDLE h; LARGE_INTEGER sz; DWORD got = 0; rep_file(p, n); h = open_utf8(p, 0);
+                if (h != INVALID_HANDLE_VALUE) {
+                    if (GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart <= REP_CAP) {
+                        char* b = (char*)HeapAlloc(GetProcessHeap(), 0, (size_t)sz.QuadPart);
+                        if (b && ReadFile(h, b, (DWORD)sz.QuadPart, &got, NULL)) r = rep_start(slot, b, (int)got, end);
+                        else if (b) HeapFree(GetProcessHeap(), 0, b);
+                    }
+                    CloseHandle(h);
+                }
+            }
+        } else if (k == 5) {
+            size_t len = 0; const char* t = str(arg(L, 2), &len); HANDLE h; DWORD w = 0;
+            path(p, "report\\players.txt"); h = t ? open_utf8(p, 1) : INVALID_HANDLE_VALUE;
+            if (h != INVALID_HANDLE_VALUE) { r = WriteFile(h, t, (DWORD)len, &w, NULL) && w == len; CloseHandle(h); }
+        } else if (k == 6) {
+            wchar_t w[MAX_PATH * 2]; path(p, "report.ask");
+            if (MultiByteToWideChar(CP_UTF8, 0, p, -1, w, MAX_PATH * 2)) r = DeleteFileW(w) ? 1 : 0;
+        } else if (k == 7 && slot >= 1 && slot <= MAXP) {
+            r = g_repOut[slot] != NULL;
+        } else if (k == 8) {
+            size_t len = 0; const char* t = str(arg(L, 2), &len); int have = 0;
+            if (t && len >= 4 && len < 128) {
+                for (i = 0; i < g_repHideN; i++) if (strlen(g_repHide[i]) == len && !memcmp(g_repHide[i], t, len)) have = 1;
+                if (!have) { i = g_repHideN < 8 ? g_repHideN++ : 7; memcpy(g_repHide[i], t, len); g_repHide[i][len] = 0; }
+                r = 1;
+            }
+        }
+        LeaveCriticalSection(&g_cs);
+        return ret_int(L, r);
+    } __except (1) { return 0; }
 }

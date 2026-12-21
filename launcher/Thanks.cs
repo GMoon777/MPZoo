@@ -27,6 +27,8 @@ namespace MPZoo
     {
         /// <summary>True when the player chose to close the launcher too.</summary>
         public bool QuitAll;
+        /// <summary>True when the player wants to report a problem.</summary>
+        public bool Report;
 
         static int S(int px) => Theme.S(px);
         static string T(string fr, string en) => Lang.T(fr, en);
@@ -64,7 +66,7 @@ namespace MPZoo
             {
                 var b = new ModernButton(kind) { Text = text, Left = x, Top = S(108), Height = S(34) };
                 b.Fit();
-                b.Click += (s, e) => Links.Open(url);
+                b.Click += (s, e) => { if (url == Links.Issues) { Report = true; Close(); } else Links.Open(url); };
                 card.Controls.Add(b);
                 x = b.Right + S(8);
             };

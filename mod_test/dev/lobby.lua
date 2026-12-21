@@ -394,6 +394,7 @@ tUi.stopwait = function() local K = link() if K.sRole == "host" and K.StopWaitin
   local n = K.StopWaiting("the host stopped waiting")
   if n > 0 then sys(T("Vous avez arrêté d'attendre : la partie reprend. Les joueurs écartés pourront revenir.", "You stopped waiting: the game goes on. The players left out can come back.")) end
 end end
+tUi.report = function() if MPZ.Report then L("report -> " .. tostring(MPZ.Report.Start("panel"))) end end
 tUi.resync = function() if link().sRole then sys(T("Resynchronisation demandée.", "Resynchronisation requested.")) L("resync -> " .. tostring(link().Resync())) end end
 tUi.hello = function() MPZ.Menu.OnPage("hello") end
 tUi.card = function() MPZ.Menu.OnPage("card") end

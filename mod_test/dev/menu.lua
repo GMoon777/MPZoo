@@ -78,6 +78,7 @@ M.Save = function()
   t[#t + 1] = "password = " .. quoted(c.password)
   if c.last then t[#t + 1] = "last = " .. quoted(c.last) end
   if c.name and c.name ~= "" then t[#t + 1] = "name = " .. quoted(c.name) end
+  if c.reportshare == false then t[#t + 1] = "reportshare = false" end   -- this player keeps its log out of the others' problem reports
   local s = "-- written by MPZoo (launcher and in-game menu)\nreturn { " .. table.concat(t, ", ") .. " }\n"
   local ok, r = pcall(MPZ.N.file_write, "config.lua", s)
   L("config saved -> " .. tostring(ok and r))
