@@ -8,30 +8,28 @@ modifie aucun fichier du jeu. Version pour PC (Windows) uniquement.
 INSTALLER
 ---------
 1. Décompressez toute l'archive où vous voulez (pas dans le dossier du jeu).
-2. Lancez MPZoo.exe. Le launcher trouve Planet Zoo 2 tout seul (sinon : « Parcourir… »).
-3. Cliquez « Installer le mod ». Trois éléments sont copiés dans le dossier du jeu :
+2. Lancez MPZoo.exe. Le launcher trouve Planet Zoo 2 tout seul (sinon : « Parcourir… ») et installe
+   le mod de lui-même. Trois éléments sont copiés dans le dossier du jeu :
      mpzoo.dll, le dossier MPZoo, et le dossier Win64\ovldata\MPZoo.
    « Désinstaller » les retire tous. Vos sauvegardes ne sont jamais touchées.
+3. À chaque démarrage, le launcher cherche une nouvelle version de MPZoo sur GitHub, l'installe et
+   met à jour le mod dans le jeu. Pour l'empêcher : autoupdate=0 dans
+   %APPDATA%\MPZoo\launcher.ini (autoupdate=ask : demander avant).
 Les deux joueurs doivent avoir la même version de MPZoo et la même version du jeu.
 
 JOUER
 -----
-L'hôte (celui dont on joue le zoo) :
-  - choisit « Héberger », donne son adresse (affichée dans le launcher) à l'autre joueur,
-  - clique « Héberger : lancer Planet Zoo 2 », puis charge son zoo normalement.
-L'invité :
-  - choisit « Rejoindre », saisit l'adresse de l'hôte,
-  - clique « Rejoindre : lancer Planet Zoo 2 » et RESTE AU MENU PRINCIPAL :
-    le zoo de l'hôte arrive et se charge tout seul (20 à 40 secondes).
-Le mot de passe est facultatif ; s'il est rempli, il doit être le même des deux côtés.
-
-Depuis le jeu, sans repasser par le launcher : au menu principal, cliquez la carte « Multijoueur ».
-Une fenêtre propose « Héberger une partie » ou « Rejoindre ». (Si la carte manque, la même fenêtre s'ouvre
-depuis la carte « Bac à sable ».)
-  - L'hôte y lit l'adresse à donner à l'invité, puis charge son zoo comme d'habitude.
+1. Cliquez « Jouer à Planet Zoo 2 » dans le launcher (ou lancez le jeu depuis Steam).
+2. Au menu principal du jeu, cliquez la carte « Multijoueur ». (Si la carte manque, la même fenêtre
+   s'ouvre depuis la carte « Bac à sable ».)
+  - L'hôte (celui dont on joue le zoo) choisit « Héberger une partie », y lit l'adresse à donner à
+    l'invité, ferme la fenêtre puis charge son zoo comme d'habitude.
   - L'invité copie l'adresse reçue (Ctrl+C) avant d'ouvrir la fenêtre : le bouton « Rejoindre <adresse> »
     apparaît (rien à saisir dans le jeu). La dernière adresse utilisée est aussi proposée.
+    Il RESTE ENSUITE AU MENU PRINCIPAL : le zoo de l'hôte arrive et se charge tout seul (20 à 40 secondes).
     Le presse-papiers n'est lu qu'à l'ouverture de cette fenêtre, et seulement pour y chercher une adresse.
+Port et mot de passe (facultatifs) : fichier MPZoo\config.lua du dossier du jeu, par exemple
+  return { port = 47800, password = "secret" }   -- le même mot de passe des deux côtés
 
 Par Internet : l'hôte ouvre le port TCP 47800 sur sa box (redirection vers son PC), ou bien les
 deux joueurs utilisent un réseau privé (ZeroTier, Tailscale, Radmin VPN, Hamachi...) et l'invité

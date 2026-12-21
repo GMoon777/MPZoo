@@ -20,15 +20,21 @@ namespace MPZoo
         public static string T(string fr, string en) => Fr ? fr : en;
     }
 
-    /// <summary>What the player chose in the launcher, kept in %APPDATA%\MPZoo\launcher.ini.</summary>
+    /// <summary>The launcher's own settings, kept in %APPDATA%\MPZoo\launcher.ini. Hosting and joining are chosen in
+    /// the game (the Multiplayer card of the main menu); Role, Peer, Port and Password only serve the command line
+    /// (--config), used by scripts and by the tests of a release.</summary>
     class Settings
     {
         public string GameDir = "";
-        public string Role = "host";      // host | guest | solo
+        public string Role = "solo";      // host | guest | solo (command line only)
         public string Peer = "";
         public int Port = 47800;
         public string Password = "";
         public string Language = "";
+        /// <summary>1 (default): a new release is installed by itself; ask: offered first; 0: never looked for.</summary>
+        public string AutoUpdate = "1";
+        /// <summary>False after the player removed the mod: it is then only put back by "Install" or "Play".</summary>
+        public bool AutoInstall = true;
 
         static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MPZoo", "launcher.ini");
 
@@ -45,11 +51,9 @@ namespace MPZoo
                     switch (k)
                     {
                         case "game": s.GameDir = v; break;
-                        case "role": if (v == "host" || v == "guest" || v == "solo") s.Role = v; break;
-                        case "peer": s.Peer = v; break;
-                        case "port": if (int.TryParse(v, out int p) && p > 0 && p < 65536) s.Port = p; break;
-                        case "password": s.Password = v; break;
                         case "language": s.Language = v; break;
+                        case "autoupdate": v = v.ToLowerInvariant(); if (v == "0" || v == "1" || v == "ask") s.AutoUpdate = v; break;
+                        case "autoinstall": s.AutoInstall = v != "0"; break;
                     }
                 }
             }
@@ -62,7 +66,7 @@ namespace MPZoo
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllLines(FilePath, new[] { "game=" + GameDir, "role=" + Role, "peer=" + Peer, "port=" + Port, "password=" + Password, "language=" + Language }, Encoding.UTF8);
+                File.WriteAllLines(FilePath, new[] { "game=" + GameDir, "language=" + Language, "autoupdate=" + AutoUpdate, "autoinstall=" + (AutoInstall ? "1" : "0") }, Encoding.UTF8);
             }
             catch { }
         }
@@ -220,6 +224,28 @@ namespace MPZoo
                 sb.Append(" port = " + s.Port.ToString(CultureInfo.InvariantCulture) + ", password = " + LuaString(s.Password) + " }\n");
                 Directory.CreateDirectory(Path.Combine(gameDir, "MPZoo"));
                 File.WriteAllText(Path.Combine(gameDir, "MPZoo", "config.lua"), sb.ToString(), new UTF8Encoding(false));
+                return null;
+            }
+            catch (Exception e) { return e.Message; }
+        }
+
+        /// <summary>Before the game starts from the launcher's window: MPZoo\config.lua keeps its port, its password and
+        /// the last address joined, and loses any "host" or "join" order: the session is chosen in the game.</summary>
+        public static string ClearSession(string gameDir)
+        {
+            try
+            {
+                var file = Path.Combine(gameDir, "MPZoo", "config.lua");
+                string old = File.Exists(file) ? File.ReadAllText(file, Encoding.UTF8) : "";
+                if (!Regex.IsMatch(old, @"\brole\s*=")) return null;
+                var port = Regex.Match(old, @"\bport\s*=\s*(\d+)");
+                var pass = Regex.Match(old, "\\bpassword\\s*=\\s*(\"(?:[^\"\\\\]|\\\\.)*\")");
+                var last = Regex.Match(old, "\\blast\\s*=\\s*(\"[A-Za-z0-9\\.\\-:]*\")");
+                var sb = new StringBuilder("-- Written by MPZoo.\nreturn {");
+                sb.Append(" port = " + (port.Success ? port.Groups[1].Value : "47800") + ", password = " + (pass.Success ? pass.Groups[1].Value : "\"\""));
+                if (last.Success) sb.Append(", last = " + last.Groups[1].Value);
+                sb.Append(" }\n");
+                File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
                 return null;
             }
             catch (Exception e) { return e.Message; }

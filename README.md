@@ -44,8 +44,8 @@ Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a tradem
 ## Install and play
 
 1. Download **`MPZoo-<version>.zip`** from the [releases](https://github.com/dkdknight/MPZoo/releases/latest) and extract the whole folder anywhere (not in the game's folder).
-2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
-3. Start the game, from the launcher or from Steam.
+2. Start **`MPZoo.exe`**. It finds the game (or asks for its folder) and installs the mod by itself: `mpzoo.dll`, the `MPZoo` folder and `Win64\ovldata\MPZoo` in the game's folder. **Uninstall** removes the three. No file of the game is modified, your zoos are never touched.
+3. Click **Play Planet Zoo 2** (or start the game from Steam).
 4. On the main menu, click the new **Multiplayer** card:
    - **The host** clicks **Host a game**, reads the address to give to their friend, closes the dialog and loads a zoo as usual (Resume, My saves, Sandbox).
    - **The guest** copies the address they received (Ctrl+C), clicks the card and **Join \<address\>**, then **stays on the main menu**: the host's zoo arrives and loads by itself (20 to 40 seconds).
@@ -54,7 +54,9 @@ Not affiliated with or endorsed by Frontier Developments. Planet Zoo is a tradem
 
 If the card does not appear (after a game update, for instance), the same dialog opens from the **Sandbox** card, with one more button, **Play alone**, to open the sandbox as usual.
 
-The launcher can also choose *Host* or *Join* (with an optional password) before it starts the game; the game then connects by itself.
+**Updates are automatic**: each time it starts, the launcher asks GitHub for a newer release, installs it (size and SHA-256 checked), restarts and updates the mod in the game. `autoupdate=0` in `%APPDATA%\MPZoo\launcher.ini` turns this off, `autoupdate=ask` asks first.
+
+The port (47800) and an optional password, the same on both sides, are set in `MPZoo\config.lua` in the game's folder: `return { port = 47800, password = "secret" }`.
 
 A lost connection reconnects by itself, and the guest receives the host's zoo again.
 
@@ -89,7 +91,7 @@ What changed: [CHANGELOG](docs/CHANGELOG.md).
 | The Multiplayer dialog does not open | Check in the launcher that the mod is installed (« Mod installed »), and restart the game. |
 | No **Join** button in the dialog | Copy the host's address first (for example `192.168.1.20`, or `address:port`), then open the dialog again. |
 | The guest stays on « Connecting… » | Check the address, that the host has clicked *Host a game*, and that port 47800 reaches the host (router, Windows firewall). |
-| The host refuses the guest | Both players need the same MPZoo version, and the same password if one is set in the launcher. |
+| The host refuses the guest | Both players need the same MPZoo version, and the same password if one is set in `MPZoo\config.lua`. |
 | The guest's game shows the loading screen during play | The two zoos differed and the guest received the host's zoo again. If it happens often, please report it with the logs. |
 
 ## Reporting a problem
@@ -106,7 +108,7 @@ Open an [issue](https://github.com/dkdknight/MPZoo/issues) with **both players' 
 
 | Part | Folder | Role |
 |---|---|---|
-| Launcher | `launcher/` (C#, .NET Framework 4.8) | Finds the game, installs / uninstalls the mod, writes the host / join choice, starts the game through Steam, shows the session's status from the mod's log. |
+| Launcher | `launcher/` (C#, .NET Framework 4.8) | Updates itself from the GitHub releases, finds the game, installs / updates / uninstalls the mod, starts the game through Steam, shows the session's status from the mod's log. |
 | Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
 | Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. The other files there are test and probe scripts. |
 | Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer, and the script that adds the Multiplayer card to the menu page, run through the public API of the JavaScript engine shipped with the game (`v8.dll`). No function of the game is hooked or patched in memory, and its executable is never touched. |
@@ -137,7 +139,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 ## Privacy
 
-MPZoo has no account, no advertising and no statistics, and contacts no server: the two games talk to each other only (TCP port 47800). The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
+MPZoo has no account, no advertising and no statistics. The two games talk to each other only (TCP port 47800). The launcher contacts GitHub, and nothing else, to look for a new release (`autoupdate=0` turns it off); it sends nothing about you or your game. The clipboard is read only when the Multiplayer dialog opens, to look for the host's address in it; nothing else is kept. The logs stay on your PC until you choose to share them.
 
 ## Credits and support
 

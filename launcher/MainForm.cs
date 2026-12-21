@@ -20,7 +20,8 @@ namespace MPZoo
             //   MPZoo.exe --install [game folder]      MPZoo.exe --uninstall [game folder]
             //   MPZoo.exe --config host|guest|solo [--peer address] [--port n] [--password text] [--game folder]
             Func<string, string> opt = name => { int k = Array.IndexOf(args, name); return k > 0 && k + 1 < args.Length && !args[k + 1].StartsWith("--") ? args[k + 1] : null; };
-            if (Array.IndexOf(args, "--install") > 0 || Array.IndexOf(args, "--uninstall") > 0 || Array.IndexOf(args, "--config") > 0)
+            //   MPZoo.exe --clear-session [--game folder]   what "Play" does to config.lua: no host / join order left in it
+            if (Array.IndexOf(args, "--install") > 0 || Array.IndexOf(args, "--uninstall") > 0 || Array.IndexOf(args, "--config") > 0 || Array.IndexOf(args, "--clear-session") > 0)
             {
                 string dir = opt("--install") ?? opt("--uninstall") ?? opt("--game") ?? Core.FindGame(), err = null;
                 if (Array.IndexOf(args, "--uninstall") > 0) err = Core.Uninstall(dir);
@@ -31,18 +32,67 @@ namespace MPZoo
                     if (int.TryParse(opt("--port"), out int port)) st.Port = port;
                     err = st.Role == "guest" && !Core.ValidPeer(st.Peer) ? "peer address missing" : Core.WriteConfig(dir, st);
                 }
+                if (err == null && Array.IndexOf(args, "--clear-session") > 0) err = Core.ClearSession(dir);
                 try { if (opt("--result") != null) System.IO.File.WriteAllText(opt("--result"), err ?? "ok"); } catch { }
                 Environment.ExitCode = err == null ? 0 : 1;
+                return;
+            }
+            // Checks of the update without GitHub (tests of a release):
+            //   MPZoo.exe --update-check <releases.json> [--current version] --result <file>   which release would be installed
+            //   MPZoo.exe --update-from <zip> --result <file>                                  installs that archive over this folder
+            //   MPZoo.exe --update-live --result <file>                                        asks GitHub, installs nothing
+            if (opt("--update-check") != null || opt("--update-from") != null || Array.IndexOf(args, "--update-live") > 0)
+            {
+                string res;
+                try
+                {
+                    if (Array.IndexOf(args, "--update-live") > 0)
+                    {
+                        var u = Updater.Check();
+                        res = u == null ? "none" : u.Version + "|" + u.ZipUrl + "|" + u.ZipSize + "|" + u.Sha256;
+                    }
+                    else if (opt("--update-check") != null)
+                    {
+                        var u = Updater.Newest(System.IO.File.ReadAllText(opt("--update-check")), opt("--current") ?? Updater.Version);
+                        res = u == null ? "none" : u.Version + "|" + u.ZipUrl + "|" + u.ZipSize + "|" + u.Sha256;
+                    }
+                    else
+                    {
+                        var tmp = Path.Combine(Path.GetTempPath(), "mpzoo_update", "cli" + Process.GetCurrentProcess().Id);
+                        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+                        Updater.Unpack(opt("--update-from"), tmp);
+                        Updater.Install(tmp, Updater.AppDir);
+                        res = "ok";
+                    }
+                }
+                catch (Exception e) { res = "error: " + Updater.Describe(e); Environment.ExitCode = 1; }
+                try { if (opt("--result") != null) System.IO.File.WriteAllText(opt("--result"), res); } catch { }
                 return;
             }
             int i = Array.IndexOf(args, "--shot");
             if (i > 0 && i + 1 < args.Length)
             {
                 // draws the window into a picture and exits: used to check the layout without touching the screen
-                using (var f = new MainForm())
+                // --update-dialog: the update window instead of the main one
+                if (Array.IndexOf(args, "--update-dialog") > 0)
                 {
-                    if (Array.IndexOf(args, "--guest") > 0) f.SetRole("guest");
+                    using (var d = new UpdateDialog(new UpdateInfo { Version = "9.9.9", PageUrl = Updater.ReleasesPage }, false))
+                    {
+                        d.StartPosition = FormStartPosition.CenterScreen;
+                        d.Show();
+                        Application.DoEvents();
+                        using (var bmp = new Bitmap(d.Width, d.Height))
+                        {
+                            d.DrawToBitmap(bmp, new Rectangle(0, 0, d.Width, d.Height));
+                            bmp.Save(args[i + 1], System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    return;
+                }
+                using (var f = new MainForm(false))
+                {
                     f.Show();
+                    if (opt("--pending") != null) f.SetUpdate(new UpdateInfo { Version = opt("--pending"), PageUrl = Updater.ReleasesPage }, null);
                     // --replay <out.log>: the status box as it would read after that log (checks the texts shown to the player)
                     if (opt("--replay") != null)
                         foreach (var line in System.IO.File.ReadAllLines(opt("--replay")))
@@ -59,29 +109,35 @@ namespace MPZoo
                 }
                 return;
             }
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(true) { JustUpdated = Array.IndexOf(args, "--updated") > 0 });
         }
     }
 
-    /// <summary>The launcher's only window: the game folder and the mod's installation, the session (host, join, solo),
-    /// the button that starts the game through Steam, and what the mod reports while the game runs.</summary>
+    /// <summary>The launcher's only window. It keeps MPZoo up to date from GitHub, installs the mod into the game by
+    /// itself, starts the game through Steam and shows what the mod reports while the game runs. Hosting and joining
+    /// are chosen in the game, on the Multiplayer card of the main menu.</summary>
     sealed class MainForm : Form
     {
         const string RepoUrl = "https://github.com/dkdknight/MPZoo";
         readonly Settings set = Settings.Load();
         readonly LogWatcher watcher = new LogWatcher();
         readonly Timer timer = new Timer { Interval = 1000 };
-        Label lblPath, lblStatus, lblHelp, lblAddr, lblPeer, lblRunning, lblOther;
-        ModernButton btnInstall, btnUninstall, btnHost, btnGuest, btnSolo, btnLaunch, btnCopy;
-        InputBox inPeer, inPort, inPass;
+        readonly bool live;                 // false: drawn for a picture, nothing is installed and GitHub is not asked
+        public bool JustUpdated;
+        Label lblPath, lblStatus, lblRunning, lblUpdate;
+        ModernButton btnInstall, btnUninstall, btnLaunch, btnUpdate;
         RichTextBox log;
-        bool building, wasRunning;
+        bool wasRunning, checking;
+        string updateState = "", updateError;
+        UpdateInfo pendingUpdate;
+        DateTime nextCheck = DateTime.MaxValue, launchedAt = DateTime.MinValue;
 
         static int S(int px) => Theme.S(px);
         static string T(string fr, string en) => Lang.T(fr, en);
 
-        public MainForm()
+        public MainForm(bool live)
         {
+            this.live = live;
             if (set.Language == "fr") Lang.Fr = true; else if (set.Language == "en") Lang.Fr = false;
             if (!Core.IsGameDir(set.GameDir)) set.GameDir = Core.FindGame() ?? "";
             Text = "MPZoo";
@@ -97,7 +153,8 @@ namespace MPZoo
             BuildUi();
             timer.Tick += (s, e) => OnTick();
             timer.Start();
-            FormClosing += (s, e) => { ReadInputs(); set.Save(); };
+            FormClosing += (s, e) => set.Save();
+            if (live) Shown += (s, e) => Startup();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -123,13 +180,6 @@ namespace MPZoo
             return b;
         }
 
-        InputBox Input(Control parent, string text, int x, int y, int w)
-        {
-            var b = new InputBox(new TextBox { Text = text }) { Left = S(x), Top = S(y), Width = S(w) };
-            parent.Controls.Add(b);
-            return b;
-        }
-
         Card NewCard(int y, int h, string title)
         {
             var c = new Card { Left = S(24), Top = S(y), Width = S(772), Height = S(h) };
@@ -140,7 +190,6 @@ namespace MPZoo
 
         void BuildUi()
         {
-            building = true;
             SuspendLayout();
             var old = Controls.Cast<Control>().ToArray();
             Controls.Clear();
@@ -148,9 +197,8 @@ namespace MPZoo
 
             // title
             Lbl(this, "MPZoo", 24, 16, 200, 40, Theme.Semibold(20f), Theme.Text);
-            string v = Core.PayloadVersion();
-            Lbl(this, T("Jouez à deux dans le même zoo de Planet Zoo 2", "Two players in the same Planet Zoo 2 zoo") + (v != null ? "  ·  " + v : ""), 26, 56, 560, 20, Theme.Ui(9.5f), Theme.Muted);
-            var bLang = Btn(this, ButtonKind.Ghost, Lang.Fr ? "English" : "Français", 706, 22, 90, (s, e) => { ReadInputs(); Lang.Fr = !Lang.Fr; set.Language = Lang.Fr ? "fr" : "en"; BuildUi(); });
+            Lbl(this, T("Jouez à deux dans le même zoo de Planet Zoo 2", "Two players in the same Planet Zoo 2 zoo"), 26, 56, 560, 20, Theme.Ui(9.5f), Theme.Muted);
+            var bLang = Btn(this, ButtonKind.Ghost, Lang.Fr ? "English" : "Français", 706, 22, 90, (s, e) => { Lang.Fr = !Lang.Fr; set.Language = Lang.Fr ? "fr" : "en"; BuildUi(); });
             Btn(this, ButtonKind.Ghost, T("Aide", "Help"), 626, 22, 72, (s, e) => OpenHelp());
 
             // the game and the mod's installation
@@ -163,25 +211,21 @@ namespace MPZoo
             btnUninstall = Btn(cg, ButtonKind.Ghost, T("Désinstaller", "Uninstall"), 230, 86 - 5, 130, (s, e) => DoUninstall());
             Btn(cg, ButtonKind.Ghost, T("Ouvrir le dossier du mod", "Open the mod folder"), 572, 86 - 5, 180, (s, e) => OpenModFolder());
 
-            // the session
-            var cs = NewCard(228, 222, T("Partie", "Session"));
-            btnHost = Btn(cs, ButtonKind.Segment, T("Héberger", "Host"), 20, 40, 160, (s, e) => SetRole("host"));
-            btnGuest = Btn(cs, ButtonKind.Segment, T("Rejoindre", "Join"), 188, 40, 160, (s, e) => SetRole("guest"));
-            btnSolo = Btn(cs, ButtonKind.Segment, T("Jouer seul", "Play alone"), 356, 40, 160, (s, e) => SetRole("solo"));
-            lblHelp = Lbl(cs, "", 20, 88, 732, 40, Theme.Ui(9.5f), Theme.Muted);
-            lblHelp.AutoEllipsis = false;
-            lblPeer = Lbl(cs, T("Adresse de l'hôte", "Host's address"), 20, 134, 300, 18, Theme.Ui(9f), Theme.Muted);
-            inPeer = Input(cs, set.Peer, 20, 156, 330);
-            lblAddr = Lbl(cs, "", 20, 160, 250, 26, Theme.Semibold(11f), Theme.Text);
-            lblOther = Lbl(cs, "", 20, 194, 732, 18, Theme.Ui(8.5f), Theme.Faint);
-            btnCopy = Btn(cs, ButtonKind.Ghost, T("Copier", "Copy"), 270, 157, 80, (s, e) => CopyAddress());
-            Lbl(cs, "Port", 370, 134, 100, 18, Theme.Ui(9f), Theme.Muted);
-            inPort = Input(cs, set.Port.ToString(), 370, 156, 100);
-            Lbl(cs, T("Mot de passe (facultatif, le même des deux côtés)", "Password (optional, the same on both sides)"), 490, 134, 270, 18, Theme.Ui(9f), Theme.Muted);
-            inPass = Input(cs, set.Password, 490, 156, 262);
+            // MPZoo's own version and its updates
+            var cu = NewCard(228, 78, "MPZoo");
+            lblUpdate = Lbl(cu, "", 20, 40, 520, 22, Theme.Ui(10f), Theme.Text);
+            btnUpdate = Btn(cu, ButtonKind.Secondary, T("Mettre à jour", "Update"), 572, 30, 180, (s, e) => RunUpdate(true));
+            btnUpdate.Height = S(32);
+            var notes = Btn(cu, ButtonKind.Ghost, T("Nouveautés", "What's new"), 452, 31, 110, (s, e) => OpenUrl(pendingUpdate?.PageUrl ?? Updater.ReleasesPage));
+
+            // how to play
+            var ch = NewCard(318, 128, T("Comment jouer", "How to play"));
+            var steps = Lbl(ch, T("1.  Lancez le jeu avec le bouton ci-dessous : le mod est déjà installé.\n2.  Au menu principal du jeu, cliquez la carte « Multijoueur ».\n3.  L'hôte choisit « Héberger une partie » et donne son adresse ; l'invité la copie (Ctrl+C) puis choisit « Rejoindre ».",
+                "1.  Start the game with the button below: the mod is already installed.\n2.  On the game's main menu, click the \"Multiplayer\" card.\n3.  The host chooses \"Host a game\" and gives their address; the guest copies it (Ctrl+C), then chooses \"Join\"."), 20, 40, 732, 80, Theme.Ui(9.75f), Theme.Muted);
+            steps.AutoEllipsis = false;
 
             // start
-            btnLaunch = Btn(this, ButtonKind.Primary, "", 24, 462, 772, (s, e) => DoLaunch());
+            btnLaunch = Btn(this, ButtonKind.Primary, T("Jouer à Planet Zoo 2", "Play Planet Zoo 2"), 24, 462, 772, (s, e) => DoLaunch());
             lblRunning = Lbl(this, "", 24, 512, 772, 18, Theme.Ui(9f), Theme.Muted);
             lblRunning.TextAlign = ContentAlignment.MiddleCenter;
 
@@ -202,46 +246,99 @@ namespace MPZoo
             foot.TextAlign = ContentAlignment.MiddleCenter;
 
             ResumeLayout();
-            building = false;
             watcher.SetGameDir(set.GameDir);
-            SetRole(set.Role);
             RefreshGame();
+            ShowUpdate();
         }
 
         // ---------------------------------------------------------------- state
 
-        void ReadInputs()
+        // ---------------------------------------------------------------- start, installation, updates
+
+        string Now => DateTime.Now.ToString("HH:mm:ss");
+
+        /// <summary>Once the window shows: the mod is put into the game, then GitHub is asked for a newer MPZoo.</summary>
+        void Startup()
         {
-            if (building || inPeer == null) return;
-            set.Peer = inPeer.Inner.Text.Trim();
-            set.Password = inPass.Inner.Text;
-            if (int.TryParse(inPort.Inner.Text.Trim(), out int p) && p > 0 && p < 65536) set.Port = p;
+            Updater.CleanUp();
+            if (JustUpdated) AddEvent(Now, T("Mise à jour installée : MPZoo ", "Update installed: MPZoo ") + Updater.Version, 1);
+            AutoInstall();
+            if (!Updater.InReleaseFolder) { updateState = "dev"; ShowUpdate(); return; }
+            if (set.AutoUpdate == "0") { updateState = "off"; ShowUpdate(); return; }
+            CheckUpdate();
         }
 
-        internal void SetRole(string role)
+        /// <summary>Installs or updates the mod in the game without being asked, unless the player removed it.</summary>
+        void AutoInstall()
         {
-            set.Role = role;
-            btnHost.Active = role == "host"; btnGuest.Active = role == "guest"; btnSolo.Active = role == "solo";
-            bool host = role == "host", guest = role == "guest";
-            inPeer.Visible = guest;
-            lblAddr.Visible = btnCopy.Visible = lblOther.Visible = host;
-            lblPeer.Visible = host || guest;
-            lblPeer.Text = guest ? T("Adresse de l'hôte", "Host's address") : T("Votre adresse, à donner à l'autre joueur", "Your address, to give to the other player");
-            inPort.Enabled = inPass.Enabled = inPort.Inner.Enabled = inPass.Inner.Enabled = host || guest;
-            if (host)
+            if (!live || !set.AutoInstall || !Core.IsGameDir(set.GameDir)) return;
+            string pay = Core.PayloadVersion(), inst = Core.InstalledVersion(set.GameDir);
+            if (pay == null || inst == pay || Core.GameRunning()) return;   // a running game: done when it closes (OnTick)
+            var err = Core.Install(set.GameDir);
+            RefreshGame();
+            if (err != null) AddEvent(Now, T("Installation du mod impossible : ", "The mod could not be installed: ") + err, 3);
+            else AddEvent(Now, inst == null ? T("Mod installé dans le dossier du jeu (", "Mod installed in the game folder (") + pay + ")." : T("Mod mis à jour dans le dossier du jeu : ", "Mod updated in the game folder: ") + inst + " → " + pay, 1);
+        }
+
+        void CheckUpdate()
+        {
+            if (checking) return;
+            checking = true;
+            nextCheck = DateTime.Now.AddMinutes(Updater.RecheckMinutes);
+            if (pendingUpdate == null) { updateState = "checking"; ShowUpdate(); }
+            new System.Threading.Thread(() =>
             {
-                var a = Core.LocalAddresses();
-                lblAddr.Text = a.Count > 0 ? a[0] : T("aucun réseau", "no network");
-                lblOther.Text = a.Count > 1 ? T("Autres réseaux (VPN…) : ", "Other networks (VPN…): ") + string.Join(", ", a.Skip(1).Take(3)) : "";
-                lblHelp.Text = T("Lancez le jeu et chargez votre zoo. Dès que l'autre joueur se connecte, votre zoo lui est envoyé et vous jouez ensemble. Par Internet : ouvrez le port TCP ci-dessous sur votre box, ou utilisez un réseau privé (ZeroTier, Tailscale, Radmin VPN…).",
-                    "Start the game and load your zoo. As soon as the other player connects, your zoo is sent to them and you play together. Over the Internet: forward the TCP port below on your router, or use a private network (ZeroTier, Tailscale, Radmin VPN…).");
+                UpdateInfo u = null;
+                string error = null;
+                try { u = Updater.Check(); }
+                catch (Exception e) { error = Updater.Describe(e); }
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => { checking = false; SetUpdate(u, error); if (u != null && !Core.GameRunning()) RunUpdate(false); })); } catch { }
+            }) { IsBackground = true, Name = "Update check" }.Start();
+        }
+
+        /// <summary>The answer of GitHub: a newer release, none, or the reason it could not be asked.</summary>
+        internal void SetUpdate(UpdateInfo u, string error)
+        {
+            bool isNew = u != null && (pendingUpdate == null || pendingUpdate.Version != u.Version);
+            if (u != null) pendingUpdate = u;
+            updateError = error;
+            updateState = pendingUpdate != null ? "pending" : error != null ? "error" : "ok";
+            if (isNew) AddEvent(Now, T("MPZoo " + u.Version + " est disponible.", "MPZoo " + u.Version + " is available."), 2);
+            ShowUpdate();
+        }
+
+        void ShowUpdate()
+        {
+            if (lblUpdate == null) return;
+            string v = Updater.Version;
+            Color c = Theme.Muted;
+            string t;
+            switch (updateState)
+            {
+                case "pending": t = T("● MPZoo " + v + "  ·  la version " + pendingUpdate.Version + " est disponible", "● MPZoo " + v + "  ·  version " + pendingUpdate.Version + " is available"); c = Theme.Warning; break;
+                case "ok": t = T("● MPZoo " + v + "  ·  à jour", "● MPZoo " + v + "  ·  up to date"); c = Theme.Success; break;
+                case "checking": t = T("● MPZoo " + v + "  ·  recherche de mises à jour…", "● MPZoo " + v + "  ·  looking for updates…"); break;
+                case "error": t = T("● MPZoo " + v + "  ·  mises à jour : GitHub injoignable (" + updateError + ")", "● MPZoo " + v + "  ·  updates: GitHub could not be reached (" + updateError + ")"); break;
+                case "off": t = T("● MPZoo " + v + "  ·  mises à jour automatiques désactivées", "● MPZoo " + v + "  ·  automatic updates are off"); break;
+                default: t = "● MPZoo " + v; break;
             }
-            else if (guest)
-                lblHelp.Text = T("Lancez le jeu et restez au menu principal : le zoo de l'hôte se charge tout seul dès qu'il est dans sa partie. Votre jeu peut afficher l'écran de chargement à chaque resynchronisation.",
-                    "Start the game and stay on the main menu: the host's zoo loads by itself as soon as the host is in their zoo. Your game may show the loading screen at each resynchronisation.");
-            else
-                lblHelp.Text = T("Le mod reste installé mais ne fait rien : le jeu se comporte comme sans MPZoo.", "The mod stays installed but does nothing: the game behaves as without MPZoo.");
-            btnLaunch.Text = host ? T("Héberger : lancer Planet Zoo 2", "Host: start Planet Zoo 2") : guest ? T("Rejoindre : lancer Planet Zoo 2", "Join: start Planet Zoo 2") : T("Lancer Planet Zoo 2", "Start Planet Zoo 2");
+            lblUpdate.Text = t;
+            lblUpdate.ForeColor = c;
+            btnUpdate.Visible = updateState == "pending";
+        }
+
+        /// <summary>The update window: it downloads and installs, then the new MPZoo.exe takes over.
+        /// <paramref name="asked"/>: the player clicked "Update" (else: found by the automatic check).</summary>
+        void RunUpdate(bool asked)
+        {
+            if (pendingUpdate == null || !live) return;
+            using (var dlg = new UpdateDialog(pendingUpdate, asked || set.AutoUpdate != "ask"))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+            try { Updater.Restart(); }
+            catch (Exception e) { Error(T("MPZoo est à jour mais n'a pas pu redémarrer : relancez-le. ", "MPZoo is updated but could not restart: start it again. ") + e.Message); }
+            Close();
         }
 
         void RefreshGame()
@@ -254,10 +351,10 @@ namespace MPZoo
             else if (inst == null) { lblStatus.Text = T("● Mod non installé", "● Mod not installed"); lblStatus.ForeColor = Theme.Muted; }
             else if (pay != null && inst != pay) { lblStatus.Text = T("● Mod installé : " + inst + " (ce launcher apporte " + pay + ")", "● Mod installed: " + inst + " (this launcher brings " + pay + ")"); lblStatus.ForeColor = Theme.Warning; }
             else { lblStatus.Text = T("● Mod installé : ", "● Mod installed: ") + inst; lblStatus.ForeColor = Theme.Success; }
-            btnInstall.Text = inst == null ? T("Installer le mod", "Install the mod") : (pay != null && inst != pay) ? T("Mettre à jour le mod", "Update the mod") : T("Réinstaller le mod", "Reinstall the mod");
+            btnInstall.Text = inst == null ? T("Installer le mod", "Install the mod") : (pay != null && inst != pay) ? T("Mettre à jour le mod", "Update the mod") : T("Réparer le mod", "Repair the mod");
             btnInstall.Enabled = ok && pay != null;
             btnUninstall.Enabled = ok && inst != null;
-            btnLaunch.Enabled = ok;
+            btnLaunch.Enabled = ok && !Core.GameRunning() && launchedAt == DateTime.MinValue;
             watcher.SetGameDir(set.GameDir);
         }
 
@@ -267,9 +364,15 @@ namespace MPZoo
             if (run != wasRunning)
             {
                 wasRunning = run;
-                lblRunning.Text = run ? T("Planet Zoo 2 est en cours d'exécution. Un changement de réglage ci-dessus prend effet au prochain lancement du jeu.",
-                    "Planet Zoo 2 is running. A change of the settings above takes effect the next time the game starts.") : "";
+                lblRunning.Text = run ? T("Planet Zoo 2 est en cours d'exécution : au menu principal, cliquez la carte « Multijoueur ».",
+                    "Planet Zoo 2 is running: on its main menu, click the \"Multiplayer\" card.") : "";
+                btnLaunch.Enabled = !run && Core.IsGameDir(set.GameDir);
+                if (!run) AutoInstall();   // what waited for the game to close
             }
+            // the game did not appear a minute after "Play": the button comes back
+            if (!run && launchedAt != DateTime.MinValue && (DateTime.Now - launchedAt).TotalSeconds > 60) { launchedAt = DateTime.MinValue; btnLaunch.Enabled = Core.IsGameDir(set.GameDir); }
+            if (run) launchedAt = DateTime.MinValue;
+            if (live && !run && nextCheck != DateTime.MaxValue && DateTime.Now >= nextCheck && set.AutoUpdate != "0") CheckUpdate();
             foreach (var e in watcher.Poll()) AddEvent(e.Item1, e.Item2, e.Item3);
         }
 
@@ -299,6 +402,7 @@ namespace MPZoo
                 set.GameDir = d.SelectedPath;
                 set.Save();
                 RefreshGame();
+                AutoInstall();
             }
         }
 
@@ -307,6 +411,7 @@ namespace MPZoo
             var err = Core.Install(set.GameDir);
             RefreshGame();
             if (err != null) { Error(err); return false; }
+            set.AutoInstall = true;
             if (tell) AddEvent(DateTime.Now.ToString("HH:mm:ss"), T("Mod installé dans le dossier du jeu.", "Mod installed in the game folder."), 1);
             return true;
         }
@@ -318,28 +423,27 @@ namespace MPZoo
             var err = Core.Uninstall(set.GameDir);
             RefreshGame();
             if (err != null) Error(err);
-            else AddEvent(DateTime.Now.ToString("HH:mm:ss"), T("Mod retiré du dossier du jeu.", "Mod removed from the game folder."), 0);
+            else { set.AutoInstall = false; set.Save(); AddEvent(Now, T("Mod retiré du dossier du jeu. Il sera remis par « Installer le mod » ou « Jouer ».", "Mod removed from the game folder. \"Install the mod\" or \"Play\" puts it back."), 0); }
         }
 
         void DoLaunch()
         {
-            ReadInputs();
             if (!Core.IsGameDir(set.GameDir)) { Error(T("Indiquez d'abord le dossier de Planet Zoo 2.", "Choose the Planet Zoo 2 folder first.")); return; }
-            if (!int.TryParse(inPort.Inner.Text.Trim(), out int p) || p < 1024 || p > 65535) { Error(T("Le port doit être un nombre entre 1024 et 65535 (47800 par défaut).", "The port must be a number between 1024 and 65535 (47800 by default).")); return; }
-            if (set.Role == "guest" && !Core.ValidPeer(set.Peer)) { Error(T("Indiquez l'adresse de l'hôte (par exemple 192.168.1.20).", "Enter the host's address (for example 192.168.1.20).")); return; }
-            if (Core.GameRunning()) { Error(T("Planet Zoo 2 tourne déjà : fermez-le, puis relancez-le d'ici pour appliquer ces réglages.", "Planet Zoo 2 is already running: close it, then start it from here to apply these settings.")); return; }
+            if (Core.GameRunning()) { Error(T("Planet Zoo 2 tourne déjà.", "Planet Zoo 2 is already running.")); return; }
             string inst = Core.InstalledVersion(set.GameDir), pay = Core.PayloadVersion();
             if (pay != null && inst != pay && !DoInstall(false)) return;
-            if (Core.InstalledVersion(set.GameDir) == null) { Error(T("Le mod n'est pas installé.", "The mod is not installed.")); return; }
-            var err = Core.WriteConfig(set.GameDir, set) ?? Core.Launch();
+            if (Core.InstalledVersion(set.GameDir) == null) { Error(T("Le mod n'est pas installé : le dossier « files » manque à côté de MPZoo.exe.", "The mod is not installed: the \"files\" folder is missing next to MPZoo.exe.")); return; }
+            var err = Core.ClearSession(set.GameDir) ?? Core.Launch();
             set.Save();
             if (err != null) { Error(err); return; }
-            AddEvent(DateTime.Now.ToString("HH:mm:ss"), T("Jeu lancé par Steam…", "Game started through Steam…"), 0);
+            btnLaunch.Enabled = false;
+            launchedAt = DateTime.Now;
+            AddEvent(Now, T("Jeu lancé par Steam… Au menu principal, cliquez la carte « Multijoueur ».", "Game started through Steam… On the main menu, click the \"Multiplayer\" card."), 0);
         }
 
-        void CopyAddress()
+        void OpenUrl(string url)
         {
-            try { Clipboard.SetText(lblAddr.Text); AddEvent(DateTime.Now.ToString("HH:mm:ss"), T("Adresse copiée : ", "Address copied: ") + lblAddr.Text, 0); } catch { }
+            try { if (url != null && url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
         }
 
         void OpenModFolder()

@@ -8,29 +8,28 @@ the game. PC (Windows) only.
 INSTALL
 -------
 1. Extract the whole archive wherever you like (not into the game folder).
-2. Start MPZoo.exe. The launcher finds Planet Zoo 2 by itself (otherwise: "Browse...").
-3. Click "Install the mod". Three items are copied into the game folder:
+2. Start MPZoo.exe. The launcher finds Planet Zoo 2 by itself (otherwise: "Browse...") and installs
+   the mod on its own. Three items are copied into the game folder:
      mpzoo.dll, the MPZoo folder, and the Win64\ovldata\MPZoo folder.
    "Uninstall" removes them all. Your saves are never touched.
+3. At each start, the launcher looks for a new MPZoo version on GitHub, installs it and updates the
+   mod in the game. To prevent it: autoupdate=0 in %APPDATA%\MPZoo\launcher.ini
+   (autoupdate=ask: ask first).
 Both players need the same version of MPZoo and the same version of the game.
 
 PLAY
 ----
-The host (whose zoo is played):
-  - picks "Host", gives their address (shown in the launcher) to the other player,
-  - clicks "Host: start Planet Zoo 2", then loads their zoo as usual.
-The guest:
-  - picks "Join", types the host's address,
-  - clicks "Join: start Planet Zoo 2" and STAYS ON THE MAIN MENU:
-    the host's zoo arrives and loads by itself (20 to 40 seconds).
-The password is optional; when set, it must be the same on both sides.
-
-From the game, without going back to the launcher: on the main menu, click the "Multiplayer" card.
-A dialog offers "Host a game" or "Join". (If the card is missing, the same dialog opens from the "Sandbox" card.)
-  - The host reads there the address to give to the guest, then loads their zoo as usual.
+1. Click "Play Planet Zoo 2" in the launcher (or start the game from Steam).
+2. On the game's main menu, click the "Multiplayer" card. (If the card is missing, the same dialog
+   opens from the "Sandbox" card.)
+  - The host (whose zoo is played) chooses "Host a game", reads there the address to give to the
+    guest, closes the dialog, then loads their zoo as usual.
   - The guest copies the address they received (Ctrl+C) before opening the dialog: the button
     "Join <address>" appears (nothing to type in the game). The last address used is offered too.
+    They then STAY ON THE MAIN MENU: the host's zoo arrives and loads by itself (20 to 40 seconds).
     The clipboard is only read when this dialog opens, and only to look for an address in it.
+Port and password (optional): file MPZoo\config.lua in the game folder, for example
+  return { port = 47800, password = "secret" }   -- the same password on both sides
 
 Over the Internet: the host forwards TCP port 47800 on their router to their PC, or both players
 use a private network (ZeroTier, Tailscale, Radmin VPN, Hamachi...) and the guest types the host's
