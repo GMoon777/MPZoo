@@ -35,13 +35,17 @@ if pick:
         do(pc, SM + "v.%s=%s require('Windows.SandboxOptionsMenu').ApplyOptionValues(sm,W.money,v,sm:GetActiveSandboxPreset())" % (pick, 'true' if v else 'false')); time.sleep(2)
         x, y = both(OPT); check('option changee par le PC %d' % pc, x == y and '%s=%s' % (pick, 'true' if v else 'false') in x, '' if x == y else (x[:200], y[:200]))
 # opening hours, a slider, uniforms
-HOURS = fn("local p=W.park return string.format('%.3f %.3f %s',p:GetOpeningProp(),p:GetClosingProp(),tostring(p:GetParkEntranceAdultTicketPrice()))"); h0 = val(1, HOURS); print('   hours', both(HOURS))
+HOURS = fn("local p=W.park local a,b=p:GetOpeningClosingProps() return string.format('%.3f %.3f %s',tonumber(a) or -1,tonumber(b) or -1,tostring(p:GetParkEntranceAdultTicketPrice()))"); h0 = val(1, HOURS); print('   hours', both(HOURS))
 do(2, "W.park:SetOpeningProp(0.375)"); x, y = both(HOURS); check('horaires changes par l\'invite', x == y and x.startswith('0.375'), (h0, x, y))
 sent = int(val(1, 'MPZ.SetSync.nSent')); lua(1, W + "MPZ.tTasks[#MPZ.tTasks+1]=api.task.Spawn(function() for i=1,150 do W.park:SetParkEntranceAdultTicketPrice(400+i) if api.task.YieldFrame() then return end end end) return 1", 3); time.sleep(8)
 x, y = both(HOURS); s = int(val(1, 'MPZ.SetSync.nSent')) - sent; check('curseur glisse pendant 150 images : peu de messages, meme valeur', x == y and x.endswith(' 550') and s < 40, (s, x, y))
 do(1, "W.park:SetParkEntranceAdultTicketPrice(500)"); x, y = both(HOURS); check('... et la fonction marche encore ensuite', x == y and x.endswith(' 500'), (x, y))
-UNI = fn("local r={} for n=0,5 do local ok,t=pcall(function() return W.staff:GetFlexiColoursForStaffType(n) end) if ok and type(t)=='table' then for k,u in pairs(t) do for _,q in pairs(u) do local c=type(q)=='table' and q.vColour if c then r[#r+1]=n..tostring(k)..string.format('=%.1f,%.1f,%.1f',c:GetX(),c:GetY(),c:GetZ()) break end end end end end table.sort(r) return #r..' '..table.concat(r,' ')")
-u = val(1, UNI); print('   uniforms', u[:160])
+UNI = fn("local r={} for n=0,5 do for k,u in pairs(W.staff:GetFlexiColourForStaffType(n) or {}) do local c=u if type(u)=='table' then c=u.vColour or (type(u[1])=='table' and u[1].vColour) or u[1] end if type(c)=='vector3' then r[#r+1]=n..':'..tostring(k)..string.format('=%.1f,%.1f,%.1f',c:GetX(),c:GetY(),c:GetZ()) end end end table.sort(r) return #r..' '..table.concat(r,' ')")
+u = val(1, UNI); print('   uniforms', u[:200]); tg = u.split()[1].split('=')[0].split(':') if len(u.split()) > 1 else None
+if tg:
+    k = tg[1] if tg[1].isdigit() else "'%s'" % tg[1]
+    do(2, "W.staff:SetFlexiColourForStaffType(%s,%s,require('Vector3'):new(0.9,0.2,0.1))" % (tg[0], k)); x, y = both(UNI); check('uniforme recolore par l\'invite', x == y and x != u and '=0.9,0.2,0.1' in x, (x[:120], y[:120]))
+else: check('uniformes lisibles', False, u)
 CONS = fn("return string.format('%.2f',W.park:GetConservationRating())"); time.sleep(6); x, y = both(CONS); check('note de conservation : celle de l\'hote', abs(float(x) - float(y)) < 0.02, (x, y))
 check('aucune erreur, aucune nouvelle synchronisation', val(2, 'MPZ.Link.nSyncs') == N0 and val(1, 'MPZ.Coop.tStats.nError') == val(2, 'MPZ.Coop.tStats.nError') == '0', (N0, val(2, 'MPZ.Link.nSyncs'), both('MPZ.Coop.tStats.nError')))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
