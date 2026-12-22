@@ -13,15 +13,15 @@ def until(name, expr, ok, sec=40):
     t = time.time(); a, b = both(expr)
     while not ok(a, b) and time.time() - t < sec: time.sleep(3); a, b = both(expr)
     return check(name, ok(a, b), (a[:150], b[:150]))
-lua(1, W + PAN + "for _,p in ipairs(L) do B:SetPanelDurability(p.o,1) end return 1", 5)
+lua(1, W + PAN + "for _,p in ipairs(L) do MPZ.FenceSync.SetProp(p.o,1) end return 1", 5)
 until('clotures neuves dans les deux jeux', WEAR, lambda a, b: a == b and '=' not in a)
-lua(1, W + PAN + "B:SetPanelDurability(L[3].o,0.3) B:SetPanelDurability(L[7].o,0.5) return 1", 5)
+lua(1, W + PAN + "MPZ.FenceSync.SetProp(L[3].o,0.3) MPZ.FenceSync.SetProp(L[7].o,0.5) return 1", 5)
 until('usure de l\'hote recopiee chez l\'invite', WEAR, lambda a, b: '3=0.3' in b and '7=0.5' in b)
 lua(2, W + PAN + "B:RepairPanel(L[3].o) return 1", 5); time.sleep(12); a, b = both(WEAR); print('   apres RepairPanel de l\'invite', a, '/', b)
 check('cloture reparee par l\'invite : reparee chez les deux', not re.search(r'\b3=', a) and not re.search(r'\b3=', b), (a, b))
-lua(2, W + PAN + "B:SetPanelDurability(L[5].o,0.1) return 1", 5); until('usure propre a l\'invite : effacee', WEAR, lambda a, b: '5=' not in b, 60)
+lua(2, W + PAN + "MPZ.FenceSync.SetProp(L[5].o,0.1) return 1", 5); until('usure propre a l\'invite : effacee', WEAR, lambda a, b: '5=' not in b, 60)
 # an escape: the habitat's barriers fall to pieces, the animals find their way out
-lua(1, W + LAND + "A:SetEnableEscapes(true) for _,p in ipairs(MPZ.FenceSync.Panels(true)) do B:SetPanelDurability(p.o,0) end return 1", 5)
+lua(1, W + LAND + "A:SetEnableEscapes(true) for _,p in ipairs(MPZ.FenceSync.Panels(true)) do MPZ.FenceSync.SetProp(p.o,0) end return 1", 5)
 OUT = fn("local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if A:IsEscaped(e) and not A:IsAnimalBoxed(e) then r[#r+1]=tostring(A:EntityIDToAnimalGUID(e)) end end return table.concat(r,' ')")
 def pos(pc, g): 
     s = val(pc, fn("for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if tostring(A:EntityIDToAnimalGUID(e))=='%s' then local p=W.transform:CalculateWorldPosition(A:GetAnimalVisual(e)) return string.format('%%.2f %%.2f %%s',p:GetX(),p:GetZ(),tostring(A:IsEscaped(e))) end end return 'none'" % g), 3)
@@ -38,5 +38,5 @@ if g:
         if not a or not b or a[2] != 'true': break
         ds.append(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5); print('   hote %s  invite %s  ecart %.1f m' % (a, b, ds[-1]))
     d = sorted(ds); check('l\'invite voit l\'animal echappe au meme endroit', len(d) >= 3 and d[len(d) // 2] < 5, 'ecart median %.1f m sur %d mesures' % (d[len(d) // 2] if d else -1, len(d)))
-lua(1, W + "for _,p in ipairs(MPZ.FenceSync.Panels(true)) do B:SetPanelDurability(p.o,1) end return 1", 5); until('clotures remises a neuf partout', WEAR, lambda a, b: a == b and '=' not in a)
+lua(1, W + "for _,p in ipairs(MPZ.FenceSync.Panels(true)) do MPZ.FenceSync.SetProp(p.o,1) end return 1", 5); until('clotures remises a neuf partout', WEAR, lambda a, b: a == b and '=' not in a)
 same_parts('pieces identiques'); check('les deux jeux tiennent', alive(1) and alive(2)); print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

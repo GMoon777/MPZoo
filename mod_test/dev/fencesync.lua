@@ -10,6 +10,14 @@ MPZ.nFenceGen = (MPZ.nFenceGen or 0) + 1
 local nGen = MPZ.nFenceGen
 local function L(s) MPZ.log("FENCE " .. tostring(s)) end
 local fnSet, fnGet, fnRepair = B.SetPanelDurability, B.GetPanelDurabilityProp, B.RepairPanel
+-- SetPanelDurability wants what is left of the panel, not a share of it: a weak barrier is whole at 0.5, a strong one at 1 or more. A small
+-- value tells how much a whole one is.
+local function setProp(o, n)
+  if n <= 0 then fnSet(B, o, 0) return end
+  fnSet(B, o, 0.01)
+  local q = tonumber(tostring(fnGet(B, o))) or 0
+  fnSet(B, o, q > 0 and n * 0.01 / q or n)
+end
 local function num(x) return tonumber(tostring(x)) end
 local function dataOf(o)
   local ok, d = pcall(function() return o:GetAllData() end)
@@ -19,28 +27,32 @@ local function textOf(d)
   local a, b = d.vBasePosStart, d.vBasePosEnd
   return string.format("%.2f,%.2f,%.2f>%.2f,%.2f,%.2f", a:GetX(), a:GetY(), a:GetZ(), b:GetX(), b:GetY(), b:GetZ())
 end
--- the panels of the habitats that hold a worn one (all of them with bAll): read and used in the same frame, never kept
-local function panels(bAll)
-  local r, seen = {}, {}
-  for _, h in ipairs(W.habitat:GetHabitats() or {}) do
-    if bAll or (num((B:GetLowestPanelDurabilityProp(h))) or 1) < M.nBelow then
-      local nId = W.habitat:GetHabitatIDFromEntityID(h)
-      for _, t in pairs(B:GetBoundaryObjectsForHabitat(nId) or {}) do
-        if type(t) == "table" then for o in pairs(t) do
-          if type(o) ~= "number" and type(o) ~= "string" then
-            local d = dataOf(o)
-            if d and d.nEntityID and not seen[d.nEntityID] then seen[d.nEntityID] = true r[#r + 1] = { o = o, d = d, n = num(fnGet(B, o)) or 1 } end
-          end
-        end end
+-- the panels of one habitat: read and used in the same frame, never kept. (GetLowestPanelDurabilityProp is late: not used to skip a habitat.)
+local function panelsOf(h, r, seen)
+  for _, t in pairs(B:GetBoundaryObjectsForHabitat(W.habitat:GetHabitatIDFromEntityID(h)) or {}) do
+    if type(t) == "table" then for o in pairs(t) do
+      if type(o) ~= "number" and type(o) ~= "string" then
+        local d = dataOf(o)
+        if d and d.nEntityID and not seen[d.nEntityID] then seen[d.nEntityID] = true r[#r + 1] = { o = o, d = d, n = num(fnGet(B, o)) or 1 } end
       end
-    end
+    end end
   end
-  return r
 end
-M.Panels = panels
-M.Frame = function()
-  local r = {}
-  for _, p in ipairs(panels()) do if p.n < M.nBelow then r[#r + 1] = textOf(p.d) .. "=" .. string.format("%.2f", math.floor(p.n * 20 + 0.5) / 20) end end
+local function panels() local r, seen = {}, {} for _, h in ipairs(W.habitat:GetHabitats() or {}) do panelsOf(h, r, seen) end return r end
+M.Panels, M.SetProp = panels, setProp
+-- fnYield: called between two habitats, true to give up
+M.Frame = function(fnYield)
+  local r, tDone = {}, {}
+  for _, h in ipairs(W.habitat:GetHabitats() or {}) do
+    local bStill = false
+    for _, x in ipairs(fnYield and W.habitat:GetHabitats() or {}) do if x == h then bStill = true end end   -- it may have been removed meanwhile
+    if bStill or not fnYield then
+      local t = {}
+      panelsOf(h, t, {})
+      for _, p in ipairs(t) do if p.n < M.nBelow and not tDone[p.d.nEntityID] then tDone[p.d.nEntityID] = true r[#r + 1] = textOf(p.d) .. "=" .. string.format("%.2f", math.floor(p.n * 20 + 0.5) / 20) end end
+    end
+    if fnYield and fnYield() then return nil end
+  end
   table.sort(r)
   return table.concat(r, ";")
 end
@@ -57,8 +69,8 @@ local function index(t)   -- t: { a, b, ... }
     end end
   end
 end
-local function here(bAll)
-  local t = panels(bAll)
+local function here()
+  local t = panels()
   for _, p in ipairs(t) do
     local a, b = p.d.vBasePosStart, p.d.vBasePosEnd
     p.a, p.b = { a:GetX(), a:GetY(), a:GetZ() }, { b:GetX(), b:GetY(), b:GetZ() }
@@ -75,10 +87,10 @@ MPZ.Coop.H.FENCES = function(a)
     if vA and vB and tonumber(n) then tHost[#tHost + 1] = { a = vA, b = vB, n = math.max(0, math.min(1, tonumber(n))) } end
   end
   local find = index(tHost)
-  for _, p in ipairs(here(#tHost > 0)) do
+  for _, p in ipairs(here()) do
     local h = find(p.a, p.b)
     local n = h and h.n or p.n < M.nBelow and 0.9 or nil   -- worn here only: as good as the host's
-    if n and math.abs(n - p.n) > 0.03 then fnSet(B, p.o, n) M.nSet = M.nSet + 1 end
+    if n and math.abs(n - p.n) > 0.03 then setProp(p.o, n) M.nSet = M.nSet + 1 end
   end
   return "OK|FENCES"
 end
@@ -106,9 +118,11 @@ if not MPZ.sCoopPeer then
       local t = api.time.GetTotalTimeUnscaled()
       if t >= tNext and not MPZ.bFrozen then
         tNext = t + (M.nPeriod or 10)
-        local ok, s = pcall(M.Frame)
+        local bEnd
+        local ok, s = pcall(M.Frame, function() bEnd = api.task.YieldFrame() or MPZ.nFenceGen ~= nGen return bEnd end)
+        if bEnd then return end
         if not ok then if M.sErr ~= s then M.sErr = s L("error " .. tostring(s)) end
-        elseif s ~= sLast or t >= tFull then sLast, tFull = s, t + 30 M.nSent = M.nSent + 1 MPZ.Coop.N.send("FENCES|" .. s) end
+        elseif s and (s ~= sLast or t >= tFull) then sLast, tFull = s, t + 30 M.nSent = M.nSent + 1 MPZ.Coop.N.send("FENCES|" .. s) end
       end
       if api.task.YieldFrame() then return end
     end
