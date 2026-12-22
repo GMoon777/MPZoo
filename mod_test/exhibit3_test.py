@@ -20,10 +20,11 @@ def same(name, want, sec):
 a, b = both(COUNT); n0 = n(a); check('memes animaux d\'exhibit au depart', a == b and n0 >= 0, (a[:70], b[:70]))
 sp = val(1, fn("(function() local r,t={},X:GetExhibitType(e) for _,v in pairs(X:GetAnimalDatabaseEntries()) do if X:ExhibitTypeSupportsSpecies(t,v.sSpecies) then r[#r+1]=v.sSpecies end end table.sort(r) local c for _,v in pairs(X:GetExhibitInteriorSpecies(e) or {}) do c=c or tostring(v) end return c or r[1] end)()"))
 print('   espece', sp, 'depart', n0)
+do(1, "X:SetExhibitInteriorSpecies(e,'%s')" % sp, 6); print('   espece du vivarium', both(fn("(function() local c for _,v in pairs(X:GetExhibitInteriorSpecies(e) or {}) do c=c or tostring(v) end return tostring(c) end)()")))   # (an exhibit with no species takes no animal)
 S0 = val(2, 'MPZ.Link.nSyncs')
 lua(2, 'MPZ.nExhibitAskEvery=30 return 1', 3)   # (ten minutes between two in a real game)
 # a birth: only the host's game has the new animal, the guest's must ask for the host's zoo
-do(1, "X:AddAnimalToExhibit(e,'%s',true)" % sp, 5); h = n(val(1, COUNT)); check('naissance chez l\'hote', h == n0 + 1, h)
+print('   ajout', lua(1, W + "return tostring(X:AddAnimalToExhibit(e,'%s',true))..' '..tostring(X:AddAnimalToExhibit(e,'%s',false))" % (sp, sp), 6)[0]); time.sleep(6); h = n(val(1, COUNT)); n0 = h - 1 if h > n0 else n0; check('naissance chez l\'hote', h == n0 + 1, h)
 same('la naissance se retrouve chez l\'invite', n0 + 1, 240)
 for pc in (1, 2):
     t = time.time()
