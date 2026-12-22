@@ -1,0 +1,306 @@
+"""Runs the project's checks from one command: builds, installs on the two PCs, starts the games, chains the tests, closes the
+games and writes a report. It can be paused at any time (the games are closed at once) and resumed where it stopped.
+
+  python orchestrate.py run [suite or test ...]   default suite: quick
+  python orchestrate.py pause                     from another terminal: stops now, closes the games, keeps the progress
+  python orchestrate.py resume                    goes on: what already passed is not run again
+  python orchestrate.py status                    where it is, what passed, what failed
+  python orchestrate.py list                      the suites and the tests
+  options of run / resume:
+    --idle N       a test that needs the games only starts once nobody has used this PC for N minutes
+    --keep-going   (default) goes on after a failure;  --stop-on-fail  stops at the first one
+
+It never publishes, pushes or commits anything. It only closes the games it started itself: when a game it did not start is
+running on one of the PCs (somebody plays), it refuses to go on. Crash reports are closed without being sent.
+Everything is kept in logs/orchestrator/<date>/ (one log per test, both games' logs when a test fails, report.md)."""
+import ctypes, json, os, re, subprocess, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
+LOGS = os.path.join(HERE, 'logs', 'orchestrator')
+STATE, PAUSE = os.path.join(LOGS, 'state.json'), os.path.join(LOGS, 'pause')
+STEAM, APPID = r'E:\Steam\steam.exe', '3219030'
+GAME, CRASH = 'PlanetZoo2.exe', 'crash_reporter.exe'
+ENV = dict(os.environ, PYTHONIOENCODING='utf-8:replace')
+PY = sys.executable
+try: sys.stdout.reconfigure(errors='replace')
+except Exception: pass
+
+# needs: None (no game), 'menu' (both games on their main menu), 'session' (a shared zoo), 'own' (the test starts the games itself)
+# chain: may use the games as the test before left them, when that one passed
+# after: only makes sense once that test of the same run passed
+def T(cmd, needs=None, minutes=5, chain=False, what='', after=None): return dict(cmd=cmd, needs=needs, minutes=minutes, chain=chain, what=what, after=after)
+TESTS = {
+    'offline':   T(['offline_test.py'], what='staff logic, two simulated games'),
+    'menu':      T(['menu_test.py'], what='menu and settings, simulated'),
+    'lobby':     T(['lobby_test.py'], what='lobby, chat, waiting, simulated players'),
+    'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
+    'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
+    'zone':      T(['zone_test.py'], 'menu', 20, what='staff work zones, three players'),
+    'pause':     T(['pause_test.py'], 'menu', 25, what='waiting for slow, crashed or frozen players'),
+    'steam':     T(['steam_test.py'], 'menu', 20, what='a game through Steam\'s network'),
+    'report2':   T(['report2_test.py'], 'menu', 15, what='"Report a problem" in the game'),
+    'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
+    'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
+    'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
+    'arrivals':  T(['arrivals_test.py', '1'], 'session', 10, True, what='a whole market page of animals at once'),
+    'transport': T(['transport_test.py', '3'], 'session', 20, True, what='a zoo sent during a transport'),
+    'money':     T(['money_test.py'], 'session', 20, what='shared money'),
+    'build':     T([os.path.join(ROOT, 'build_release.py')], minutes=10, what='the release archive, with its own tests'),
+    'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
+}
+SUITES = {
+    'quick':   ['offline', 'menu', 'lobby', 'report'],
+    'hub':     ['placing', 'unload', 'hub2', 'arrivals', 'transport'],
+    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'release': ['build', 'release'],
+}
+
+class Paused(Exception): pass
+class Refused(Exception): pass
+
+def say(s): print(time.strftime('[%H:%M:%S] ') + s, flush=True)
+def sh(cmd, timeout=60):
+    try: return subprocess.run(cmd, capture_output=True, text=True, encoding='utf8', errors='replace', timeout=timeout, env=ENV, cwd=HERE).stdout or ''
+    except (subprocess.TimeoutExpired, OSError): return ''
+def pids(listing, name): return [int(m) for m in re.findall(r'"%s","(\d+)"' % re.escape(name), listing, re.I)]
+def idle_minutes():
+    class LII(ctypes.Structure): _fields_ = [('n', ctypes.c_uint), ('t', ctypes.c_uint)]
+    l = LII(ctypes.sizeof(LII), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(l)): return 0
+    return ((ctypes.windll.kernel32.GetTickCount() - l.t) & 0xFFFFFFFF) / 60000
+def load():
+    try: return json.load(open(STATE, encoding='utf8'))
+    except (OSError, ValueError): return None
+def save(st):
+    os.makedirs(LOGS, exist_ok=True)
+    json.dump(st, open(STATE + '.tmp', 'w', encoding='utf8'), indent=1, ensure_ascii=False)
+    for _ in range(20):   # another terminal may be reading it (status)
+        try: os.replace(STATE + '.tmp', STATE); return
+        except PermissionError: time.sleep(0.05)
+def running(st):
+    """the orchestrator of this state is alive (its process exists, and is a Python one)"""
+    return bool(st and st.get('pid') and st['pid'] != os.getpid() and pids(sh(['tasklist', '/fi', 'PID eq %d' % st['pid'], '/fo', 'csv', '/nh']), os.path.basename(PY)))
+def check_pause():
+    if os.path.exists(PAUSE): raise Paused()
+def rest(sec):
+    t = time.time()
+    while time.time() - t < sec: check_pause(); time.sleep(min(1, sec))
+
+class Games:
+    """the two games. st['mine'] holds the process ids of the games started here: only those are ever closed"""
+    def __init__(self, st): self.st = st; self.lan = None
+    def pc2(self, cmd, timeout=60):
+        if not self.lan: self.lan = sh([PY, 'lanconf.py']).strip()
+        return sh(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', self.lan, cmd], timeout)
+    def listing(self, pc): return sh(['tasklist', '/fo', 'csv', '/nh']) if pc == 1 else self.pc2('tasklist /fo csv /nh')
+    def kill(self, pc, pid):
+        if pc == 1: sh(['taskkill', '/f', '/pid', str(pid)])
+        else: self.pc2('taskkill /f /pid %d' % pid)
+    def foreign(self):
+        """the games running that were not started here"""
+        return [(pc, p) for pc in (1, 2) for p in pids(self.listing(pc), GAME) if p not in self.st['mine'][str(pc)]]
+    def adopt(self):
+        """after a test that may have restarted the games itself: they are ours (none was running that was not)"""
+        for pc in (1, 2): self.st['mine'][str(pc)] = pids(self.listing(pc), GAME)
+        save(self.st)
+    def crashes(self): return [(pc, p) for pc in (1, 2) for p in pids(self.listing(pc), CRASH)]
+    def close(self):
+        for pc in (1, 2):
+            here = pids(self.listing(pc), GAME)
+            for p in self.st['mine'][str(pc)]:
+                if p in here: self.kill(pc, p)
+            self.st['mine'][str(pc)] = []
+        if self.st.get('used'):
+            for pc, p in self.crashes(): self.kill(pc, p)   # closed without sending anything
+        save(self.st)
+    def ready(self):
+        if not os.path.exists(os.path.join(HERE, 'lan_local.json')): raise Refused('mod_test/lan_local.json is missing (copy lan_local.example.json)')
+        l2 = self.listing(2)
+        if '"' not in l2: raise Refused('PC 2 does not answer (SSH)')
+        for pc, l in ((1, self.listing(1)), (2, l2)):
+            if not pids(l, 'steam.exe'): raise Refused('Steam is not running on PC %d' % pc)
+        f = self.foreign()
+        if f: raise Refused('a game that was not started here is running on PC %s: somebody may be playing' % ', '.join(str(pc) for pc, _ in f))
+    def install(self):
+        """the development version, built and copied to PC 2 (the games are closed)"""
+        out = sh(['cmd.exe', '/c', '.\\build_mpzoo.bat'], 180)
+        if re.search(r'\berror\b', out, re.I): raise Refused('the library does not build:\n' + out[-600:])
+        d = sh([r'C:\Program Files\Git\bin\bash.exe', 'deploy.sh'], 180)
+        m = re.findall(r'(?:local|pc2): *return "([^"]+)"', d)
+        if len(m) != 2 or m[0] != m[1] or 'failed' in d: raise Refused('the copy to PC 2 failed: ' + d.strip()[-300:])
+        for pc in (1, 2):   # empty logs: what is kept after a failure is about this test
+            if pc == 1: open(os.path.join(HERE, 'dev', 'out.log'), 'w').close()
+            else: self.pc2('type nul > "H:\\Planete zoo 2\\mod_test\\dev\\out.log"')
+    def start(self):
+        import tlib
+        self.close(); rest(7); self.ready(); self.install(); check_pause()
+        self.st['used'] = True; save(self.st)
+        say('starting the games')
+        self.pc2('schtasks /run /tn PZ2Launch')
+        subprocess.Popen([STEAM, '-applaunch', APPID], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t = time.time(); up = set()
+        while time.time() - t < 300 and len(up) < 2:
+            rest(5); self.adopt()
+            for pc in (1, 2):
+                if pc not in up and self.st['mine'][str(pc)] and tlib.val(pc, "tostring(MPZ.nMenuReady or api.world.GetActive())", 3).startswith('startscreen'): up.add(pc)
+        if len(up) < 2: raise RuntimeError('the games did not reach their main menu (up: %s)' % sorted(up))
+        rest(25)   # the menu's page is drawn after its world
+    def session(self):
+        """a shared zoo, started from the lobby as players do"""
+        import tlib
+        from lanconf import PC1
+        def page(pc, *msgs):
+            js = ' '.join("window.__mpzOut.push('%s');" % '\\u001f'.join(m) for m in msgs)
+            for _ in range(4):
+                check_pause()
+                if tlib.lua(pc, 'MPZ.N.js_push([[%s]]) return 1' % js, 3)[0] == '1': return
+                time.sleep(1)
+            raise RuntimeError('PC %d does not answer' % pc)
+        for pc in (1, 2): page(pc, ('log', 'orchestrator')); tlib.lua(pc, 'MPZ.N.js_push([[MPZ.open()]]) return 1', 2)
+        page(1, ('host', '1', '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
+        t = time.time()
+        while time.time() - t < 240:
+            if self.shared(): rest(5); return
+            rest(4)
+        raise RuntimeError('the shared zoo did not start')
+    def shared(self):
+        import tlib
+        return all('state=idle session=true' in tlib.val(pc, 'MPZ.Link.State()') for pc in (1, 2))
+    def keep_logs(self, folder, name):
+        """both games' logs, next to the test's"""
+        try:
+            for f in ('out.log',): open(os.path.join(folder, name + '_pc1.log'), 'wb').write(open(os.path.join(HERE, 'dev', f), 'rb').read())
+        except OSError: pass
+        if not self.lan: self.lan = sh([PY, 'lanconf.py']).strip()
+        sh(['scp', '-q', '-o', 'BatchMode=yes', self.lan + ':H:/Planete zoo 2/mod_test/dev/out.log', os.path.join(folder, name + '_pc2.log')])
+    def restore(self):
+        """release_test.py installs the release: the development setup comes back"""
+        say('putting the development setup back'); sh([PY, 'release_test.py', '--restore'], 180)
+        self.st['release_installed'] = False; save(self.st)
+
+def child(cmd, log, minutes):
+    """runs one test: (how it ended: 'done', 'timeout'), stopped at once by a pause"""
+    with open(log, 'w', encoding='utf8') as f:
+        p = subprocess.Popen([PY, '-u'] + cmd, stdout=f, stderr=subprocess.STDOUT, env=ENV, cwd=HERE)
+        t = time.time()
+        try:
+            while p.poll() is None:
+                check_pause()
+                if time.time() - t > minutes * 60: return 'timeout'
+                time.sleep(0.5)
+        finally:
+            if p.poll() is None: sh(['taskkill', '/t', '/f', '/pid', str(p.pid)]); p.wait()
+    return 'done' if p.returncode == 0 else 'exit %d' % p.returncode
+def verdict(log, end):
+    """a test passes when its last count is complete and nothing failed, however it ended its process"""
+    text = open(log, encoding='utf8', errors='replace').read()
+    m = re.findall(r'(\d+) / (\d+) reussis', text)
+    fails = [l.strip()[:200] for l in text.splitlines() if l.lstrip().startswith('FAIL')]
+    if end == 'timeout': return False, 'took too long', fails
+    if 'BUILD OK' in text and end == 'done': return True, 'archive built', []
+    if not m: return False, (text.strip().splitlines() or ['no output'])[-1][:200], fails
+    a, b = map(int, m[-1])
+    return a == b and b > 0 and not fails and end == 'done', '%d / %d' % (a, b), fails
+
+def report(st):
+    L = ['# Checks of %s' % st['started'], '', 'Suite: %s' % ' '.join(st['asked']), '', '| Test | Result | Detail | Minutes |', '|---|---|---|---|']
+    for n in st['steps']:
+        r = st['results'].get(n)
+        L.append('| %s | %s | %s | %s |' % (n, 'not run' if not r else 'passed' if r['ok'] else '**failed**', (r or {}).get('detail', '').replace('|', '/'), '%.1f' % r['minutes'] if r else ''))
+    for n, r in st['results'].items():
+        if not r['ok']: L += ['', '## ' + n, ''] + ['- ' + f for f in (r['fails'] or [r['detail']])]
+    p = os.path.join(st['folder'], 'report.md'); open(p, 'w', encoding='utf8').write('\n'.join(L) + '\n'); return p
+
+def go(st, G=None, tests=TESTS):
+    G = G or Games(st); st['pid'] = os.getpid(); st['status'] = 'running'; save(st)
+    os.makedirs(st['folder'], exist_ok=True)
+    before = None   # what the last test left: 'session' when a shared zoo still runs
+    try:
+        for name in st['steps']:
+            if st['results'].get(name, {}).get('ok'): continue
+            t = tests[name]; st['current'] = name; save(st); check_pause()
+            if t['after'] in st['steps'] and not st['results'].get(t['after'], {}).get('ok'):
+                say('%s: not run, %s did not pass' % (name, t['after'])); continue
+            log, t0 = os.path.join(st['folder'], name + '.log'), time.time(); end = None
+            try:
+                if t['needs']:
+                    if st['idle'] and idle_minutes() < st['idle']:
+                        say('%s: waiting for %g minutes without anybody using this PC' % (name, st['idle'])); st['status'] = 'waiting for the PC to be free'; save(st)
+                        while idle_minutes() < st['idle']: rest(5)
+                        st['status'] = 'running'; save(st)
+                    if t['needs'] == 'own': G.close(); G.ready(); st['used'] = True; st['release_installed'] = True; save(st)
+                    elif not (t['chain'] and before == 'session' and not G.foreign() and G.shared()):
+                        G.start()
+                        if t['needs'] == 'session': G.session()
+                say('%s: %s' % (name, t['what'])); t0 = time.time()
+                end = child(t['cmd'], log, t['minutes'])
+                ok, detail, fails = verdict(log, end)
+            except RuntimeError as e: ok, detail, fails = False, str(e)[:300], []
+            finally:
+                if t['needs'] and end: G.adopt()
+            if t['needs']:
+                c = G.crashes()
+                if c: ok, detail = False, detail + '; crash on PC ' + ', '.join(sorted({str(pc) for pc, _ in c}))
+                if not ok and t['needs'] != 'own': G.keep_logs(st['folder'], name)
+            if t['needs'] == 'own': G.close(); G.restore()
+            before = t['needs'] if ok else None
+            st['results'][name] = dict(ok=bool(ok), detail=detail, fails=fails, minutes=(time.time() - t0) / 60); save(st)
+            say('%s: %s (%s)' % (name, 'PASSED' if ok else 'FAILED', detail))
+            if not ok and st['stop_on_fail']: break
+        st['status'] = 'finished'
+    except (Paused, KeyboardInterrupt): st['status'] = 'paused'; say('paused: closing the games')
+    except Refused as e: st['status'] = 'stopped: ' + str(e); say(st['status'])
+    finally:
+        if st.get('used'): G.close()
+        if st.get('release_installed'): G.restore()
+        st['pid'] = None; st['current'] = None; save(st)
+        try: os.remove(PAUSE)
+        except OSError: pass
+    p = report(st); bad = [n for n in st['steps'] if not st['results'].get(n, {}).get('ok')]
+    say('%s: %d of %d passed%s' % (st['status'], len(st['steps']) - len(bad), len(st['steps']), ', left: ' + ' '.join(bad) if bad else '')); say('report: ' + p)
+    return 0 if st['status'] == 'finished' and not bad else 1
+
+def new_state(asked, idle=0, stop=False):
+    steps = []
+    for a in asked:
+        for n in SUITES.get(a) or ([a] if a in TESTS else sys.exit('unknown suite or test: %s (see list)' % a)):
+            if n not in steps: steps.append(n)
+    return dict(asked=asked, steps=steps, results={}, idle=idle, stop_on_fail=stop, started=time.strftime('%Y-%m-%d %H:%M'), folder=os.path.join(LOGS, time.strftime('%Y-%m-%d_%H%M%S')),
+                mine={'1': [], '2': []}, used=False, release_installed=False, status='new', pid=None, current=None)
+def main(a):
+    cmd, a = (a[0] if a else 'help'), a[1:]
+    idle, stop = None, '--stop-on-fail' in a
+    if '--idle' in a: i = a.index('--idle'); idle = float(a[i + 1]); del a[i:i + 2]
+    a = [x for x in a if x not in ('--stop-on-fail', '--keep-going')]
+    st = load()
+    if cmd == 'list':
+        for k, v in SUITES.items(): print('%-9s %s' % (k, ' '.join(v)))
+        print()
+        for k, t in TESTS.items(): print('  %-10s %-8s %s' % (k, t['needs'] and '2 PCs' or 'no game', t['what']))
+        return 0
+    if cmd == 'status':
+        if not st: print('nothing was run yet'); return 0
+        live = running(st)
+        print('%s, asked on %s: %s%s' % (' '.join(st['asked']), st['started'], st['status'] if live or st['status'] not in ('running', 'new') else 'interrupted (its process is gone): resume goes on', ', now: ' + st['current'] if live and st['current'] else ''))
+        for n in st['steps']:
+            r = st['results'].get(n); print('  %-10s %s' % (n, 'to do' if not r else ('passed ' if r['ok'] else 'FAILED ') + r['detail']))
+        return 0
+    if cmd == 'pause':
+        if not running(st): print('nothing is running'); return 0
+        open(PAUSE, 'w').close(); t = time.time()
+        while running(load()) and time.time() - t < 240: time.sleep(1)
+        left = running(load()); print('still stopping' if left else 'paused, the games it had started are closed'); return 1 if left else 0
+    if cmd in ('run', 'resume'):
+        if running(st): print('already running: pause it first'); return 1
+        try: os.remove(PAUSE)
+        except OSError: pass
+        if cmd == 'resume':
+            if not st: print('nothing to resume'); return 1
+            if idle is not None: st['idle'] = idle
+            st['results'] = {n: r for n, r in st['results'].items() if r['ok']}   # what failed is run again
+        else:
+            old = st; st = new_state(a or ['quick'], idle or 0, stop)
+            if old: st['mine'], st['used'], st['release_installed'] = old['mine'], old['used'], old['release_installed']   # left by an interrupted run
+        return go(st)
+    print(__doc__); return 0 if cmd == 'help' else 1
+if __name__ == '__main__': sys.exit(main(sys.argv[1:]))
