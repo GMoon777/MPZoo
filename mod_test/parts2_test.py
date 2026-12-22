@@ -23,7 +23,7 @@ def one(kind): return val(1, "(function() local W=api.world.GetWorldAPIs() for i
 def theirs(pc, id): return val(pc, "tostring(MPZ.Coop.IdsOf(1)[%s] or %s)" % (id, id))   # the other game's number of a part built in the session
 print('   module', both("MPZ.PartSet and 'ok' or 'missing'"))
 act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); time.sleep(2); a1 = val(1, 'MPZ.nLanPart'); a2 = theirs(1, a1)
-act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=32,y=2.25,z=-380"); time.sleep(2); b1 = val(1, 'MPZ.nLanPart'); b2 = theirs(1, b1)
+act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-404"); time.sleep(2); b1 = val(1, 'MPZ.nLanPart'); b2 = theirs(1, b1)
 f0 = val(1, FLEX % a1); tags = [x.split('=')[0] for x in f0.split()]; print('   colours', f0[:200], 'ids', a1, a2, b1, b2)
 check('la piece d\'essai a des couleurs, les memes des deux cotes', len(tags) > 0 and near(f0, val(2, FLEX % a2)), (f0[:80], val(2, FLEX % a2)[:80]))
 if tags:
@@ -38,15 +38,30 @@ if tags:
     if ok and c1 != a1: act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % c1); time.sleep(2)
 for p in (a1, b1): act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % p); time.sleep(2)
 same_parts('pieces identiques')
-s = one('IsSignPart').split(); print('   sign', s)
+# a sign with a text: none in the test zoo, so one is found in the game's own list of parts and placed
+TAGS = "(function() local D=api.database local function all(ps) D.BindComplete(ps) D.Step(ps) local t=D.GetAllResults(ps,false,0) D.Reset(ps) return t end local r={} for _,x in pairs(all(D.GetPreparedStatementInstance('ModularScenery','GetAllTagsTest'))) do local s=tostring(type(x)=='table' and (x[1] or x[0]) or x) if s:find('ign') or s:find('ext') or s:find('etter') then r[#r+1]=s end end return table.concat(r,' ') end)()"
+NAMES = "(function() local D=api.database local ps=D.GetPreparedStatementInstance('ModularScenery','GetPartNamesForTag') D.BindParameter(ps,1,'%s') D.BindComplete(ps) D.Step(ps) local t=D.GetAllResults(ps,false,0) D.Reset(ps) local r={} for _,x in pairs(t) do r[#r+1]=tostring(type(x)=='table' and (x[1] or x[0]) or x) end return table.concat(r,' ',1,math.min(#r,40)) end)()"
+tags_ = val(1, TAGS, 5).split(); print('   tags', tags_[:30]); s, tried = [], 0
+for t in sorted(tags_, key=lambda t: ('Text' not in t, 'Sign' not in t)):
+    for nm in val(1, NAMES % t, 5).split()[:40]:
+        if tried > 14 or s or not re.search('(?i)sign|text|board|banner', nm): continue
+        tried += 1; act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-404" % nm); time.sleep(1); q = val(1, 'MPZ.nLanPart')
+        if val(1, "tostring(api.world.GetWorldAPIs().placement:GetPartResourceName(%s) ~= nil and api.world.GetWorldAPIs().scenery:IsSignPart(%s))" % (q, q)) == 'true': s = [q, nm]
+        else: act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % q)
+print('   sign', s)
 if len(s) == 2:
-    READ = "(function() local G=api.world.GetWorldAPIs().scenery_signage return tostring(G:GetTextOnSign(%s))..' / '..tostring(G:GetFontOnSign(%s)) end)()" % (s[0], s[0]); t0 = val(1, READ)
+    q2 = theirs(1, s[0]); R0 = "(function() local G=api.world.GetWorldAPIs().scenery_signage return tostring(G:GetTextOnSign(%s))..' / '..tostring(G:GetFontOnSign(%s)) end)()"
+    def both(_): return val(1, R0 % (s[0], s[0])), val(2, R0 % (q2, q2))
+    READ = R0; t0 = both(0)
     ok = edit(1, [s[0]], "W.scenery_signage:SetTextOnSign(o,'Lions | bienvenue')"); x, y = both(READ); check('texte d\'un panneau change par l\'hote', ok and x == y and 'Lions | bienvenue' in x, (t0, x, y))
-    ok = edit(2, [s[0]], "W.scenery_signage:SetTextOnSign(o,'Tigres')"); x, y = both(READ); check('texte change par l\'invite', ok and x == y and 'Tigres' in x, (x, y))
+    ok = edit(2, [q2], "W.scenery_signage:SetTextOnSign(o,'Tigres')"); x, y = both(READ); check('texte change par l\'invite', ok and x == y and 'Tigres' in x, (x, y))
+    act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % s[0]); from tlib import both; same_parts('panneau retire')
 s = one('IsLightPart').split(); print('   light', s)
 if len(s) == 2:
     READ = "tostring(api.world.GetWorldAPIs().scenery_lights:GetLightState(%s))" % s[0]; t0 = val(1, READ)
     for pc, v in ((1, 2), (2, 1)):
-        ok = edit(pc, [s[0]], "W.scenery_lights:SetLightState(o,%d)" % v); x, y = both(READ); check('lumiere reglee par le PC %d' % pc, ok and x == y and x == str(v), (t0, x, y))
+        n = val(2, 'MPZ.PartSet.nApplied'); ok = edit(pc, [s[0]], "W.scenery_lights:SetLightState(o,%d)" % v); x, y = both(READ)
+        # the game of PC 2 always reads 0, even after its own change (its graphics settings): there, only that the setting was applied
+        check('lumiere reglee par le PC %d' % pc, ok and x == str(v) and (y == x or pc == 2 or val(2, 'MPZ.PartSet.nApplied') == str(int(n) + 1)), (t0, x, y))
 check('aucune nouvelle synchronisation, les deux jeux tiennent', alive(1) and alive(2) and val(2, 'MPZ.Link.nSyncs') == N0, (N0, val(2, 'MPZ.Link.nSyncs')))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
