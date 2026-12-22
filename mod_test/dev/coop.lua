@@ -375,7 +375,7 @@ end
 local function pairParts(sNames, sList, tMine)
   local tNames = {} for x in sNames:gmatch("[^;]+") do tNames[#tNames + 1] = x end
   local tById, tCell, tUsed, r, tLeft, nLost = {}, {}, {}, {}, {}, 0
-  local function cell(s, x, z) return s .. "|" .. math.floor(x * 5 + 0.5) .. "|" .. math.floor(z * 5 + 0.5) end
+  local function cell(s, x, z, dx, dz) return s .. "|" .. (math.floor(x * 5 + 0.5) + (dx or 0)) .. "|" .. (math.floor(z * 5 + 0.5) + (dz or 0)) end
   for _, p in ipairs(tMine) do
     tById[p.id] = p
     local c = cell(p.s, p.x, p.z)
@@ -392,7 +392,7 @@ local function pairParts(sNames, sList, tMine)
   for _, q in ipairs(tLeft) do
     local pBest
     for dx = -1, 1 do for dz = -1, 1 do
-      for _, p in ipairs(tCell[cell(q.s, q.x + dx / 5, q.z + dz / 5)] or {}) do if not tUsed[p.id] and near(p, q.x, q.y, q.z) then pBest = pBest or p end end
+      for _, p in ipairs(tCell[cell(q.s, q.x, q.z, dx, dz)] or {}) do if not tUsed[p.id] and near(p, q.x, q.y, q.z) then pBest = pBest or p end end
     end end
     if pBest then r[q.id] = pBest.id tUsed[pBest.id] = true else r[q.id] = false nLost = nLost + 1 end
   end
