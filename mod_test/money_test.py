@@ -45,6 +45,7 @@ if len(OFFER) == 3:
     x, y = val(1, LOANS), val(2, LOANS); check('pret pris par l\'invite : chez les deux joueurs', x == y and OFFER[0] in x, (x, y))
     a = same('pret : meme argent des deux cotes'); check('pret : l\'argent est arrive une seule fois', 0.8 * float(OFFER[1]) < int(a.split('/')[0]) - b0 < 1.2 * float(OFFER[1]), (b0, a, OFFER[1]))
     loan(1, 'SetLoanRepaymentAmount', '2'); time.sleep(3); x1 = x; x, y = val(1, LOANS), val(2, LOANS); check('remboursement change par l\'hote : chez les deux', x == y != x1, (x1, x, y))
+    lua(1, "api.world.GetWorldAPIs().money:SetCash(%d) return 1" % (int(float(OFFER[1])) * 2), 3); time.sleep(3)   # the game refuses to repay without the money
     loan(2, 'RepayLoan'); time.sleep(6)
     x, y = val(1, LOANS), val(2, LOANS); check('pret rembourse : plus chez personne', x == y == l0, (l0, x, y)); same('pret rembourse : meme argent')
 else: check('prets : une offre existe dans ce zoo', False, OFFER)

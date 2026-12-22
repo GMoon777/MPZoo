@@ -4,6 +4,7 @@
 --   "e" = entity id of a facility, habitat, exhibit... (sent as the place where it stands, see toPeer below),
 --   "a" = animal entity (sent as its GUID), "-" = no target (whole zoo),
 --   "j" = subject of a staff call (vet for an animal, mechanic for a building...): the job type, its second argument, says which,
+--   "x" = an exhibit, and its third argument is one of its animals' entity (sent as its UID),
 --   "u" = an exhibit animal's entity: sent as a call of the same function ending in UsingUID, with its UID,
 --   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
 -- The other arguments are sent as they are (numbers, booleans, strings, flat tables of those).
@@ -31,11 +32,10 @@ local tCalls = {
     SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e",
     ResetWaterCustomisationColour = "e", SetShouldSyncWalls = "e", TeleportExhibitAnimal = "e", SetExhibitAnimalNameUsingUID = "-", SetExhibitAnimalName = "u", SetExhibitAnimalUsingContraceptive = "u",
     SetExhibitAnimalUsingContraceptiveUsingUID = "-" },
-  parkzone = { SetParkZoneName_PlayerOverride = "-", SetParkZoneIcon = "-", SetZoneSpatialBounds = "-", SetParkZoneInteractableToPlayer = "-" },
   education = { SetSpeakerRadius = "e", SetEducationSourceSpecies = "e", SetEducationSourceContentTypeIndex = "e" },
-  animals = { SetName = "a", SetUsingContraceptive = "a", RequestCancelTransport = "a", SetOverpopulationLimit = "-",
-    SetOverpopulationAutomationEnabled = "-", SetOverpopulationRemovalPriority = "-", SetOverpopulationProcessingRule = "-",
-    SetOverpopulationExemption = "-", SetOverpopulationDescending = "-", SetSpeciesGenderStorageTag = "-", SetSpeciesGenderColourmorphExempt = "-" },
+  animals = { SetName = "a", SetUsingContraceptive = "a", RequestCancelTransport = "a", SetOverpopulationLimit = "e",
+    SetOverpopulationAutomationEnabled = "e", SetOverpopulationRemovalPriority = "e", SetOverpopulationProcessingRule = "e",
+    SetOverpopulationExemption = "x", SetOverpopulationDescending = "e", SetSpeciesGenderStorageTag = "e", SetSpeciesGenderColourmorphExempt = "e" },
   habitatboundary = { SetRoofStatus = "e" },
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e" },
@@ -155,7 +155,7 @@ local tSoon = {}   -- api|function|target -> { t = when it was last sent, s = th
 local function sendNow(s) M.nSent = M.nSent + 1 L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
 local function sendSoon(s, sFn)
   local sKey = sFn:sub(1, 3) == "Set" and s:match("^(SET|[^|]*|[^|]*|[^|]*)|")
-  if not sKey then sendNow(s) return end
+  if not sKey then M.Flush(true) sendNow(s) return end   -- a reset or an order after a slider: its last value goes first
   -- the arguments before the last one say which item is set: only calls about the same one replace each other
   sKey = sKey .. "|" .. (s:sub(#sKey + 2):match("^(.*)~[^~]*$") or "")
   local t, x = api.time.GetTotalTimeUnscaled(), tSoon[sKey]
@@ -196,7 +196,9 @@ for sApi, t in pairs(tCalls) do
               if sTarget == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             for i = i0, n do
-              local s = enc((select(i, ...)))
+              local v = (select(i, ...))
+              if sKind == "x" and i == 3 then v = W.exhibits:ExhibitAnimalEntityIDToUID(v) end
+              local s = enc(v)
               if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
               a[#a + 1] = s
             end
@@ -233,7 +235,7 @@ MPZ.Coop.H.SET = function(a)
     local x = animalByGuid(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sTarget) end
     n = 1 t[1] = x
-  elseif sKind == "e" then
+  elseif sKind == "e" or sKind == "x" then
     local x = fromPeer(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|no object at " .. tostring(sTarget) end
     n = 1 t[1] = x
@@ -260,13 +262,14 @@ MPZ.Coop.H.SET = function(a)
     n = 1 t[1] = x
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
-  if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" then   -- an animal that is no longer here must not reach the game
-    local sUid, bHere = t[sFn == "TeleportExhibitAnimal" and 2 or 1], false
+  if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" or sKind == "x" then   -- an animal that is no longer here must not reach the game
+    local sUid, bHere = t[sKind == "x" and 3 or sFn == "TeleportExhibitAnimal" and 2 or 1], false
     for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
       for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if tostring(g) == tostring(sUid) then bHere = true end end
     end
     if not bHere then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sUid) end
   end
+  if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
   -- two players who take the same loan at once: it was taken here already
   if sFn == "TakeLoanOffer" and loanId(t[1]) then return "REFUSED|SET|" .. sFn .. "|already running" end

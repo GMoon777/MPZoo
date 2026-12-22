@@ -18,12 +18,14 @@ local function show(v) if type(v) == 'vector3' then return string.format('(%g,%g
 local function log(s, obj, ...) assert(rawtype(obj) == 'table' and obj.id, 'called without an edit object: the game would crash') local a = {} for i = 1, select('#', ...) do a[i] = show((select(i, ...))) end CALLS[#CALLS + 1] = obj.id - nOff .. ' ' .. s .. '(' .. table.concat(a, ', ') .. ')' end
 local OM = {} OM.__index = OM
 OM.SetColour = function(self, tag, v) log('SetColour', self, tag, v) end
+OM.GetPlacementPartID = function(self) return self.id end
 OM.ResetCustomisation = function(self, tag) log('Reset', self, tag) end
 function newObj(id) return setmetatable({ id = nOff + id }, OM) end
 local function api_(name, ...) local t = {} for _, f in ipairs({ ... }) do t[f] = function(_, obj, ...) log(f, obj, ...) end end return t end
 W = { scenery_signage = api_('s', 'SetTextOnSign', 'SetFontOnSign', 'SetAnimalMemorialName'), scenery_lights = api_('l', 'SetLightState'), facilities = api_('f', 'SetPerkOnStaffBuildingMoveObject'),
   scenery = api_('sc', 'SetPartSwapperSelectedPrefab'), scenery_guests = api_('g', 'SetUseSeatingOnly', 'AddSeatingArea', 'RemoveSeatingArea', 'SetAdvertTargetData', 'SetVistaPointFocusEntityID', 'SetVistaPointFocusSceneryPart') }
 W.scenery_guests.AdvertTarget_Shop, W.scenery_guests.AdvertTarget_Habitat, W.scenery_guests.AdvertTarget_Exhibit = 1, 2, 3
+W.scenery.IsSignPart = function(_, id) return id == nOff + 50 end W.scenery.IsLightPart = function() return false end W.scenery_signage.GetTextOnSign = function() return 'Singes' end W.scenery_signage.GetFontOnSign = function() return 'Arial' end
 W.scenery.CreateBuildingPartSet = function() return { Add = function(self, id) self.id = id end } end
 W.scenery_flexicolour = { GetFlexiColourForPartSet = function(_, set) assert(set.id == nOff + 50) return { Wood = { { vColour = vec(1, 0.5, 0) } }, Cloth = { { bIsPattern = true, vColour = vec(1, 1, 1) } } } end }
 api = { world = { GetWorldAPIs = function() return W end } }
@@ -57,11 +59,11 @@ A.execute('P = start(7) P.obj:SetColour("Wood", vec(1, 0.25, 0)) P.obj:SetColour
 check('couleurs : la derniere de chaque sorte, une seule fois', b == '7 SetColour(Wood, (0,0.5,1)); 7 Reset(Metal)', b)
 A.execute('P, Q = start(7), start(8) local comp = newObj(0) MPZ.PartSet.Hook(comp) MPZ.PartSet.Joined(comp, { P.obj, Q.obj }) comp:SetColour("Wood", vec(1, 1, 1))'); A.globals().calls()
 check('plusieurs pieces recolorees ensemble : chacune recoit la couleur', send('P')[1] == '7 SetColour(Wood, (1,1,1))' and send('Q', 8)[1] == '8 SetColour(Wood, (1,1,1))')
-A.execute('P = start(9, off + 50)'); check('copie d\'une piece : garde sa couleur, pas ses motifs', send('P', 9)[1] == '9 SetColour(Wood, (1,0.5,0))')
+A.execute('P = start(9, off + 50)'); b = send('P', 9)[1]; check('copie d\'un panneau du zoo : couleur, texte et police', b == '9 SetTextOnSign(Singes); 9 SetFontOnSign(Arial); 9 SetColour(Wood, (1,0.5,0))', b)
 A.execute('P = start(7) W.scenery_lights:SetLightState(P.obj, 2) W.facilities:SetPerkOnStaffBuildingMoveObject(P.obj, 3) W.scenery:SetPartSwapperSelectedPrefab(P.obj, "Front", "A") W.scenery:SetPartSwapperSelectedPrefab(P.obj, "Back", "B") W.scenery:SetPartSwapperSelectedPrefab(P.obj, "Front", "C")'); a, b, s = send()
 check('lumiere, avantage, facades : la derniere de chaque', b == '7 SetLightState(2); 7 SetPerkOnStaffBuildingMoveObject(3); 7 SetPartSwapperSelectedPrefab(Back, B); 7 SetPartSwapperSelectedPrefab(Front, C)', b)
-A.execute('P = start(7) W.scenery_guests:RemoveSeatingArea(P.obj, 1) W.scenery_guests:AddSeatingArea(P.obj, off + 20) W.scenery_guests:AddSeatingArea(P.obj, off + 21) W.scenery_guests:SetUseSeatingOnly(P.obj, true) W.scenery_guests:SetVistaPointFocusEntityID(P.obj, off + 60)'); a, b, s = send()
-check('sieges et point de vue : numeros de l\'autre jeu', b == '7 RemoveSeatingArea(1); 7 AddSeatingArea(5020); 7 AddSeatingArea(5021); 7 SetUseSeatingOnly(true); 7 SetVistaPointFocusEntityID(5060)', (b, s))
+A.execute('P = start(7) W.scenery_guests:RemoveSeatingArea(P.obj, off + 19) W.scenery_guests:AddSeatingArea(P.obj, off + 20) W.scenery_guests:AddSeatingArea(P.obj, off + 21) W.scenery_guests:SetUseSeatingOnly(P.obj, true) W.scenery_guests:SetVistaPointFocusEntityID(P.obj, off + 60)'); a, b, s = send()
+check('sieges et point de vue : numeros de l\'autre jeu', b == '7 RemoveSeatingArea(5019); 7 AddSeatingArea(5020); 7 AddSeatingArea(5021); 7 SetUseSeatingOnly(true); 7 SetVistaPointFocusEntityID(5060)', (b, s))
 A.execute('P = start(7) W.scenery_guests:SetAdvertTargetData(P.obj, { { nTargetType = 1, nTargetID = off + 30 }, { nTargetType = 2, nTargetID = off + 61 }, { nTargetType = 3, nTargetID = off + 31 } })'); a, b, s = send()
 check('cibles d\'un panneau publicitaire', b == '7 SetAdvertTargetData({1={nTargetID=5030,nTargetType=1},2={nTargetID=5061,nTargetType=2},3={nTargetID=5031,nTargetType=3}})', b)
 A.execute('P = start(7) W.scenery_guests:AddSeatingArea(P.obj, off + 500) W.scenery_signage:SetFontOnSign(P.obj, "X")'); a, b, s = send(); check('piece visee absente chez l\'autre : ce reglage seul est laisse', b == '7 SetFontOnSign(X)', b)
@@ -70,6 +72,7 @@ check('fonction hors de la liste : jamais appelee', b.count('(') == 1 and 'SetLi
 for junk in ('t9:', 'zzz', 't1:i1;s5:ab'):
     B.globals().SETS = junk; r = B.eval('select(2, pcall(MPZ.PartSet.Apply, newObj(7), "", SETS))')
 check('message abime : rien n\'est appele', B.globals().calls() == '')
+B.execute('W.scenery_flexicolour.GetFlexiColourForPartSet = function() return {} end P = start(12, off + 7)'); b = B.eval('MPZ.PartSet.Text(P, pid)'); check('copie d\'une piece reglee par un autre joueur : garde ses reglages', 'SetLightState' in b and 'SetPartSwapperSelectedPrefab' in b, b)
 A.execute('W.scenery_signage:SetTextOnSign(newObj(3), "autre") P = start(7)'); check('objet inconnu du mod : ignore', send()[2] == '')
 A.execute('MPZ.PartSet.Uninstall() P.obj:SetColour("Wood", vec(0, 0, 0))'); check('session finie : plus rien n\'est releve', A.eval('P.tSets') is None)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

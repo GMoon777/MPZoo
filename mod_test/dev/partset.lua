@@ -23,7 +23,7 @@ local tApi = {
   scenery_exhibits = { SetSpawnerPoseName = {} },
   scenery = { SetPartSwapperSelectedPrefab = { bKey = true } },
   facilities = { SetPerkOnStaffBuildingMoveObject = {} },
-  scenery_guests = { SetUseSeatingOnly = {}, AddSeatingArea = { sKind = "p", bList = true }, RemoveSeatingArea = { bList = true }, SetAdvertTargetData = { sKind = "t" },
+  scenery_guests = { SetUseSeatingOnly = {}, AddSeatingArea = { sKind = "p", bList = true }, RemoveSeatingArea = { sKind = "p", bList = true }, SetAdvertTargetData = { sKind = "t" },
     SetVistaPointFocusEntityID = { sKind = "e" }, SetVistaPointFocusSceneryPart = { sKind = "p" }, RemoveVistaPointFocusSceneryPart = {} },
 }
 local function remember(p, sKey, v, bList)
@@ -106,7 +106,23 @@ local function flexi(nPart)
   if not ok then return nil, err end
   return t
 end
+local tById = {}   -- the last settings of each part changed in this session, whoever changed it
+M.Keep = function(id, tSets)
+  if type(id) ~= "number" or not tSets then return end
+  local q = { tSets = tById[id] or {} }
+  for _, x in ipairs(tSets) do remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil) end
+  tById[id] = q.tSets
+end
 M.FromCopy = function(p, nPart)
+  pcall(function()   -- a sign or a light of the loaded zoo
+    local S, G = W.scenery, W.scenery_signage
+    if S:IsSignPart(nPart) then
+      remember(p, "scenery_signage:SetTextOnSign", { "scenery_signage", "SetTextOnSign", 1, { G:GetTextOnSign(nPart) } })
+      remember(p, "scenery_signage:SetFontOnSign", { "scenery_signage", "SetFontOnSign", 1, { G:GetFontOnSign(nPart) } })
+    end
+    if S:IsLightPart(nPart) then remember(p, "scenery_lights:SetLightState", { "scenery_lights", "SetLightState", 1, { W.scenery_lights:GetLightState(nPart) } }) end
+  end)
+  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   local t, err = flexi(nPart)
   if not t then if not M.bSaidCopy then M.bSaidCopy = true L("colours of a copied part not read: " .. tostring(err)) end return end
   for sTag, tUses in pairs(t) do
@@ -116,6 +132,7 @@ end
 -- what goes at the end of the part's message ("" when it has no setting); pid marks the part ids for each peer
 M.Text = function(p, pid)
   if not p.tSets or #p.tSets == 0 then return "" end
+  pcall(function() M.Keep(p.obj:GetPlacementPartID(), p.tSets) end)
   local tIds, t = {}, {}
   local function ref(x) if type(x) == "table" and type(x.p) == "number" then tIds[#tIds + 1] = pid(x.p) return { r = #tIds } end return x end
   for i, x in ipairs(p.tSets) do
@@ -169,6 +186,14 @@ M.Apply = function(obj, sIds, sSets)
     if not ok then L("apply error " .. tostring(v[2]) .. " " .. tostring(err)) end
   end
   M.nApplied = M.nApplied + n
+  pcall(function()   -- kept for a copy made here later, with this game's ids
+    local r = {}
+    for _, v in ipairs(t) do
+      if v[1] == "SetColour" or v[1] == "ResetCustomisation" then r[#r + 1] = { sKey = "colour:" .. tostring(v[2]), v = v }
+      elseif tApi[v[1]] and tApi[v[1]][v[2]] and not tApi[v[1]][v[2]].sKind then r[#r + 1] = { sKey = v[1] .. ":" .. v[2] .. (tApi[v[1]][v[2]].bKey and ":" .. tostring(v[4] and v[4][1]) or ""), v = v } end
+    end
+    M.Keep(obj:GetPlacementPartID(), r)
+  end)
   return n
 end
 M.Uninstall = function()

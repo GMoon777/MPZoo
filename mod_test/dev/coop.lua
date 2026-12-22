@@ -234,7 +234,7 @@ MPZ.CoopSer = { ser = ser, deser = deser }
 local okPS, rPS = pcall(dofile, MPZ.sBase .. "partset.lua")   -- the settings of a part (colours, text...)
 L("partset.lua -> " .. tostring(okPS) .. " " .. tostring(rPS))
 if not okPS then MPZ.PartSet = nil end
-local function partText(p) if not MPZ.PartSet then return "" end local ok, s = pcall(MPZ.PartSet.Text, p, function(id) return "\1" .. tostring(id) .. "\2" end) if not ok then L("settings not sent: " .. tostring(s)) return "" end return s end
+local function partText(p) if not MPZ.PartSet then return "" end local ok, s = pcall(MPZ.PartSet.Text, p, function(id) return "\3" .. tostring(id) .. "\4" end) if not ok then L("settings not sent: " .. tostring(s)) return "" end return s end
 -- shape / free-drawn paths: volumes:CreateMoveObjectForVolumeOutline(composite, hierarchy, tOutline, nClip, nGrounded, bSticks)
 do
   local prev = vol.CreateMoveObjectForVolumeOutline
@@ -378,7 +378,8 @@ local function out(s, nExcept)
   for _, k in ipairs(peers()) do
     if k ~= nExcept then
       local bMissing = false
-      local sK = s:gsub("\1(%d+)\2", function(id) local t = theirId(k, id) if not t then bMissing = true return "?" end return tostring(t) end)
+      -- \3id\4: a part a setting refers to; unknown there, the setting alone is dropped (partset.lua)
+      local sK = s:gsub("\3(%d+)\4", function(id) return tostring(theirId(k, id) or 0) end):gsub("\1(%d+)\2", function(id) local t = theirId(k, id) if not t then bMissing = true return "?" end return tostring(t) end)
       if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80))
       else L("send to " .. k .. " " .. sK .. " -> " .. tostring(N.send_to(k, sK))) end
     end
@@ -993,7 +994,7 @@ local function forward(a, res, nFromK)
   -- the rest of a PLACE or MOVE: the part ids its settings name (field n) are this game's, marked again for each guest
   local function withIds(i, n)
     if not a[n + 1] then return sRest(i) end
-    local t = {} for s in a[n]:gmatch("%d+") do t[#t + 1] = pid(s) end
+    local t = {} for s in a[n]:gmatch("%d+") do t[#t + 1] = "\3" .. s .. "\4" end
     return table.concat(a, "|", i, n - 1) .. "|" .. table.concat(t, ",") .. "|" .. table.concat(a, "|", n + 1)
   end
   if c == "PLACE" then

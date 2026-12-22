@@ -37,7 +37,7 @@ end
 local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
     RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
-    ClaimBoxing = "e", ReleaseBoxing = "e", BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e" },
+    BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e" },
   exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g" },
 }
 local tWatch = { animals = { "RemoveAnimal" }, exhibits = {} }
@@ -111,6 +111,11 @@ MPZ.Coop.H.ANIMAL = function(a)
   end
   local t, n = {}, 0
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  -- boxing and carrying are reserved first, as the game's own screens do; two players on the same animal: the second is refused
+  if sFn == "BoxAnimal" or sFn == "UnboxAnimal" or sKind == "et" or sFn == "AttemptRequestToTransportAnimalToPosition" then
+    local okC, bMine = pcall(A.ClaimBoxing, A, x)
+    if (sFn == "BoxAnimal" or sFn == "UnboxAnimal") and not (okC and bMine) then return "REFUSED|ANIMAL|" .. sFn .. "|taken by another player" end
+  end
   bApply = true
   local ok, r = pcall(prev, tApi[sApi], x, table.unpack(t, 1, n))
   bApply = false

@@ -1,16 +1,12 @@
--- Marketing campaigns and zoo challenges.
+-- Marketing campaigns and wild territories.
 --   MARKET|START|animal guid|campaign|tier|slot   MARKET|CANCEL|id   MARKET|DONE|id   MARKET|TIER|id|tier   MARKET|RENEW|id|0/1
 -- A campaign's id holds the GUID of its animal: the same in every game.
---   CHAL|LIST|text     host: its challenges (index, type, complete, the data the game saves), when they change and every 30 s
---   CHAL|CLAIM|index   a guest took the reward of a challenge or gave it up: the host does it, its cash comes back to all
--- Only the host's game makes challenges and decides that one failed; the guest's shows them and follows their progress.
+-- The zoo challenges need nothing: this version of the game ships with none (Components.ChallengeManager has empty lists).
 if MPZ.GameSync and MPZ.GameSync.Uninstall then pcall(MPZ.GameSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
 local M = { tPrev = {}, nSent = 0, nRecv = 0 }
 MPZ.GameSync = M
-MPZ.nGameGen = (MPZ.nGameGen or 0) + 1
-local nGen = MPZ.nGameGen
 local bApply = false
 local function L(s) MPZ.log("GAME " .. tostring(s)) end
 local function send(s) M.nSent = M.nSent + 1 L("send " .. s:sub(1, 160) .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
@@ -84,113 +80,20 @@ for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory" }) do
   if type(prev) == "function" then
     tWild[sFn] = prev
     rawset(W.wildterritory, sFn, function(self, ...)
-      if MPZ.Link and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "wild territory (" .. sFn .. ")") end
+      local K = MPZ.Link
+      local sWho = K and K.ArrivalsTaken and K.ArrivalsTaken()
+      if sWho then
+        if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sWho .. " fait venir des animaux en ce moment : réessayez dans une minute ou deux.", sWho .. " is bringing animals right now: try again in a minute or two.", true) end
+        return
+      end
+      if K and K.ShareZoo then pcall(K.ShareZoo, "wild territory (" .. sFn .. ")") end
       return prev(self, ...)
     end)
   end
 end
----------------------------------------------------------------- challenges
-local CM
-do local ok, m = pcall(require, "Components.ChallengeManager") if ok and type(m) == "table" then CM = m else L("no challenge manager: " .. tostring(m)) end end
-local cm                  -- the zoo's own manager, seen at its first Advance
-local tGone = {}          -- guest: challenges the player closed here, until the host's list no longer has them
-local tMine = {}          -- guest: the host's challenges shown here
-if CM then
-  for _, k in ipairs({ "Advance", "GenerateChallenge", "_AwardOrDiscardChallenge" }) do M.tPrev["CM:" .. k] = CM[k] end
-  rawset(CM, "Advance", function(self, ...) cm = self return M.tPrev["CM:Advance"](self, ...) end)
-  if MPZ.sCoopPeer then
-    rawset(CM, "GenerateChallenge", function() end)
-    -- called here when a challenge fails in this game: the host decides that. The panel's buttons keep the game's own function
-    -- (it took it when the zoo was loaded), so a click still closes the challenge here, and Watch() tells the host.
-    rawset(CM, "_AwardOrDiscardChallenge", function() end)
-  end
-end
-local function list()
-  local t = {}
-  for n, o in pairs(cm.tChallenges or {}) do t[#t + 1] = { n = n, s = o._NAME, c = o:IsComplete() and true or false, d = o:GetSave() } end
-  table.sort(t, function(x, y) return x.n < y.n end)
-  return t
-end
-local function shape(t) local r = {} for i, x in ipairs(t) do r[i] = x.n .. x.s .. tostring(x.c) end return table.concat(r, ";") end
-M.Challenges = function() if not cm then return "not seen yet" end return shape(list()) end
-local function show(x, tSave)
-  local oType = (cm.tChallengeTypes or {})[x.s]
-  if not oType or type(tSave) ~= "table" then return false end
-  local o = oType:new()
-  o:Init(cm.tWorldAPIs, cm.tWorldEnvironment, tSave)
-  cm.nNextChallengeID = x.n
-  cm:_AddChallenge(o)
-  return true
-end
-local function hide(n) local o = cm.tChallenges[n] cm:_RemoveChallenge(n) if o then pcall(o.Shutdown, o) end end
-MPZ.Coop.H.CHAL = function(a)
-  M.nRecv = M.nRecv + 1
-  if a[2] == "CLAIM" and not MPZ.sCoopPeer then
-    local n = tonumber(a[3])
-    if not cm or not n or not cm.tChallenges[n] then return "OK|CHAL|over already" end
-    M.tPrev["CM:_AwardOrDiscardChallenge"](cm, n)
-    pcall(cm._UpdateChallengesUI, cm)
-    M.sLast = nil   -- the new list goes out at once
-    return "OK|CHAL|CLAIM"
-  elseif a[2] == "LIST" and MPZ.sCoopPeer then
-    if not cm or not cm.bEnabled or cm.tChallengeCoolDownTimers == nil then return "OK|CHAL|not here" end
-    M.Watch()
-    local ok, t = pcall(MPZ.CoopSer.deser, table.concat(a, "|", 3), 1)
-    if not ok or type(t) ~= "table" then return "REFUSED|CHAL|text" end
-    local tHost, bChanged = {}, false
-    for _, x in ipairs(t) do if type(x) == "table" and math.type(x.n) == "integer" and type(x.s) == "string" then tHost[x.n] = x end end
-    for n in pairs(tGone) do if not tHost[n] then tGone[n] = nil end end
-    local tHere = {}
-    for n in pairs(cm.tChallenges) do tHere[#tHere + 1] = n end
-    for _, n in ipairs(tHere) do
-      local x, o = tHost[n], cm.tChallenges[n]
-      if not x or x.s ~= o._NAME or x.c ~= (o:IsComplete() and true or false) then hide(n) bChanged = true end
-    end
-    for _, x in ipairs(t) do
-      if tHost[x.n] and not cm.tChallenges[x.n] and not tGone[x.n] then
-        local okS, r = pcall(show, x, x.d)
-        if not okS then L("challenge " .. tostring(x.s) .. " not shown: " .. tostring(r)) end
-        bChanged = true
-      end
-    end
-    tMine = {}
-    for n in pairs(cm.tChallenges) do tMine[n] = true end
-    if bChanged then pcall(cm._UpdateChallengesUI, cm) end
-    return "OK|CHAL"
-  end
-  return "REFUSED|CHAL|" .. tostring(a[2])
-end
--- guest: a challenge that is no longer shown here was closed by this player (reward or discard)
-M.Watch = function()
-  if not cm or not cm.tChallenges then return end
-  for n in pairs(tMine) do if not cm.tChallenges[n] then tMine[n] = nil tGone[n] = true send("CHAL|CLAIM|" .. n) end end
-end
-MPZ.tTasks = MPZ.tTasks or {}
-MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-  local tNext, tFull = 0, 0
-  while MPZ.nGameGen == nGen do
-    local t = api.time.GetTotalTimeUnscaled()
-    if t >= tNext and cm and cm.bEnabled and not MPZ.bFrozen then
-      tNext = t + 1
-      local ok, err = pcall(function()
-        if MPZ.sCoopPeer then M.Watch()
-        else
-          local l = list()
-          local s = shape(l)
-          if s ~= M.sLast or t >= tFull then M.sLast, tFull = s, t + 30 MPZ.Coop.N.send("CHAL|LIST|" .. MPZ.CoopSer.ser(l)) end
-        end
-      end)
-      if not ok and M.sErr ~= err then M.sErr = err L("challenge error " .. tostring(err)) end
-    end
-    if api.task.YieldFrame() then return end
-  end
-end)
 M.Uninstall = function()
-  MPZ.nGameGen = MPZ.nGameGen + 1
-  for k, p in pairs(M.tPrev) do
-    if type(p) == "table" then rawset(mk, k, p.raw) else rawset(CM, k:sub(4), p) end
-  end
+  for k, p in pairs(M.tPrev) do rawset(mk, k, p.raw) end
   for k, p in pairs(tWild) do rawset(W.wildterritory, k, p) end
-  MPZ.Coop.H.MARKET, MPZ.Coop.H.CHAL = nil, nil
+  MPZ.Coop.H.MARKET = nil
 end
-return "gamesync ready, marketing=" .. tostring(mk ~= nil) .. " challenges=" .. tostring(CM ~= nil)
+return "gamesync ready, marketing=" .. tostring(mk ~= nil)

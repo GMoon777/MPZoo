@@ -204,6 +204,7 @@ local function sayWait(bDone)
   end
 end
 local function syncOver(sWhy)
+  M.bOwed = nil
   M.tWait = nil
   M.sState = "idle" M.bHostSyncing = false
   L("synchronisation over: " .. tostring(sWhy))
@@ -317,6 +318,7 @@ local function onFrame(s, k)
     if MPZ.Lobby and MPZ.Lobby.Full and MPZ.Lobby.Full() then refuse("full", "a guest found the game full") return end
     M.tPeers[k] = M.tPeers[k] or {}
     M.tPeers[k].bHello = true
+    if M.tToldBring then M.tToldBring[k] = "?" end   -- whatever it knew before
     N.admit(k, 1)
     updateUp()
     -- the size of the game's executable stands for the game's version: a zoo saved by one version may not load in another
@@ -430,6 +432,7 @@ M.WatchArrivalWait = function()
   L("new animals: the zoo goes to the others (" .. sWhy .. ")")
   if M.sRole == "host" then
     announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
+    M.nBroughtBy = 0 M.bOwed = true
     M.bWantSync = true
   else
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
@@ -471,9 +474,18 @@ end
 M.OnHandoff = function(a, k)
   local c = a[2]
   if M.sRole == "host" then
-    if c == "PLACING" then M.tPlacing = M.tPlacing or {} M.tPlacing[k] = now()
+    if c == "PLACING" then
+      local kNow = M.Bringing()
+      if kNow == nil or kNow == k then M.tPlacing = { [k] = now() }
+      else sendTo(k, "HANDOFF|DENY|" .. M.BringerName(kNow)) end   -- both clicked at the same moment
     elseif c == "ASK" then
-      if M.sState ~= "idle" or M.co or M.tWait or M.bInHub or not MPZ.bSession then sendTo(k, "HANDOFF|WAIT") return end
+      -- another player's animals are on their way to everybody, or this one's: that zoo first. A zoo handed over now would erase them
+      local kNow = M.Bringing()
+      if kNow ~= nil and kNow ~= k then sendTo(k, "HANDOFF|ABORT|" .. M.BringerName(kNow) .. " was first") return end
+      if M.sState ~= "idle" or M.co or M.tWait or M.bInHub or not MPZ.bSession or M.bOwed then
+        M.tPlacing = { [k] = now() }   -- it still waits: its turn does not run out meanwhile
+        sendTo(k, "HANDOFF|WAIT") return
+      end
       M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
       if M.tPlacing then M.tPlacing[k] = nil end
       M.bHostSyncing = true
@@ -484,7 +496,11 @@ M.OnHandoff = function(a, k)
     elseif c == "FAILED" and M.nHandoffFrom == k then M.HandoffAbort("the guest: " .. tostring(a[3]))
     end
   else
-    if c == "BUSY" then M.sBringing = (a[3] or "") ~= "" and a[3] or nil
+    if c == "DENY" then
+      M.sBringing = a[3]
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, tostring(a[3]) .. " a fait venir des animaux au même moment : les vôtres ne pourront pas être partagés cette fois.",
+        tostring(a[3]) .. " brought animals at the same moment: yours cannot be shared this time.", true) end
+    elseif c == "BUSY" then M.sBringing = (a[3] or "") ~= "" and a[3] or nil
     elseif c == "GO" then M.coH = coroutine.create(handoffSend)
     elseif c == "WAIT" then M.tHandoffRetry = now() + 5
     elseif c == "ABORT" then M.sHandoff = nil L("the host gave up the handoff: " .. tostring(a[3]))
@@ -498,12 +514,14 @@ local function peerName(k) return MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.t
 local function myName() return MPZ.Lobby and MPZ.Lobby.Name and MPZ.Lobby.Name() or "host" end
 -- host: the slot of the player concerned (0: the host itself), nil when nobody is
 local function bringing()
-  if M.nHandoffFrom then return M.nHandoffFrom end
+  if M.nHandoffFrom and M.tPeers[M.nHandoffFrom] then return M.nHandoffFrom end
   for k, t0 in global.pairs(M.tPlacing or {}) do if M.tPeers[k] and now() - t0 < 330 then return k end end
-  if M.tArrivalWait or (M.tHostBring and now() - M.tHostBring < 330) then return 0 end
-  if M.nBroughtBy and (M.bWantSync or M.co or M.tWait or M.sState ~= "idle") then return M.nBroughtBy end   -- its zoo is on its way to the others
+  if M.tArrivalWait or M.tShareAt or (M.tHostBring and now() - M.tHostBring < 330) then return 0 end
+  if M.nBroughtBy and (M.bOwed or M.co or M.tWait or M.sState ~= "idle") then return M.nBroughtBy end   -- its zoo is on its way to the others
   return nil
 end
+M.Bringing = bringing
+M.BringerName = function(k) return ((k == 0 and myName() or peerName(k)):gsub("[|%c]", " ")) end
 M.ArrivalsTaken = function()
   if M.sRole == "guest" then return M.bUp and M.sBringing or nil end
   if M.sRole ~= "host" then return nil end
@@ -573,6 +591,7 @@ local function peerLost(k)
     if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false) end
   elseif bWasUp then
     M.bAsked = false
+    M.sBringing = nil   -- told again after the next HELLO
     if M.sState ~= "idle" and M.sState ~= "loading" then M.sState = "idle" M.bHold = false end
   end
 end
@@ -608,7 +627,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.bPeerHello = false
   M.sLastError = nil
   M.tPeers, M.tWait = {}, nil
-  M.tShareAt = nil
+  M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -665,7 +684,7 @@ M.Tick = function()
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
     M.tShareAt = nil
-    if M.sRole == "host" then M.bWantSync = true else M.bHandoffPending = true end
+    if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true else M.bHandoffPending = true end
   end
   if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending = false
@@ -683,8 +702,9 @@ M.Tick = function()
       local src = M.nHandoffFrom
       M.nHandoffFrom, M.tHandoffStart = nil, nil
       if src and M.tPeers[src] then sendTo(src, "RESYNC|REBASE") end
+      M.nBroughtBy = src M.bOwed = #M.Guests() > 1   -- the others must get this zoo before any other one is taken
       M.nSyncExclude = src M.bWantSync = true M.nSyncs = M.nSyncs + 1
-    elseif t - M.tLoadStart > 300 then L("handoff load timeout") M.sState = "idle" M.bHostSyncing = false M.ResumeAfterSync() end
+    elseif t - M.tLoadStart > 300 then M.HandoffAbort("the zoo did not load in 5 minutes") M.sState = "idle" M.bHostSyncing = false end
   elseif M.sState == "loading" then
     if bStable then
       local okF, bFailed = pcall(function() return lsm():GetLastLoadFailed() end)
