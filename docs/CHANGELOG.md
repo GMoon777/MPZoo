@@ -2,7 +2,9 @@
 
 ## 0.5.1 (in progress)
 
-- **An animal that escapes in the host's zoo escapes in every zoo.** It stayed in its habitat in the other games.
+- **An animal that escapes in the host's zoo escapes in every zoo**, runs where the host's runs, is caught when the host's is caught
+  and goes home when the host's does. It stayed in its habitat in the other games. When a game cannot follow (its own keepers hold
+  the box, the animal finds no way out), it loads the host's zoo again after a minute.
 - **The wear of the barriers is the host's everywhere**, repairs included: each game wore its own.
 - Exhibits: opening, species and the temperature linked to the air are shared. Names of the park's zones too.
 - Rides: names of the stations and loading rules. Exhibit animals that are sold. (Written, not tried in the game yet.)

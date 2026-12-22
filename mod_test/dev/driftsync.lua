@@ -179,20 +179,22 @@ M.HostOut = function(sOut, sIn)
       local bOut, bBox = A:IsEscaped(id), A:IsAnimalBoxed(id)
       local sDo
       if tNew[g] == "b" then sDo = not bBox and "BoxAnimal" or nil
-      elseif tNew[g] == "o" then sDo = bBox and "UnboxAnimal" or nil
+      elseif tNew[g] == "o" then sDo = bBox and "UnboxAnimal" or not bOut and "wait" or nil   -- still inside here: anim.lua walks it out
       elseif bOut and (sIn or ""):find(g, 1, true) then sDo = bBox and "RequestTransportToAssignedHabitat" or "BoxAnimal" end
       local e = M.tSince[g]
+      local nLimit = sDo == "RequestTransportToAssignedHabitat" and 240 or 60   -- the way home takes the keepers a while
       if not sDo then M.tSince[g] = nil
-      elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t = now + M.nWait }
-      elseif now >= e.t and (e.n or 0) >= 2 then
-        -- the game would not do it (a box its own keepers hold, seen on 22/12/2026): the host's zoo puts it right, twice per ten minutes at most
+      elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t0 = now, t = now + M.nWait }
+      elseif now - e.t0 >= nLimit then
+        -- the game would not do it (a box its own keepers hold, a way out it does not find: seen on 22/12/2026): the host's zoo puts it
+        -- right, twice per ten minutes at most
         M.tSince[g] = nil
         local t = {}
         for _, x in ipairs(M.tOutAsk or {}) do if now - x < 600 then t[#t + 1] = x end end
         M.tOutAsk = t
         if #t < 2 and M.bAuto then t[#t + 1] = now M.sLast = "animals: " .. g:sub(1, 8) .. " is not as in the host's zoo (" .. sDo .. ")" ask(M.sLast) end
-      elseif now >= e.t then
-        e.t, e.n = now + 20, (e.n or 0) + 1
+      elseif now >= e.t and sDo ~= "wait" then
+        e.t = now + (sDo == "RequestTransportToAssignedHabitat" and 90 or 20)
         local bMine = true
         if sDo ~= "RequestTransportToAssignedHabitat" then bMine = A:ClaimBoxing(id) end
         local ok, x = false, "taken"

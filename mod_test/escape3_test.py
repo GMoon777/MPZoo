@@ -22,7 +22,7 @@ t = time.time()
 while time.time() - t < 600 and not free(st(1)): time.sleep(4)
 g = (free(st(1)) or [''])[0]
 if not check('un animal s\'echappe chez l\'hote', g, '%s en %.0f s' % (g[:8], time.time() - t)): sys.exit(1)
-until('il est aussi dehors chez l\'invite', lambda a, b: a.get(g, '')[:2] == 'E-' and b.get(g, '')[:2] == 'E-', 90)
+until('il est aussi dehors chez l\'invite', lambda a, b: a.get(g, '')[:2] == 'E-' and b.get(g, '')[:2] == 'E-', 170)
 # the guest's keepers catch their copy while the host's runs on
 print('   mise en caisse chez l\'invite seul :', lua(2, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
 until('la copie de l\'invite est bien mise en caisse', lambda a, b: b.get(g, '')[1:2] == 'B', 30)
