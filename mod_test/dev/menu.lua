@@ -193,6 +193,17 @@ M.Card = function()
   if M.bJs or M.bOff or (M.nJsTries or 0) >= 20 then return end
   -- only once the main menu is there: its page runs, so the interface's JavaScript engine is initialised
   if not M.hudHooked or M.nHookTick == nil or M.nTick - M.nHookTick < 120 then return end
+  -- never while the game changes world (a zoo being loaded or left): the interface was handed its script during a loading
+  -- screen once, and the game crashed at that moment (PC 2, 22/12/2026). The game must have been quiet for 60 turns.
+  local okQ, bQuiet = pcall(function()
+    local sW = tostring(api.world.GetActive())
+    if api.game.IsInWorldSwitch and api.game.IsInWorldSwitch() then return false end
+    if sW ~= "sandbox" and not sW:find("startscreen", 1, true) then return false end
+    return not api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager"):HasPendingParkLoad()
+  end)
+  if not (okQ and bQuiet) then M.nQuietFrom = nil return end
+  M.nQuietFrom = M.nQuietFrom or M.nTick
+  if M.nTick - M.nQuietFrom < 60 then return end
   local N = MPZ.N
   if not (N and N.js_init and N.js_set and N.js_push) then M.nJsTries = 20 return end
   M.nJsTries = (M.nJsTries or 0) + 1

@@ -64,7 +64,12 @@ check('script de la fenetre : aucun texte du joueur mis en HTML', 'innerHTML' no
 L.execute('SET = nil MPZ.sBase = "%s/" MPZ.N.js_push = function() end MPZ.N.js_init = function() INIT = (INIT or 0) + 1 return 2 end MPZ.N.js_set = function(k, s) SET = k SETS = s return 1 end MPZ.Menu.nTick = 500 MPZ.Menu.Card()'
           % os.path.join(HERE, 'dev').replace('\\', '/'))
 check('fenetre : rien tant que le menu principal n\'est pas la', L.eval('INIT') is None and L.eval('SET') is None)
-L.execute('MPZ.Menu.hudHooked = HUD MPZ.Menu.nHookTick = 100 MPZ.Menu.Card() MPZ.Menu.Card()')
+L.execute('''WORLD, SWITCH = "loadingscreen", true
+api.world = { GetActive = function() return WORLD end } api.game = { IsInWorldSwitch = function() return SWITCH end, GetEnvironment = function() return { RequireInterface = function() return { HasPendingParkLoad = function() return false end } end } end }
+MPZ.Menu.hudHooked = HUD MPZ.Menu.nHookTick = 100 MPZ.Menu.Card() MPZ.Menu.nTick = 700 MPZ.Menu.Card()''')
+check('fenetre : rien pendant un ecran de chargement', L.eval('INIT') is None and L.eval('SET') is None)
+L.execute('WORLD, SWITCH = "startscreenglobe", false MPZ.Menu.nTick = 760 MPZ.Menu.Card()'); check('fenetre : ni juste apres, le jeu doit etre calme un moment', L.eval('INIT') is None)
+L.execute('MPZ.Menu.nTick = 820 MPZ.Menu.Card() MPZ.Menu.nTick = 880 MPZ.Menu.Card()')
 check('fenetre : script remis une seule fois a l\'interface', L.eval('INIT') == 1 and L.eval('SET') == 1 and L.eval('SETS') == js)
 L.execute('ORIG = nil MPZ.Menu.fnOrig = function(h, m) ORIG = m end MPZ.Menu.bCard = false MPZ.Link.sRole = nil MPZ.Menu.OnMode(HUD, "sandbox")')
 check('sans la carte : la carte Bac a sable ouvre encore la fenetre de secours', L.eval('ORIG') is None)
