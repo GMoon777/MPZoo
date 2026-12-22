@@ -5,6 +5,9 @@
 - **Moving or changing an object could act on another one in the other games.** The game numbers the parts of a zoo again when it
   loads one that was changed: in our test zoo 3081 of 3154 parts had another number in the guest's game. Both games now pair
   their parts by name and place each time a zoo is sent, and fences are named by where they stand.
+- **Several objects at once** (a selection moved or copied, the brush) reach the other players, as one change that one undo takes back.
+  They were not sent before.
+- An action on an object that was just placed waits for the other game to have it, instead of being lost.
 - **New: settings of objects** reach the other players, with one undo for the lot: colours (one object, several, a copy), text and
   font of signs, lights, shop fronts, seats, advert targets, animal memorials.
 - **New: guided tours, loans, calls to the staff** (vet, mechanic, and calling them off), **marketing campaigns, sandbox options,
