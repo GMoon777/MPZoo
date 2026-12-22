@@ -143,21 +143,56 @@ end
 -- An animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua). With escapes off the game puts an animal that is
 -- outside straight back at the gate, and forgets that a caught one had got out (seen on 22/12/2026): they are off only while no animal of
 -- the host's is out. Before the host's first word, the zoo just loaded (the host's own) tells.
+local function habitatAnimals() return pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) end
 M.Escapes = function()
-  local bOn = (M.nHostOut or 0) > 0
-  if not M.nHostOut then
-    for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if A:IsAlive(id) and A:IsEscaped(id) then bOn = true end end
+  local bOn = M.tHostOut and next(M.tHostOut) ~= nil or false
+  if not M.tHostOut then
+    for _, id in habitatAnimals() do if A:IsAlive(id) and A:IsEscaped(id) then bOn = true end end
   end
   A:SetEnableEscapes(bOn)
   M.bEscapes = bOn
 end
-M.HostOut = function(n)
+-- the game's own functions, without what animalsync.lua puts around them (nothing of this is sent)
+local function raw(sFn, id) return ((MPZ.AnimalSync and MPZ.AnimalSync.tPrev["animals:" .. sFn]) or A[sFn])(A, id) end
+-- sOut: guid=o;guid=b, the host's animals that got out; sIn: every animal the host's game steers (guid,x,y,z;...)
+-- An animal caught there is caught here, one still running there is let go here, one that is back in its habitat there is sent home here.
+-- Each only once the difference lasted nWait seconds (the two games' keepers do most of it by themselves), and not again before 20 s.
+M.nWait = 8
+M.HostOut = function(sOut, sIn)
   if not MPZ.sCoopPeer then return end
-  local bSame = M.nHostOut ~= nil and (M.nHostOut > 0) == (n > 0)
-  M.nHostOut = n
-  if bSame then return end
-  L("the host has " .. n .. " animal(s) out")
-  M.Escapes()
+  local tNew, sWas = {}, M.bEscapes
+  for g, c in sOut:gmatch("([^=;]+)=(%a)") do tNew[g] = c end
+  M.tHostOut = tNew
+  if (next(tNew) ~= nil) ~= sWas then
+    M.Escapes()
+    L("the host has " .. (next(tNew) and "animals" or "no animal") .. " out")
+  end
+  local now = api.time.GetTotalTimeUnscaled()
+  if now < (M.tNextOut or 0) then return end
+  M.tNextOut = now + 2
+  M.tSince = M.tSince or {}
+  if not next(tNew) and not next(M.tSince) then return end
+  for _, id in habitatAnimals() do
+    if A:IsAlive(id) then
+      local g = tostring(A:EntityIDToAnimalGUID(id))
+      local bOut, bBox = A:IsEscaped(id), A:IsAnimalBoxed(id)
+      local sDo
+      if tNew[g] == "b" then sDo = not bBox and "BoxAnimal" or nil
+      elseif tNew[g] == "o" then sDo = bBox and "UnboxAnimal" or nil
+      elseif bOut and (sIn or ""):find(g, 1, true) then sDo = bBox and "RequestTransportToAssignedHabitat" or "BoxAnimal" end
+      local e = M.tSince[g]
+      if not sDo then M.tSince[g] = nil
+      elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t = now + M.nWait }
+      elseif now >= e.t then
+        e.t = now + 20
+        local bMine = true
+        if sDo ~= "RequestTransportToAssignedHabitat" then bMine = A:ClaimBoxing(id) end
+        local ok, x = false, "taken"
+        if bMine then ok, x = pcall(raw, sDo, id) end
+        L("animal " .. g:sub(1, 8) .. " host=" .. tostring(tNew[g] or "home") .. ": " .. sDo .. " -> " .. tostring(ok) .. " " .. tostring(x))
+      end
+    end
+  end
 end
 -- the guest's game never decides a birth or a death by itself (the zoo it loaded carries the host's own settings)
 M.GuestRules = function()

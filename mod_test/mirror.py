@@ -49,7 +49,7 @@ with socket.create_connection(("127.0.0.1", 47800), timeout=None) as s:
         flt = sys.argv[2] if len(sys.argv) > 2 else ""
         rows = [l.rstrip("\n").split("|") for l in open("dev/anim_rec.txt", encoding="utf-8")]
         t0 = time.perf_counter()
-        for t, _, _, body in rows:
+        for t, _, _, body, *_ in rows:
             while time.perf_counter() - t0 < float(t): time.sleep(0.002)
             if flt: body = ";".join(p for p in body.split(";") if p.startswith(flt))
             send(s, "APOS|" + body)
