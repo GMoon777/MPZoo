@@ -30,7 +30,7 @@ local function started(rec, p, obj)   -- a part's edit object, for its place and
   local PS = MPZ.PartSet
   if PS then PS.Hook(obj) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
 end
-local function onCall(rec, name, a1, r1, r2)
+local function onCall(rec, name, a1, r1)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
@@ -49,9 +49,7 @@ local function onCall(rec, name, a1, r1, r2)
   elseif name == "EditExistingParts" then for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
   elseif name == "CloneExistingParts" then
     for _, c in pairs(type(r1) == "table" and r1 or {}) do
-      local id = c:GetPlacementPartID()
-      local nFrom = type(r2) == "table" and r2[id] or nil
-      rec.tPending[c] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(nFrom or id), nFrom = nFrom }
+      rec.tPending[c] = { sKind = "PLACE", bClone = true }   -- the game does not say which part it copies: read on the copy, at the commit
     end
   elseif name == "StartEditingParts_Scenery" then
     for i, c in pairs(type(a1) == "table" and a1 or {}) do
@@ -97,9 +95,9 @@ C.remVol = function(self, id)
     else L("NOT SENT: removal of volume " .. tostring(id) .. ", no cursor hit known for it") end
   end
 end
-C.after = function(self, name, a1, r1, r2)
+C.after = function(self, name, a1, r1)
   local rec = tHier[self]
-  if rec then local ok, err = pcall(onCall, rec, name, a1, r1, r2) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
+  if rec then local ok, err = pcall(onCall, rec, name, a1, r1) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
 end
 C.bcl = function(self, b) local rec = tHier[self] if rec then rec.bcl = b end end
 local function patch(h)
@@ -132,7 +130,7 @@ local function patch(h)
     local fn = rawget(mt, name)
     if type(fn) == "function" then
       local function after(self, a1, ...)
-        if C.after then local r1, r2 = ... C.after(self, name, a1, r1, r2) end
+        if C.after then C.after(self, name, a1, (...)) end
         return ...
       end
       rawset(mt, name, function(self, a1, ...) return after(self, a1, fn(self, a1, ...)) end)
@@ -652,6 +650,17 @@ rawset(undo, "CommitPreview", function(pt, ...)
         if not ok then L("barrier send error " .. tostring(err)) end
       end
       L("commit objs=" .. #rec.tObjs .. " del=" .. #rec.tDel .. " splines=" .. #rec.tSplines .. " bp=" .. tostring(rec.tBlueprint ~= nil))
+      for i = #rec.tObjs, 1, -1 do
+        local p = rec.tObjs[i]
+        if p.bClone then
+          local id = p.obj:GetPlacementPartID()
+          p.sName = (PL:GetPartPresentedResourceName(id)) or nil
+          if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, id) end
+        end
+        if p.sKind == "PLACE" and type(p.sName) ~= "string" then
+          tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a new part without a name") table.remove(rec.tObjs, i)
+        end
+      end
       if #rec.tObjs > 1 then   -- together, so that one undo takes them all back there as here
         local t = {}
         for _, p in ipairs(rec.tObjs) do
@@ -782,8 +791,27 @@ local NP = setmetatable({ send = function(s)
 end }, { __index = N })
 MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase }
 MPZ.tTasks = MPZ.tTasks or {}
+-- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
+local tPartName = {}
+local function partName(s)
+  if type(s) ~= "string" or s == "" then return false end
+  if tPartName[s] == nil then
+    local ok, n = pcall(function()
+      local D = api.database
+      local ps = D.GetPreparedStatementInstance("ModularScenery", "GetPartDataPrefab")
+      D.BindParameter(ps, 1, s) D.BindComplete(ps) D.Step(ps)
+      local t = D.GetAllResults(ps, false, 0)
+      D.Reset(ps)
+      return type(t) == "table" and #t or 0
+    end)
+    tPartName[s] = not ok or n > 0   -- (no such list in a later version of the game: as before)
+    if not tPartName[s] then L("unknown part refused: " .. s) end
+  end
+  return tPartName[s]
+end
 -- PLACE|peerId|name|px|py|pz|fx|fy|fz|ux|uy|uz|scale
 H.PLACE = function(a)
+  if not partName(a[3]) then return "REFUSED|PLACE|" .. tostring(a[2]) .. "|unknown part" end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
   local c = clh:CreateNewPart(a[3], tok)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
@@ -800,7 +828,7 @@ H.PARTS = function(a)
   local clh, tok, t, tMap, nSkip = newHier(), api.entity.CreateRequestCompletionToken(), {}, {}, 0
   for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
     local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
-    if b[1] == "PLACE" and #b >= 13 then t[#t + 1] = { a = b, n = 4, c = clh:CreateNewPart(b[3], tok) }
+    if b[1] == "PLACE" and #b >= 13 and partName(b[3]) then t[#t + 1] = { a = b, n = 4, c = clh:CreateNewPart(b[3], tok) }
     elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) then t[#t + 1] = { a = b, n = 3, c = clh:EditExistingPart(tonumber(b[2]), 0, tok) }
     else nSkip = nSkip + 1 end
   end

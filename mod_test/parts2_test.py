@@ -55,6 +55,7 @@ for pc in (1, 2):
     edit(pc, ids, TO % ('p:GetX()', z - 3), "sMany='move',"); spots('selection deplacee par le PC %d' % pc, lambda s: s.startswith('3 ') and s.count(',%d' % (z - 3)) == 3)
     edit(pc, ids, TO % ('p:GetX()+30', z - 3), "sMany='clone',"); spots('selection copiee par le PC %d' % pc, lambda s: s.startswith('6 '))
     undo(pc); spots('annuler retire toute la copie', lambda s: s.startswith('3 ')); undo(pc); spots('annuler remet la selection en place', lambda s: s.startswith('3 ') and s.count(',%d' % z) == 3); undo(pc); spots('annuler retire tout', lambda s: s.startswith('0'))
+r = val(2, "MPZ.Coop.Local('PLACE|1|nil|20|2|-404|0|0|1|0|1|0|1')"); time.sleep(3); check('piece inconnue demandee par un message : refusee, le jeu tient', alive(2), r)
 same_parts('pieces identiques apres les lots'); check('aucun partage du zoo demande', both("tostring(MPZ.Link.tShareAt ~= nil)") == ('false', 'false'), both("tostring(MPZ.Link.tShareAt ~= nil)"))
 # a sign with a text: none in the test zoo, so one is found in the game's own list of parts and placed
 TAGS = "(function() local D=api.database local function all(ps) D.BindComplete(ps) D.Step(ps) local t=D.GetAllResults(ps,false,0) D.Reset(ps) return t end local r={} for _,x in pairs(all(D.GetPreparedStatementInstance('ModularScenery','GetAllTagsTest'))) do local s=tostring(type(x)=='table' and (x[1] or x[0]) or x) if s:find('ign') or s:find('ext') or s:find('etter') then r[#r+1]=s end end return table.concat(r,' ') end)()"
