@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1 (in progress)
+## 0.5.1 (2026-12-22) - escapes and barriers
 
 - **An animal that escapes in the host's zoo escapes in every zoo**, runs where the host's runs, is caught when the host's is caught
   and goes home when the host's does. It stayed in its habitat in the other games. When a game cannot follow (its own keepers hold
