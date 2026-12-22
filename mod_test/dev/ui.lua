@@ -143,7 +143,7 @@ var closeX = h('div', 'mpz-x', '×');
 closeX.addEventListener('click', function () { opened = false; send('shut'); paint(); });
 var head = h('div', 'mpz-head', null, h('div', 'mpz-title', 'MPZoo – ' + T('Multijoueur', 'Multiplayer')), tabs, h('div', 'mpz-grow'),
   h('div', 'mpz-small', T('Pseudo', 'Player name')), (function () { nameIn.style.marginLeft = '1vh'; return nameIn; })(), closeX);
-var err = h('div', 'mpz-err');
+var err = h('div', 'mpz-err'); var note = h('div', 'mpz-err');
 
 // host tab: the savegames
 var filterIn = input(T('Filtrer les sauvegardes…', 'Filter savegames…'), 40);
@@ -223,7 +223,7 @@ var bCancel = btn('mpz-sec', '', function () { send('leave'); });
 var pWait = h('div', 'mpz-col', null, waitText, waitSub, h('div', 'mpz-row', null, bCancel));
 pWait.children[2].style.marginTop = '2.4vh';
 
-var body = h('div', 'mpz-body', null, err, pHost, pJoin, pLobby, pWait);
+var body = h('div', 'mpz-body', null, note, err, pHost, pJoin, pLobby, pWait);
 root.appendChild(h('div', 'mpz-win', null, head, body));
 
 function playersInto(box, title) {
@@ -293,6 +293,7 @@ function paint() {
   tabHost.className = 'mpz-tab' + (tab === 'host' ? ' mpz-on' : ''); tabJoin.className = 'mpz-tab' + (tab === 'join' ? ' mpz-on' : '');
   show(pLobby, lobby); show(pWait, !lobby && ph !== 'none');
   err.textContent = S.error; show(err, !!S.error);
+  note.textContent = S.notice || ''; show(note, !!S.notice && !S.error);
   if (!typing.name && nameIn.value !== S.name) nameIn.value = S.name;
   if (!typing.addr && !addrIn.value) addrIn.value = S.clip || S.last || '';
   if (!typing.hostpass && hostPass.value !== S.hostpass) hostPass.value = S.hostpass || '';

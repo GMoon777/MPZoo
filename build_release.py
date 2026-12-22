@@ -67,6 +67,8 @@ out = subprocess.run([sys.executable, J('mod_test', 'report_test.py'), os.path.j
 m = re.search(r'(\d+) / (\d+) reussis', out)
 if not m or m.group(1) != m.group(2): sys.exit('report tests failed:\n' + out[-1500:])
 print('report tests', m.group(0))
+exe = r'H:\SteamLibrary\steamapps\common\Planet Zoo 2\PlanetZoo2.exe'; tested = int(re.search(r'nGameTested = (\d+)', open(J('mod_test', 'dev', 'lobby.lua'), encoding='utf8').read()).group(1))
+if os.path.exists(exe) and os.path.getsize(exe) != tested: print('WARNING: the game on this PC (%d bytes) is not the one this version says it was tested with (%d): run the tests, then change nGameTested in lobby.lua' % (os.path.getsize(exe), tested))
 # 5. archive
 dist = J('release', 'dist', 'MPZoo')
 if os.path.exists(J('release', 'dist')): shutil.rmtree(J('release', 'dist'))

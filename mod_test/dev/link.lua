@@ -323,7 +323,9 @@ local function onFrame(s, k)
     updateUp()
     -- the size of the game's executable stands for the game's version: a zoo saved by one version may not load in another
     local sMine = tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe"))
-    if a[4] and a[4] ~= sMine then L("game versions differ: executable of " .. sMine .. " bytes here, " .. tostring(a[4]) .. " bytes for guest " .. k) end
+    if a[4] and a[4] ~= sMine then L("game versions differ: executable of " .. sMine .. " bytes here, " .. tostring(a[4]) .. " bytes for guest " .. k)
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Attention : un joueur n'a pas la même version de Planet Zoo 2 que l'hôte. Mettez tous le jeu à jour, sinon le zoo peut ne pas se charger.", "Careful: a player does not have the host's version of Planet Zoo 2. Update the game everywhere, or the zoo may not load.") end
+    end
     if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, true) end
     M.bWantSync = true
   elseif c == "KA" then return

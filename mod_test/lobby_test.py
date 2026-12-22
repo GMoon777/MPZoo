@@ -181,4 +181,6 @@ A.execute('MPZ.Link.sRole = "guest" MPZ.Link.sLastError = "too slow"'); A.global
 check('invite ecarte pour lenteur : prevenu, et le lien reessaie', 'trop de temps' in A.eval('MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text') and A.eval('MPZ.Link.sLastError') is None)
 HM.execute('for k = 1, 8 do MPZ.Lobby.tPeers[k] = { k = k, sName = "g" .. k, bReady = true } end')
 check('salon plein a 8 invites', HM.eval('MPZ.Lobby.Full()') is True)
+check('jeu connu : pas d\'avertissement', '"notice":""' in HM.globals().state(), HM.globals().state()[:200])
+HM.execute('MPZ.sGame = "" MPZ.N.fsize = function() return 1 end MPZ.Lobby.sNotice = nil'); check('jeu mis a jour : le joueur est prevenu', 'changé de version' in HM.globals().state())
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

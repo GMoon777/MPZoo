@@ -415,10 +415,24 @@ local function linkError(s)
   if s:find("^version") then return T("L'hôte et vous n'avez pas la même version de MPZoo : installez tous les deux la dernière.", "The host and you do not have the same MPZoo version: both install the latest.") end
   return s
 end
+-- the game this version of MPZoo was tested with, by the size of its executable: after an update of the game the players are told
+B.nGameTested = 450805760
+B.Notice = function()
+  if B.sNotice == nil then
+    local ok, n = pcall(function() return N.fsize(MPZ.sGame .. "PlanetZoo2.exe") end)
+    B.sNotice = ""
+    if ok and type(n) == "number" and n > 0 and n ~= B.nGameTested then
+      L("this game (" .. n .. " bytes) is not the one tested (" .. B.nGameTested .. ")")
+      B.sNotice = T("Planet Zoo 2 a changé de version : MPZoo n'a pas encore été essayé avec celle-ci. Sauvegardez votre zoo avant de jouer à plusieurs, et cherchez une mise à jour de MPZoo.",
+        "Planet Zoo 2 changed version: MPZoo has not been tested with this one yet. Save your zoo before playing together, and look for an MPZoo update.")
+    end
+  end
+  return B.sNotice
+end
 B.State = function()
   local K = link()
   local t = { phase = B.sPhase, role = K.sRole or "", where = B.bAtMenu and "menu" or "game", name = B.Name(), version = tostring(MPZ.sVersion),
-    wait = B.sWait or "", error = B.sError or "", hostpass = cfg().password or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
+    wait = B.sWait or "", error = B.sError or "", notice = B.Notice(), hostpass = cfg().password or "", up = K.bUp and true or false, link = tostring(K.sState), port = MPZ.Menu.Port(), ready = B.bReady and true or false,
     save = (K.sRole == "host" and B.sSave or B.sHostSave) or "", clip = B.sClip or "", last = cfg().last or "", fr = MPZ.Menu.T(true, false),
     steam = N.steam and true or false, session = MPZ.bSession and true or false }
   local p = { bList = true }
