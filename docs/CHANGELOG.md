@@ -18,6 +18,8 @@
   placing them: the host waits, tells everybody, and the guest's zoo then becomes the shared one. Animals already placed
   are no longer removed by the comparison meanwhile.
 - An animal in a transport box is no longer steered in the other games.
+- **Slow PCs keep up**: every message that arrived is now applied in each frame, instead of one. A game running at about 15
+  frames a second fell several seconds behind the other players.
 
 ## 0.4.1 (2026-12-21)
 

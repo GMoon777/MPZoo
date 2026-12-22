@@ -991,65 +991,72 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local co, coFrom, coA
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
-    if not co and not (bLink and MPZ.Link.bHold) then
-      local s = table.remove(tInject, 1)
-      local k = 1
-      if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
-      if not s then
-        local n = N.poll()
-        if bLink then MPZ.Link.Seen(n) end
-        if n >= 0 then s = readFrame(n) k = N.from() end
+    -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
+    -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
+    for _ = 1, 60 do
+      local bGot = co ~= nil
+      if not co and not (bLink and MPZ.Link.bHold) then
+        local s = table.remove(tInject, 1)
+        local k = 1
+        if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
+        if not s then
+          local n = N.poll()
+          if bLink then MPZ.Link.Seen(n) end
+          if n >= 0 then s = readFrame(n) k = N.from() end
+        end
+        bGot = s ~= nil
+        if s and tLinkCmd[s:match("^[^|]*")] then
+          if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
+          s = nil
+        end
+        if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
+        if s then
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          local a = {}
+          for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
+          local h = MPZ.Coop.H[a[1]]
+          if tReply[a[1]] then
+            -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
+            tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
+            if a[1] == "OK" and a[2] == "PLACE" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
+            if a[1] == "OK" and a[2] == "BLUEPRINT" then
+              local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
+              local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
+              matchBlueprints(k)
+            end
+          elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
+            -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
+            -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
+            L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
+          elseif bLink and MPZ.Link.tSpeedBefore and a[1] == "SPEED" then
+            -- the game stays paused while guests load the zoo: that guest's game is paused again
+            L("speed change refused while guests load the zoo") N.send_to(k, "REFUSED|SPEED|waiting for the other players")
+            local hud = MPZ.Speed and MPZ.Speed.hud
+            if hud then N.send_to(k, "SPEED|1|" .. tostring(hud.nTimeScaleIndex)) end
+          elseif h then
+            tStats.nRecv = tStats.nRecv + 1
+            coFrom, coA = k, a
+            MPZ.Coop.bBusy = true
+            co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
+          else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
+        end
       end
-      if s and tLinkCmd[s:match("^[^|]*")] then
-        if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
-        s = nil
+      if co then
+        bRemote = true
+        nFrom = coFrom
+        local ok, res = coroutine.resume(co)
+        bRemote = false
+        if not ok then res = "ERROR|" .. tostring(res) end
+        if not ok or coroutine.status(co) == "dead" then
+          co = nil
+          MPZ.Coop.bBusy = false
+          if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
+          N.send_to(coFrom, tostring(res))
+          local okF, errF = pcall(forward, coA, res, coFrom)
+          if not okF then L("forward error " .. tostring(errF)) end
+        end
       end
-      if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
-      if s then
-        if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
-        local a = {}
-        for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
-        local h = MPZ.Coop.H[a[1]]
-        if tReply[a[1]] then
-          -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
-          tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
-          if a[1] == "OK" and a[2] == "PLACE" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
-          if a[1] == "OK" and a[2] == "BLUEPRINT" then
-            local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
-            local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
-            matchBlueprints(k)
-          end
-        elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
-          -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
-          -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
-          L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
-        elseif bLink and MPZ.Link.tSpeedBefore and a[1] == "SPEED" then
-          -- the game stays paused while guests load the zoo: that guest's game is paused again
-          L("speed change refused while guests load the zoo") N.send_to(k, "REFUSED|SPEED|waiting for the other players")
-          local hud = MPZ.Speed and MPZ.Speed.hud
-          if hud then N.send_to(k, "SPEED|1|" .. tostring(hud.nTimeScaleIndex)) end
-        elseif h then
-          tStats.nRecv = tStats.nRecv + 1
-          coFrom, coA = k, a
-          MPZ.Coop.bBusy = true
-          co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
-        else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
-      end
-    end
-    if co then
-      bRemote = true
-      nFrom = coFrom
-      local ok, res = coroutine.resume(co)
-      bRemote = false
-      if not ok then res = "ERROR|" .. tostring(res) end
-      if not ok or coroutine.status(co) == "dead" then
-        co = nil
-        MPZ.Coop.bBusy = false
-        if res ~= "OK|ANIM" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
-        N.send_to(coFrom, tostring(res))
-        local okF, errF = pcall(forward, coA, res, coFrom)
-        if not okF then L("forward error " .. tostring(errF)) end
-      end
+      if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end
     if api.task.YieldFrame() then break end
   end
