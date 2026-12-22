@@ -193,8 +193,8 @@ M.Card = function()
   if M.bJs or M.bOff or (M.nJsTries or 0) >= 20 then return end
   -- only once the main menu is there: its page runs, so the interface's JavaScript engine is initialised
   if not M.hudHooked or M.nHookTick == nil or M.nTick - M.nHookTick < 120 then return end
-  -- never while the game changes world (a zoo being loaded or left): the interface was handed its script during a loading
-  -- screen once, and the game crashed at that moment (PC 2, 22/12/2026). The game must have been quiet for 60 turns.
+  -- never while the game changes world (a zoo being loaded or left): a precaution, no crash was traced to it. The game must
+  -- have been quiet for 60 turns.
   local okQ, bQuiet = pcall(function()
     local sW = tostring(api.world.GetActive())
     if api.game.IsInWorldSwitch and api.game.IsInWorldSwitch() then return false end
