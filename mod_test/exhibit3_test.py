@@ -1,15 +1,15 @@
 """Two PCs: the animals of the exhibits. A birth and a death happen in the host's game only (made here with the game's own debug
 calls, which the mod does not send): the guest's zoo must catch up. A sale and a name by a player are sent as they are made.
-  python exhibit3_test.py   (a game running: host PC 1, guest PC 2, through the lobby; the test zoo has an exhibit)"""
+  python exhibit3_test.py   (both games at the main menu, or already sharing a zoo whose exhibits have animals)"""
 import time, sys
 from tlib import *
-for pc in (1, 2):
-    if 'session=true' not in val(pc, 'MPZ.Link.State()'): sys.exit('PC%d: no running session' % pc)
-W = "local W=api.world.GetWorldAPIs() local X=W.exhibits local e for _,x in pairs(W.facilities:GetAllExhibitEntityIDs()) do e=x end "
+from richzoo import start
+if not start(): sys.exit('no shared zoo')
+W = "local W=api.world.GetWorldAPIs() local X=W.exhibits local e,eb for _,x in pairs(W.facilities:GetAllExhibitEntityIDs()) do local m,c=nil,0 for k,v in pairs(X:GetSpeciesCountsInExhibit(x) or {}) do c=c+(tonumber(v) or 1) if not m or tostring(k)<m then m=tostring(k) end end if m then m=string.format('%03d',999-c)..m if not eb or m<eb then e,eb=x,m end end end "
 def fn(s): return "(function() %s return %s end)()" % (W, s)
 def do(pc, s, wait=3): r = lua(pc, W + s + ' return "ok"', 5)[0]; time.sleep(wait); return r == 'ok' or print('   PC%d %s' % (pc, r))
 COUNT = fn("(function() local r,n={},0 for _,x in pairs(W.facilities:GetAllExhibitEntityIDs()) do for k,v in pairs(X:GetSpeciesCountsInExhibit(x) or {}) do r[#r+1]=tostring(k)..'='..tostring(v) n=n+(tonumber(v) or 1) end end table.sort(r) return n..' '..table.concat(r,',') end)()")
-FIRST = "local u for _,x in pairs(X:GetAnimalsInExhibit(e) or {}) do u=u or x end local a=u and X:ExhibitAnimalUIDToEntityID(u) "
+FIRST = "local a,u for _,d in pairs(X:GetAnimalsInExhibit(e) or {}) do local i=tostring(X:ExhibitAnimalEntityIDToUID(d.nEntityID)) if not u or i<u then a,u=d.nEntityID,i end end "
 def n(s):
     try: return int(s.split()[0])
     except ValueError: return -1
@@ -18,13 +18,12 @@ def same(name, want, sec):
     while not (a == b and n(a) == want) and time.time() - t < sec: time.sleep(5); a, b = both(COUNT)
     return check(name, a == b and n(a) == want, '%s | %s apres %.0f s' % (a[:60], b[:60], time.time() - t))
 a, b = both(COUNT); n0 = n(a); check('memes animaux d\'exhibit au depart', a == b and n0 >= 0, (a[:70], b[:70]))
-sp = val(1, fn("(function() local r,t={},X:GetExhibitType(e) for _,v in pairs(X:GetAnimalDatabaseEntries()) do if X:ExhibitTypeSupportsSpecies(t,v.sSpecies) then r[#r+1]=v.sSpecies end end table.sort(r) local c for _,v in pairs(X:GetExhibitInteriorSpecies(e) or {}) do c=c or tostring(v) end return c or r[1] end)()"))
+sp = val(1, fn("(function() local r={} for k in pairs(X:GetSpeciesCountsInExhibit(e) or {}) do r[#r+1]=tostring(k) end table.sort(r) return tostring(r[1]) end)()"))
 print('   espece', sp, 'depart', n0)
-do(1, "X:SetExhibitInteriorSpecies(e,'%s')" % sp, 6); print('   espece du vivarium', both(fn("(function() local c for _,v in pairs(X:GetExhibitInteriorSpecies(e) or {}) do c=c or tostring(v) end return tostring(c) end)()")))   # (an exhibit with no species takes no animal)
 S0 = val(2, 'MPZ.Link.nSyncs')
 lua(2, 'MPZ.nExhibitAskEvery=30 return 1', 3)   # (ten minutes between two in a real game)
 # a birth: only the host's game has the new animal, the guest's must ask for the host's zoo
-print('   ajout', lua(1, W + "return tostring(X:AddAnimalToExhibit(e,'%s',true))..' '..tostring(X:AddAnimalToExhibit(e,'%s',false))" % (sp, sp), 6)[0]); time.sleep(6); h = n(val(1, COUNT)); n0 = h - 1 if h > n0 else n0; check('naissance chez l\'hote', h == n0 + 1, h)
+print('   ajout', lua(1, W + "return tostring(X:AddAnimalToExhibit(e,'%s',true))" % sp, 6)[0]); time.sleep(8); h = n(val(1, COUNT)); check('naissance chez l\'hote', h == n0 + 1, h)
 if h <= 0:
     # (seen on 22/12/2026: the game's debug call adds nothing in the released game. With no animal, nothing below can be tried,
     #  and a call without an animal crashed the host's game.)
@@ -41,6 +40,7 @@ for pc in (1, 2):
     t = time.time()
     while 'state=idle session=true' not in val(pc, 'MPZ.Link.State()') and time.time() - t < 120: time.sleep(4)
 time.sleep(10); S1 = val(2, 'MPZ.Link.nSyncs'); h = n(val(1, COUNT))
+print('   animal choisi', both(fn("(function() " + FIRST + " return tostring(u) end)()")))
 # a name and a sale by each player: sent as they are made, no zoo loaded
 NAME = fn("(function() %s return tostring(a and X:GetExhibitAnimalName(a)) end)()" % FIRST)
 do(1, FIRST + "if a then X:SetExhibitAnimalName(a,'Gaston') end"); x, y = both(NAME); check('animal nomme par l\'hote', x == y == 'Gaston', (x, y))
