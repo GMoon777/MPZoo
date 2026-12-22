@@ -42,6 +42,24 @@ local function animals()
   table.sort(r)
   return #r .. "/" .. hash(table.concat(r, ","))
 end
+-- the animals of the exhibits (a birth or a death there is the host's alone: the guest's game is told not to decide any)
+-- WRITTEN WITHOUT THE GAME (22/12/2026)
+local function exhibits()
+  -- counted by species (the game's own count for each exhibit): an animal added during the game may not carry the same id in
+  -- every game, and the exhibits have no order
+  local t, n = {}, 0
+  for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
+    for k, v in pairs(W.exhibits:GetSpeciesCountsInExhibit(e) or {}) do
+      local sp, c = tostring(k), tonumber(v)
+      if type(v) == "table" then sp, c = tostring(v.sSpecies or v.species or k), tonumber(v.nCount or v.count or 1) end
+      t[sp] = (t[sp] or 0) + (c or 1) n = n + (c or 1)
+    end
+  end
+  local r = {}
+  for sp, c in pairs(t) do r[#r + 1] = sp .. "=" .. c end
+  table.sort(r)
+  return n .. "/" .. hash(table.concat(r, ","))
+end
 local function staff()
   if not (MPZ.StaffSync and MPZ.StaffSync.Roster) then return "-" end
   local r = {}
@@ -57,10 +75,11 @@ local function compute(Y)
   local ok2, s = pcall(staff) t.staff = ok2 and s or "?"
   t.zones = "-"
   if MPZ.ZoneSync and MPZ.ZoneSync.Summary then local ok3, z = pcall(MPZ.ZoneSync.Summary) t.zones = ok3 and z or "?" end
+  local ok4, x = pcall(exhibits) t.exhibits = ok4 and x or "?"
   t.nTime = api.time.GetTotalTimeUnscaled()
   return t
 end
-M.Read = function() local t = M.tMine if not t then return "nothing yet" end return t.parts .. "|" .. t.animals .. "|" .. t.staff .. "|" .. t.zones end
+M.Read = function() local t = M.tMine if not t then return "nothing yet" end return t.parts .. "|" .. t.animals .. "|" .. t.staff .. "|" .. t.zones .. "|" .. tostring(t.exhibits or "-") end
 M.State = function()
   return string.format("drift sent=%d recv=%d diff=%d asked=%d auto=%s bad=%d/%d/%d/%d last=%s mine=%s", M.nSent, M.nRecv, M.nDiff, M.nAsked, tostring(M.bAuto),
     M.tBad.parts, M.tBad.animals, M.tBad.staff, M.tBad.zones, M.sLast, M.Read())
@@ -84,12 +103,12 @@ MPZ.Coop.H.DRIFT = function(a)
   M.nRecv = M.nRecv + 1
   local mine = M.tMine
   if not mine then return "OK|DRIFT" end
-  local tHost, tWhy = { parts = a[2], animals = a[3], staff = a[4], zones = a[5] or "-" }, {}
-  for _, k in ipairs({ "parts", "animals", "staff", "zones" }) do
+  local tHost, tWhy = { parts = a[2], animals = a[3], staff = a[4], zones = a[5] or "-", exhibits = a[6] or "-" }, {}
+  for _, k in ipairs({ "parts", "animals", "staff", "zones", "exhibits" }) do
     local bStill = tHost[k] == M.tSeenHost[k] and mine[k] == M.tSeenMine[k]   -- neither side changed since the last comparison
     M.tSeenHost[k], M.tSeenMine[k] = tHost[k], mine[k]
     if tHost[k] ~= mine[k] and tHost[k] ~= "?" and mine[k] ~= "?" and tHost[k] ~= "-" and mine[k] ~= "-" then
-      M.tBad[k] = bStill and (M.tBad[k] + 1) or 1
+      M.tBad[k] = bStill and ((M.tBad[k] or 0) + 1) or 1
       M.nDiff = M.nDiff + 1
       if k == "animals" and M.tBad[k] == 2 then MPZ.Coop.N.send("DRIFTQ") end
       if M.tBad[k] >= 3 then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
@@ -208,6 +227,7 @@ end
 M.GuestRules = function()
   if not MPZ.sCoopPeer then return end
   A:SetDisableMating(true) W.exhibits:SetDisableMating(true) A:SetDisableDeath(true) A:SetDisableAgeDeath(true)
+  pcall(function() W.exhibits:SetDisableExhibitAnimalDeath(true) W.exhibits:SetDisableExhibitAnimalAgeDeath(true) end)
   M.Escapes()
   A:SetDisableInfection(true) A:SetDisableInjury(true)   -- the host's diseases come by healthsync.lua
 end
