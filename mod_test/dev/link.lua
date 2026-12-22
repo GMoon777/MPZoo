@@ -29,6 +29,42 @@ local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
 local tStream = { ANIM = true, APOS = true, SIM = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
+-- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
+-- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
+-- autosave, game speed). Kept from before the host's zoo is loaded until this player leaves the game: the story replays the
+-- events of its chapter and stage at each load, before the session's modules are back.
+local tGuardEvents = { "MedalComplete", "CreateConservationProject", "CreateReleaseGroup", "SpawnExchangeListing", "RequestAutosave", "ReturnToDefaultSpeed",
+  "AddCash", "MakeAnimalSick" }
+M.tGuard = M.tGuard or {}
+M.CareerGuard = function(bOn)
+  local okE, Event = pcall(require, "Events.Event")
+  for _, s in ipairs(tGuardEvents) do
+    local okC, C = pcall(require, "Events.EventAction" .. s)
+    local g = M.tGuard[s]
+    if g and (not bOn or g.C ~= C) then   -- given back (or the game made the class anew)
+      if rawget(g.C, "Execute") == g.fn then rawset(g.C, "Execute", g.raw) end
+      M.tGuard[s] = nil g = nil
+    end
+    if bOn and not g and okE and okC and type(C) == "table" and type(C.Execute) == "function" then
+      g = { C = C, raw = rawget(C, "Execute") }
+      g.fn = function(self, ...)
+        M.nGuarded = (M.nGuarded or 0) + 1
+        L("career, left to the host: " .. s)
+        return Event.Execute(self, ...)   -- (marks the event as done)
+      end
+      rawset(C, "Execute", g.fn)
+      M.tGuard[s] = g
+    end
+  end
+  if bOn and not M.cCareerSave then   -- this game never saves the host's career in this player's own saves
+    pcall(function() M.cCareerSave = api.save.CreateSaveSuspensionControl() M.cCareerSave:SuspendAutosave(api.player.GetGameOwner(), nil, "wait") end)
+  elseif not bOn and M.cCareerSave then
+    pcall(function() M.cCareerSave:ResumeAutosave() end) M.cCareerSave = nil
+  end
+  local n = 0
+  for _ in pairs(M.tGuard) do n = n + 1 end
+  return n
+end
 -- true when a zoo is loaded, active and no load is pending
 local function worldReady()
   local ok, r = pcall(function()
@@ -287,6 +323,8 @@ local function guestLoad()
   M.sState = "loading"
   M.tReady = nil
   M.tLoadStart = now()
+  local okG, nG = pcall(M.CareerGuard, M.sHostMode == "ScenarioCareer")
+  if M.sHostMode == "ScenarioCareer" then L("career: rewards and saves left to the host -> " .. tostring(okG) .. " " .. tostring(nG)) end
   if M.sHostMode then   -- the same game mode as the host's zoo
     local okM, err = pcall(function() api.game.GetEnvironment():RequireInterface("Interfaces.INextWorldDataManager"):SetGameMode(M.sHostMode) end)
     L("game mode " .. M.sHostMode .. " -> " .. tostring(okM) .. (okM and "" or (" " .. tostring(err))))
@@ -444,6 +482,9 @@ M.WatchArrivalWait = function()
     announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
     M.nBroughtBy = 0 M.bOwed = true
     M.bWantSync = true
+  elseif M.sHostMode == "ScenarioCareer" then
+    -- a career's story is the host's: its zoo is never replaced by a guest's (cash and medals would be lost or given twice)
+    announce("En carrière, seul l'hôte peut faire venir des animaux du hub : ceux-ci ne seront pas gardés.", "In a career, only the host can bring animals from the hub: these will not be kept.")
   else
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
   end
@@ -667,7 +708,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
 end
-M.Stop = function() M.tSpeedBefore = nil M.StopSession("link stop") M.sRole = nil pcall(N.close) M.bUp = false M.bPeerHello = false M.tPeers = {} M.tWait = nil return "link stopped" end
+M.Stop = function() pcall(M.CareerGuard, false) M.sHostMode = nil M.tSpeedBefore = nil M.StopSession("link stop") M.sRole = nil pcall(N.close) M.bUp = false M.bPeerHello = false M.tPeers = {} M.tWait = nil return "link stopped" end
 M.State = function()
   return string.format("link role=%s up=%s state=%s session=%s syncs=%d hold=%s buf=%d err=%s guests=%d", tostring(M.sRole), tostring(M.bUp), M.sState,
     tostring(MPZ.bSession), M.nSyncs, tostring(M.bHold), #M.tBuf, tostring(M.sLastError), #M.Guests())
@@ -723,7 +764,7 @@ M.Tick = function()
   if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
     M.tShareAt, M.tLastShare = nil, t
-    if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true else M.bHandoffPending = true end
+    if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end
   end
   if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending = false

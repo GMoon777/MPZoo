@@ -14,7 +14,7 @@ if MPZ.Drift and MPZ.Drift.Uninstall then pcall(MPZ.Drift.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P, A = W.placement, W.animals
 local M = { nSent = 0, nRecv = 0, nDiff = 0, nAsked = 0, tMine = nil, tBad = { parts = 0, animals = 0, staff = 0, zones = 0 }, tAsk = {}, sLast = "", tSeenHost = {}, tSeenMine = {} }
-if MPZ.Drift then M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
+if MPZ.Drift then M.tExAsk = MPZ.Drift.tExAsk M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
 MPZ.Drift = M
 MPZ.nDriftGen = (MPZ.nDriftGen or 0) + 1
 local nGen = MPZ.nDriftGen
@@ -116,7 +116,18 @@ MPZ.Coop.H.DRIFT = function(a)
   end
   if #tWhy > 0 then
     M.sLast = table.concat(tWhy, ", ")
-    if M.bAuto then ask(M.sLast) end
+    -- the animals of the exhibits alone (a birth, a death in the host's game): the host's zoo is asked for at most every ten
+    -- minutes, apart from the limit on real differences. Species of the exhibits breed by litters.
+    if #tWhy == 1 and M.sLast:find("^exhibits") then
+      local now = api.time.GetTotalTimeUnscaled()
+      if M.bAuto and now - (M.tExAsk or -1e9) >= (MPZ.nExhibitAskEvery or 600) then
+        M.tExAsk = now
+        M.nAsked = M.nAsked + 1
+        L("the exhibits differ (" .. M.sLast .. "), asking the host for its zoo")
+        local K = MPZ.Link
+        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync() end
+      end
+    elseif M.bAuto then ask(M.sLast) end
   end
   return "OK|DRIFT"
 end

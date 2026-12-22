@@ -21,6 +21,7 @@ a, b = both(COUNT); n0 = n(a); check('memes animaux d\'exhibit au depart', a == 
 sp = val(1, fn("(function() local r,t={},X:GetExhibitType(e) for _,v in pairs(X:GetAnimalDatabaseEntries()) do if X:ExhibitTypeSupportsSpecies(t,v.sSpecies) then r[#r+1]=v.sSpecies end end table.sort(r) local c for _,v in pairs(X:GetExhibitInteriorSpecies(e) or {}) do c=c or tostring(v) end return c or r[1] end)()"))
 print('   espece', sp, 'depart', n0)
 S0 = val(2, 'MPZ.Link.nSyncs')
+lua(2, 'MPZ.nExhibitAskEvery=30 return 1', 3)   # (ten minutes between two in a real game)
 # a birth: only the host's game has the new animal, the guest's must ask for the host's zoo
 do(1, "X:AddAnimalToExhibit(e,'%s',true)" % sp, 5); h = n(val(1, COUNT)); check('naissance chez l\'hote', h == n0 + 1, h)
 same('la naissance se retrouve chez l\'invite', n0 + 1, 240)
@@ -43,4 +44,5 @@ do(2, FIRST + "X:SellAnimalFromExhibit(a)", 5); same('animal vendu par l\'invite
 do(1, FIRST + "X:SellAnimalFromExhibit(a)", 5); same('animal vendu par l\'hote', h - 2, 20)
 check('ventes et noms sans rechargement', val(2, 'MPZ.Link.nSyncs') == S1, (S0, S1, val(2, 'MPZ.Link.nSyncs')))
 check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS))
+lua(2, 'MPZ.nExhibitAskEvery=nil return 1', 3)
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

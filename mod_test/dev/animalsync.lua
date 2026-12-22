@@ -121,16 +121,25 @@ MPZ.Coop.H.ANIMAL = function(a)
     if sKind == "c" then
       -- the memorial itself may arrive after this: the animal is kept a few seconds, unless another one was chosen meanwhile
       MPZ.tTasks = MPZ.tTasks or {}
+      local nSess = MPZ.nSess
       MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         local nAt = api.time.GetTotalTimeUnscaled() + 5
-        while api.time.GetTotalTimeUnscaled() < nAt do if api.task.YieldFrame() then return end end
-        if M.nMem == nMine and MPZ.AnimalSync == M then pcall(prev, tApi[sApi]) end
+        -- (never once the session has stopped: the zoo this would speak to is being replaced)
+        while api.time.GetTotalTimeUnscaled() < nAt do if api.task.YieldFrame() or MPZ.nSess ~= nSess or M.bStopped then return end end
+        if M.nMem == nMine and MPZ.AnimalSync == M and MPZ.nSess == nSess and not M.bStopped then pcall(prev, tApi[sApi]) end
       end)
       return "OK|ANIMAL|" .. sFn .. "|later"
     end
+    -- an animal this game does not know must never reach the game (it can crash, even under pcall): here the animal may have
+    -- been taken away instead of dying, the memorial is then placed without its name
     if sApi == "animals" then   -- the GUID travels as text: the game's own value is found in its list of dead animals
-      local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A)
+      x = nil
+      local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A, M.sMemSort, true, {})
       if okL and type(tL) == "table" then for _, g in pairs(tL) do if tostring(g) == sGuid then x = g break end end end
+      if x == nil then return "REFUSED|ANIMAL|" .. sFn .. "|unknown dead animal " .. tostring(sGuid) end
+    else
+      local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
+      if not (okD and bIs) then return "REFUSED|ANIMAL|" .. sFn .. "|unknown dead animal " .. tostring(sGuid) end
     end
     local ok, r = pcall(prev, tApi[sApi], x)
     return (ok and "OK" or "ERROR") .. "|ANIMAL|" .. sFn .. "|" .. tostring(sGuid) .. "|" .. tostring(r)
@@ -168,6 +177,7 @@ end
 M.First = function() for _, h in ipairs(W.habitat:GetHabitats()) do local t = W.habitat:GetAnimalsInHabitat(h) or {} if t[1] then return t[1] end end end
 M.State = function() return string.format("animalsync sent=%d recv=%d notsent=%d", M.nSent, M.nRecv, M.nNotSent) end
 M.Uninstall = function()
+  M.bStopped = true
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(tApi[sApi], sFn, prev) end
   MPZ.Coop.H.ANIMAL = nil
 end

@@ -1,14 +1,16 @@
 -- Career played together. The story of a career zoo (chapters, stages, objectives) is in the save, so every game loads the same
 -- one; then each game's own narrative manager would go its own way. The host's decides:
 --   NARR|chapter|stage|ids of the objectives finished in that stage     host -> guests, when it changes and every 5 s
---   NARRDONE|chapter|stage|id or "all"                                   guest -> host: an objective this player finished
---                                                                        (open a panel, look at something...): it counts for all
+--   NARRDONE|chapter|stage|id                                            guest -> host: an objective this player finished,
+--                                      of the kinds only a player's own screen can finish (look at something, open a panel,
+--                                      take a photo...). The others are judged by the host's game on the shared zoo: a guest's
+--                                      word is not taken for them (a guest could otherwise run the host's whole career).
 -- A guest behind the host ends its stage with the game's own "complete the stage" (one stage per call, seen on 22/12/2026).
 -- On a guest, the events that give something or write the player's own career are left to the host: medals (profile, hub,
 -- platform statistics), conservation projects, animals to release, market listings, cash, illnesses, autosave, game speed.
 -- WRITTEN WITH ONE GAME (22/12/2026): the story was read and moved on PC 2 alone, never yet with two games.
 if MPZ.Career and MPZ.Career.Uninstall then pcall(MPZ.Career.Uninstall) end
-local M = { nSent = 0, nRecv = 0, nPushed = 0, nDone = 0, tPrev = {}, sLast = "" }
+local M = { nSent = 0, nRecv = 0, nPushed = 0, nDone = 0, sLast = "" }
 MPZ.Career = M
 MPZ.nCareerGen = (MPZ.nCareerGen or 0) + 1
 local nGen = MPZ.nCareerGen
@@ -23,19 +25,27 @@ local function stage() return sn.scenarioNarrative:GetStage(sn.nCurrentChapterIn
 M.Read = function()
   if not (M.bCareer and sn.bEnabled) then return nil end
   local st, t = stage(), {}
-  for _, o in ipairs(st and st.tObjectives or {}) do if o:IsFinished() then t[#t + 1] = tostring(o.nUniqueNarrativeID) end end
+  for _, o in ipairs(st and st.tObjectives or {}) do if o:IsComplete() then t[#t + 1] = tostring(o.nUniqueNarrativeID) end end   -- (succeeded: a failed one is "finished" too)
   table.sort(t)
   return tostring(sn.nCurrentChapterIndex) .. "|" .. tostring(sn.nCurrentStageIndex) .. "|" .. table.concat(t, ",")
 end
 M.State = function()
   return string.format("career on=%s guest=%s sent=%d recv=%d pushed=%d done=%d noop=%d here=%s host=%s", tostring(M.bCareer), tostring(bGuest), M.nSent, M.nRecv,
-    M.nPushed, M.nDone, M.nNoop or 0, tostring(M.bCareer and M.Read() or "-"), M.sLast)
+    M.nPushed, M.nDone, MPZ.Link and MPZ.Link.nGuarded or 0, tostring(M.bCareer and M.Read() or "-"), M.sLast)
 end
-local function finish(nId)
+-- the objectives a player finishes on its own screen (names of the game's classes, Objectives/Objective*.lua)
+local tOwn = { camera = true, openinfopanel = true, selectecosystem = true, selecthabitatpanel = true, takephoto = true, text = true, drivevehicle = true }
+local function own(o)
+  local s = tostring(o._NAME or ""):lower():match("objective([%w_]+)$") or ""
+  return tOwn[s] or s:find("tutorial$") ~= nil
+end
+local function finish(nId, bOwnOnly)
   local st = stage()
   for _, o in ipairs(st and st.tObjectives or {}) do
     if tostring(o.nUniqueNarrativeID) == tostring(nId) then
       if o:IsFinished() then return "already" end
+      if not o:IsStarted() then return "later" end   -- (the game forbids finishing an objective it has not begun)
+      if bOwnOnly and not own(o) then return "the host's game decides" end
       local ok, err = pcall(o.Finish, o, true)
       return ok and "done" or ("error " .. tostring(err))
     end
@@ -43,28 +53,10 @@ local function finish(nId)
   return "not in this stage"
 end
 
----------------------------------------------------------------- guest: what only the host's game does
-local tHostOnly = { "MedalComplete", "CreateConservationProject", "CreateReleaseGroup", "SpawnExchangeListing", "RequestAutosave", "ReturnToDefaultSpeed",
-  "AddCash", "MakeAnimalSick" }
-if M.bCareer and bGuest then
-  local okE, Event = pcall(require, "Events.Event")
-  for _, s in ipairs(tHostOnly) do
-    local okC, C = pcall(require, "Events.EventAction" .. s)
-    if okE and okC and type(C) == "table" and type(C.Execute) == "function" then
-      M.tPrev[s] = { C = C, raw = rawget(C, "Execute") }
-      rawset(C, "Execute", function(self, ...)
-        M.nNoop = (M.nNoop or 0) + 1
-        L("left to the host: " .. s)
-        return Event.Execute(self, ...)   -- (marks the event as done)
-      end)
-    else L("no event " .. s) end
-  end
-  -- this game never saves the host's career in this player's own saves
-  pcall(function()
-    M.cSave = api.save.CreateSaveSuspensionControl()
-    M.cSave:SuspendAutosave(api.player.GetGameOwner(), nil, "wait")
-  end)
-  L("guest: medals, rewards and autosave left to the host (" .. tostring(M.cSave ~= nil) .. ")")
+---------------------------------------------------------------- guest: what only the host's game does (link.lua keeps it)
+if M.bCareer and bGuest and MPZ.Link and MPZ.Link.CareerGuard then
+  local ok, n = pcall(MPZ.Link.CareerGuard, true)
+  L("guest: medals, rewards and autosave left to the host -> " .. tostring(ok) .. " " .. tostring(n))
 end
 
 ---------------------------------------------------------------- messages
@@ -73,20 +65,26 @@ MPZ.Coop.H.NARR = function(a)
   M.nRecv = M.nRecv + 1
   if not bGuest then return "OK|NARR" end
   M.sLast = tostring(a[2]) .. "|" .. tostring(a[3]) .. "|" .. tostring(a[4] or "")
-  if not (M.bCareer and sn.bEnabled) then return "OK|NARR|no story here" end
+  if not (M.bCareer and sn.bEnabled) then return "OK|NARR" end
   local nCh, nSt = tonumber(a[2]), tonumber(a[3])
   if not nCh or not nSt then return "REFUSED|NARR|bad place" end
   local nMyCh, nMySt = sn.nCurrentChapterIndex, sn.nCurrentStageIndex
   local now = api.time.GetTotalTimeUnscaled()
   if nCh > nMyCh or (nCh == nMyCh and nSt > nMySt) then
     -- behind the host: this stage is over. One stage at a time, the game needs a moment to open the next one.
-    if now >= tPush.t then
-      tPush.t = now + 3
-      M.nPushed = M.nPushed + 1
-      local ok, err = pcall(sn._CompleteObjectives, sn, false)
-      L("behind the host (" .. nMyCh .. "." .. nMySt .. " < " .. nCh .. "." .. nSt .. "): stage ended -> " .. tostring(ok) .. " " .. tostring(err or ""))
+    -- (not before the stage has begun here: its opening dialogue may still be on this player's screen)
+    if now >= tPush.t and sn.bCurrentStageStarted then
+      local bAll = true
+      for _, o in ipairs(stage() and stage().tObjectives or {}) do if not o:IsStarted() and not o:IsFinished() then bAll = false end end
+      if bAll then
+        tPush.t = now + 3
+        M.nPushed = M.nPushed + 1
+        local ok, err = pcall(sn._CompleteObjectives, sn, false)
+        local sAt = nMyCh .. "." .. nMySt
+        if M.sPushedAt ~= sAt then M.sPushedAt = sAt L("behind the host (" .. sAt .. " < " .. nCh .. "." .. nSt .. "): stage ended -> " .. tostring(ok) .. " " .. tostring(err or "")) end
+      end
     end
-    return "OK|NARR|behind"
+    return "OK|NARR"
   end
   if nCh == nMyCh and nSt == nMySt then
     for sId in tostring(a[4] or ""):gmatch("[^,]+") do
@@ -100,12 +98,11 @@ MPZ.Coop.H.NARRDONE = function(a)
   M.nRecv = M.nRecv + 1
   if bGuest or not (M.bCareer and sn.bEnabled) then return "OK|NARRDONE|ignored" end
   if tonumber(a[2]) ~= sn.nCurrentChapterIndex or tonumber(a[3]) ~= sn.nCurrentStageIndex then return "OK|NARRDONE|another stage" end
-  local r
-  if a[4] == "all" then   -- that guest's game has already left this stage: every objective of it was finished there
-    local ok, err = pcall(sn._CompleteObjectives, sn, false)
-    r = ok and "done" or ("error " .. tostring(err))
-  else r = finish(a[4]) end
-  if r == "done" then M.nDone = M.nDone + 1 L("objective " .. tostring(a[4]) .. " finished by a guest") end
+  -- one every two seconds at most, whoever asks
+  local now = api.time.GetTotalTimeUnscaled()
+  if now < (M.tDoneNext or 0) then return "OK|NARRDONE|later" end
+  local r = finish(a[4], true)
+  if r == "done" then M.tDoneNext = now + 2 M.nDone = M.nDone + 1 L("objective " .. tostring(a[4]) .. " finished by a guest") end
   return "OK|NARRDONE|" .. r
 end
 
@@ -113,7 +110,7 @@ end
 MPZ.tTasks = MPZ.tTasks or {}
 if M.bCareer then
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-    local tNext, tFull, sSent, tTold = 0, 0, nil, {}
+    local tNext, tFull, sSent, tTold, tMine, tAll, bEnd = 0, 0, nil, {}, {}, {}, false
     while MPZ.nCareerGen == nGen do
       local t = api.time.GetTotalTimeUnscaled()
       if t >= tNext and not MPZ.bFrozen then
@@ -123,27 +120,31 @@ if M.bCareer then
         elseif s and not bGuest then
           if s ~= sSent or t >= tFull then sSent, tFull = s, t + 5 M.nSent = M.nSent + 1 MPZ.Coop.N.send("NARR|" .. s) end
         elseif s and bGuest then
-          -- an objective finished here that the host has not: told once (the host's answer comes back in its next NARR)
+          -- an objective finished here that the host has not: told again every 10 s until the host's story says so. The stage
+          -- may already be over here (its last objective was this player's): the ids of the stage the host is in are kept.
           local sCh, sSt, sIds = s:match("^([^|]*)|([^|]*)|(.*)$")
-          -- past the host's stage already (the last objective was finished here): the host is told the whole stage is done
-          local sHc, sHs = M.sLast:match("^(%d+)|(%d+)|")
-          local nHc, nHs, nCh, nSt = tonumber(sHc), tonumber(sHs), tonumber(sCh), tonumber(sSt)
-          if nHc and nCh and (nCh > nHc or (nCh == nHc and nSt > nHs)) and not tTold[sHc .. "." .. sHs .. ".all"] then
-            tTold[sHc .. "." .. sHs .. ".all"] = true
-            M.nSent = M.nSent + 1
-            MPZ.Coop.N.send("NARRDONE|" .. sHc .. "|" .. sHs .. "|all")
-          end
-          local sHostIds = "," .. (M.sLast:match("^" .. sCh .. "|" .. sSt .. "|(.*)$") or "") .. ","
-          if M.sLast:find("^" .. sCh .. "|" .. sSt .. "|") then
-            for sId in sIds:gmatch("[^,]+") do
-              local k = sCh .. "." .. sSt .. "." .. sId
-              if not sHostIds:find("," .. sId .. ",", 1, true) and not tTold[k] then
-                tTold[k] = true
+          tMine[sCh .. "." .. sSt] = sIds
+          local sHc, sHs, sHostIds = M.sLast:match("^(%d+)|(%d+)|(.*)$")
+          local sAt = sHc and tMine[sHc .. "." .. sHs]
+          if sAt and sHc == sCh and sHs == sSt or sAt and (tonumber(sCh) > tonumber(sHc) or (sCh == sHc and tonumber(sSt) > tonumber(sHs))) then
+            if sHc ~= sCh or sHs ~= sSt then sAt = tAll[sHc .. "." .. sHs] or sAt end   -- past that stage: all of it was finished here
+            for sId in sAt:gmatch("[^,]+") do
+              local k = sHc .. "." .. sHs .. "." .. sId
+              if not ("," .. sHostIds .. ","):find("," .. sId .. ",", 1, true) and t >= (tTold[k] or 0) then
+                tTold[k] = t + 10
                 M.nSent = M.nSent + 1
-                MPZ.Coop.N.send("NARRDONE|" .. sCh .. "|" .. sSt .. "|" .. sId)
+                MPZ.Coop.N.send("NARRDONE|" .. sHc .. "|" .. sHs .. "|" .. sId)
               end
             end
           end
+          -- every objective of the stage this game is in, for the day it is left
+          local tI = {}
+          for _, o in ipairs(stage() and stage().tObjectives or {}) do tI[#tI + 1] = tostring(o.nUniqueNarrativeID) end
+          tAll[sCh .. "." .. sSt] = table.concat(tI, ",")
+        elseif not s and not bGuest and sSent and not bEnd and not sn.bEnabled then
+          -- the host's story is over: the guests still on its last stage end theirs
+          bEnd = true
+          MPZ.Coop.N.send("NARR|9999|1|")
         end
       end
       if api.task.YieldFrame() then return end
@@ -152,9 +153,6 @@ if M.bCareer then
 end
 M.Uninstall = function()
   MPZ.nCareerGen = MPZ.nCareerGen + 1
-  for _, p in pairs(M.tPrev) do rawset(p.C, "Execute", p.raw) end
-  M.tPrev = {}
-  if M.cSave then pcall(function() M.cSave:ResumeAutosave() end) M.cSave = nil end
   MPZ.Coop.H.NARR = nil
   MPZ.Coop.H.NARRDONE = nil
 end
