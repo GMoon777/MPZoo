@@ -39,11 +39,18 @@ if g:
         if not a or not b: break
         d0 = ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
     check('la copie rejoint l\'animal echappe', d0 is not None and d0 <= 5, '%.1f m apres %.0f s' % (d0 if d0 is not None else -1, time.time() - t))
-    ds = []; t = time.time()
+    # a running animal is seen a second or two late: the copy is measured against the path of the host's, not one point
+    def seg(p, u, v):
+        dx, dy = v[0] - u[0], v[1] - u[1]; n = dx * dx + dy * dy
+        k = 0 if n == 0 else max(0, min(1, ((p[0] - u[0]) * dx + (p[1] - u[1]) * dy) / n))
+        return ((p[0] - u[0] - k * dx) ** 2 + (p[1] - u[1] - k * dy) ** 2) ** 0.5
+    ds = []; t = time.time(); path = []
     while time.time() - t < 90:
         a, b = pos(1, g), pos(2, g)
         if not a or not b or a[2] != 'true': break
-        ds.append(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5); print('   hote %s  invite %s  ecart %.1f m' % (a, b, ds[-1]))
+        path = (path + [a])[-4:]
+        ds.append(min([seg(b, path[i], path[i + 1]) for i in range(len(path) - 1)] or [seg(b, a, a)]))
+        print('   hote %s  invite %s  ecart au chemin %.1f m' % (a, b, ds[-1]))
     d = sorted(ds); check('l\'invite voit l\'animal echappe au meme endroit', len(d) >= 3 and d[len(d) // 2] < 5, 'ecart median %.1f m sur %d mesures' % (d[len(d) // 2] if d else -1, len(d)))
 lua(1, W + "for _,p in ipairs(MPZ.FenceSync.Panels(true)) do MPZ.FenceSync.SetProp(p.o,1) end return 1", 5); until('clotures remises a neuf partout', WEAR, lambda a, b: a == b and '=' not in a)
 same_parts('pieces identiques'); check('les deux jeux tiennent', alive(1) and alive(2)); print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
