@@ -2,7 +2,7 @@
 
 ## 0.5.2 (in progress)
 
-- **Career in co-op** (written, tried on one PC only so far): a career save can be hosted as it is, with its story. The host's
+- **Career in co-op** (tried on two PCs on the first level; medals and a long game not tried yet): a career save can be hosted as it is, with its story. The host's
   chapter, stage and objectives are everybody's; an objective that a player finishes on its own screen (look at something, open a
   panel, take a photo) counts for all. Medals, rewards and saves stay the host's: a guest's own career is never touched. In a
   career, only the host brings animals from the hub.
