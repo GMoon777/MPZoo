@@ -231,12 +231,76 @@ MPZ.Coop.H.SET = function(a)
   if not ok then return "ERROR|SET|" .. sFn .. "|" .. tostring(r) end
   return "OK|SET|" .. sFn .. "|" .. tostring(sTarget)
 end
+-- Loans. Each game works out its own offers (seen 22/12/2026: 4 950 000 here, 4 250 000 there, for the same offer) and pays back at its
+-- own pace, so the host sends its offers and its running loans, and the guest follows:
+--   LOANS|offer=amount;...|name;name...      every 10 s, and as soon as something changed
+local tOdd = {}   -- the guest's loans that differ from the host's: put right when they still do in the next message
+MPZ.Coop.H.LOANS = function(a)
+  if not MPZ.sCoopPeer or MPZ.bNoSimApply then return "OK|LOANS" end
+  local m, tOn, tOdd2 = W.money, {}, {}
+  for _, l in pairs(loans()) do tOn[l.sLoanOfferID] = l end
+  local tAmount, tHost = {}, {}
+  for s, n in (a[2] or ""):gmatch("([^=;]+)=([^;]+)") do tAmount[s] = tonumber(n) end
+  for s in (a[3] or ""):gmatch("[^;]+") do tHost[s] = true end
+  for _, o in pairs(m:GetLoanOffersList() or {}) do
+    local n = tAmount[o.sNameID]
+    if n and n > 0 and n ~= o.nTotalLoan and not tOn[o.sNameID] then m:ScenarioOverrideLoanOfferAmount(o.sNameID, n) end
+  end
+  bApply = true
+  local ok, err = pcall(function()
+    for s in pairs(tHost) do
+      if not tOn[s] and tAmount[s] then
+        if tOdd[s] then L("loan " .. s .. " runs in the host's zoo: taken here") m:TakeLoanOffer(s) else tOdd2[s] = true end
+      end
+    end
+    for s, l in pairs(tOn) do
+      if not tHost[s] then
+        if tOdd[s] then
+          L("loan " .. s .. " is over in the host's zoo: closed here")
+          if (l.nDebtRemaining or 0) > 0 then m:SetCash(math.max(tonumber(tostring(m:GetCash())) or 0, l.nDebtRemaining * 1.5)) m:RepayLoan(l.nActiveLoanID) end   -- the host's cash comes back within a second
+          local x = loanId(s)
+          if x then m:CompletePaidLoan(x) end
+        else tOdd2[s] = true end
+      end
+    end
+  end)
+  bApply = false
+  tOdd = tOdd2
+  if not ok then return "ERROR|LOANS|" .. tostring(err) end
+  return "OK|LOANS"
+end
+M.LoansFrame = function()
+  local r, t = {}, {}
+  for _, o in pairs(W.money:GetLoanOffersList() or {}) do r[#r + 1] = o.sNameID .. "=" .. string.format("%.9g", o.nTotalLoan) end
+  for _, l in pairs(loans()) do t[#t + 1] = l.sLoanOfferID end
+  table.sort(r) table.sort(t)
+  return "LOANS|" .. table.concat(r, ";") .. "|" .. table.concat(t, ";")
+end
+MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
+local nGen = MPZ.nSetGen
+if not MPZ.sCoopPeer and W.money and W.money.GetLoanOffersList then
+  MPZ.tTasks = MPZ.tTasks or {}
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local tNext, tFull, sLast = 0, 0, ""
+    while MPZ.nSetGen == nGen do
+      local t = api.time.GetTotalTimeUnscaled()
+      if t >= tNext and not MPZ.bFrozen then
+        tNext = t + 2
+        local ok, s = pcall(M.LoansFrame)
+        if ok and (s ~= sLast or t >= tFull) then sLast, tFull = s, t + 10 MPZ.Coop.N.send(s) end
+      end
+      if api.task.YieldFrame() then return end
+    end
+  end)
+end
 M.State = function()
   local off = {}
   for k in pairs(M.tOff) do off[#off + 1] = k end
   return string.format("setsync sent=%d recv=%d notsent=%d off=%s", M.nSent, M.nRecv, M.nNotSent, table.concat(off, ","))
 end
 M.Uninstall = function()
+  MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
+  MPZ.Coop.H.LOANS = nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end
   MPZ.Coop.H.SET = nil
 end

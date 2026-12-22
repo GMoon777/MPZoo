@@ -28,7 +28,7 @@ V = { GetAllTours = function() local r = {} for e in pairs(TOURS) do r[#r + 1] =
   GetPickupPoint = function(_, e) return T(e).pick end, SetPickupPoint = function(_, e, x) T(e) assert(x == nil or V:GetTour(x) == nil, "that stop has a role already") T(e).pick = x end, GetDropoffPoint = function(_, e) return T(e).drop end, SetDropoffPoint = function(_, e, x) T(e) assert(x == nil or V:GetTour(x) == nil, "that stop has a role already") T(e).drop = x end,
   GetTourFee = function(_, e) return T(e).fee end, SetTourFee = function(_, e, n) T(e).fee = n end,
   GetActivityType = function(_, x) return S(x).kind end, SetActivityType = function(_, x, n) S(x).kind = n end, GetActivity = function(_, x) return S(x).hab end, SetActivity = function(_, x, h) S(x).hab = h end,
-  GetTourFlexiColours = function(_, e) return { [1] = { { vColour = T(e).col } } } end, SetTourFlexiColour = function(_, e, n, v) assert(n == 1) T(e).col = v or vec(0, 0, 0) end }
+  GetTourFlexiColours = function(_, e) return { [1] = { { vColour = T(e).col } } } end, SetTourFlexiColour = function(_, e, n, v) assert(n == 1) v = v or vec(0, 0, 0) T(e).col = ROUND and vec(v:GetX() - 0.008, v:GetY() - 0.008, v:GetZ() - 0.008) or v end }
 colour = function(e, x, y, z) V:SetTourFlexiColour(e, 1, vec(x, y, z)) end
 local W = { tours = V, ModeHelperComponent = { GetCurrentMode = function() return MODE end }, transform = { CalculateWorldPosition = function(_, e) return vec(S(e).x, 0, 1) end } }
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end }, ui2 = { GetEntityName = function(e) T(e) return NAMES[e] or "" end, SetEntityName = function(e, n) T(e) NAMES[e] = n end },
@@ -85,7 +85,8 @@ x = lists(); check('visite creee par un invite : la meme chez les trois', same()
 check('puis plus aucun message', pump() == 0)
 H.execute('local e = named("Lions") V:RemoveStop(e, 1) V:AddStop(e, s(7)) V:SetTourFee(e, 3) V:SetDropoffPoint(e, nil) NAMES[e] = "Lions|2"'); pump()
 x = lists(); check('modifiee par l\'hote : arret retire, ajoute, fin enlevee, renommee', same() and 'Lions/2|3|3.00,0.00,1.00|-|5.00,0.00,1.00^0^-;7.00,0.00,1.00^0^-' in x[1], x)
-B.execute('V:SetTourFee(named("Tour B"), 8)'); pump(); check('visite du zoo charge, changee par le deuxieme invite : c\'est la bonne partout', same() and 'Tour B|8' in lists()[1] and 'Tour A|0' in lists()[1], lists())
+B.execute('V:SetTourFee(named("Tour B"), 8)'); pump(); A.execute('ROUND = true colour(named("Lions/2"), 0.5, 0.102, 0.102)'); H.execute('ROUND = true'); pump(); n1 = pump(); check('couleur arrondie par le jeu : pas de derive, plus de message', n1 == 0 and all('0.4' in x or '0.5' in x for x in lists()), (n1, lists())); H.execute('ROUND = nil'); A.execute('ROUND = nil colour(named("Lions/2"), 0.2, 0.4, 0.6)'); pump()
+check('visite du zoo charge, changee par le deuxieme invite : c\'est la bonne partout', same() and 'Tour B|8' in lists()[1] and 'Tour A|0' in lists()[1], lists())
 A.execute('V:SetTourFee(named("Tour A"), 1)'); B.execute('V:SetTourFee(named("Tour A"), 2)'); H.execute('NAMES[named("Tour A")] = "Tour Z"'); pump()
 check('trois joueurs changent la meme visite au meme instant : tous finissent pareil', same() and pump() == 0, lists())
 A.execute('V:RemoveStop(named("Lions/2"), 1) V:AddStop(named("Tour B"), s(5))'); pump(); check('un arret passe d\'une visite a une autre', same() and lists()[0].count('5.00,0.00,1.00') == 1, lists())

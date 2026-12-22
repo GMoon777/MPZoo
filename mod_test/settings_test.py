@@ -7,7 +7,11 @@ local nOff = ...
 NOW, OUT, LOGS, CASH = 0, {}, {}, 1000
 MPZ = { log = function(s) LOGS[#LOGS + 1] = s end, Coop = { H = {}, N = { send = function(s) OUT[#OUT + 1] = s return #s end } } }
 local ACTIVE, nLoan, OFFERS = {}, nOff, { SmallLoan = 500, ModerateLoan = 5000 }
+function setOffer(s, n) OFFERS[s] = n end
+function forgetLoan(s) for i, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then table.remove(ACTIVE, i) end end end
 local money = {
+  GetLoanOffersList = function() return { { sNameID = "SmallLoan", nTotalLoan = OFFERS.SmallLoan }, { sNameID = "ModerateLoan", nTotalLoan = OFFERS.ModerateLoan } } end,
+  ScenarioOverrideLoanOfferAmount = function(_, s, n) OFFERS[s] = n end, GetCash = function() return CASH end, SetCash = function(_, n) CASH = n end,
   GetActiveLoansList = function() return ACTIVE end,
   TakeLoanOffer = function(_, s) for _, l in ipairs(ACTIVE) do assert(l.sLoanOfferID ~= s, "taken twice") end
     nLoan = nLoan + 1 ACTIVE[#ACTIVE + 1] = { nActiveLoanID = nLoan, sLoanOfferID = s, nPeriodicRepayment = 10, nDebtRemaining = OFFERS[s] } CASH = CASH + OFFERS[s] end,
@@ -24,21 +28,25 @@ local staff = { JobType_AnimalFuneral = 7, JobType_AnimalTranquilisation = 8, Jo
 function jobs() local r = {} for k in pairs(JOBS) do r[#r + 1] = k end table.sort(r) return table.concat(r, ",") end
 W = { money = money, staff = staff, animals = { EntityIDToAnimalGUID = function(_, e) assert(e == BOAR, "not an animal: the game would crash") return "guid-boar" end },
   animalsDataHelpers = { GetAllAnimalEntities = function() return { BOAR } end }, transform = { CalculateWorldPosition = function(_, e) return vec(e - nOff) end }, facilities = { GetAllFacilityEntityIDs = function() return { SHOP } end }, habitat = {}, park = {} }
-api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
+api = { world = { GetWorldAPIs = function() return W end }, task = { Spawn = function(f) TASK = coroutine.create(f) return TASK end, YieldFrame = function() coroutine.yield() return false end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
 function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nDebtRemaining end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
 function id(s) for _, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.SET(a) end
+function recvLoans(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.LOANS(a) end
+function tick() if not TASK then return end NOW = NOW + 11 local ok, e = coroutine.resume(TASK) if not ok then error(e) end end
 function take() local r = table.concat(OUT, "\n") OUT = {} return r end
 '''
-def game(off):
+def game(off, peer=None):
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     L.eval('function(s, n) load(s)(n) end')(MOCK, off)
+    if peer: L.execute('MPZ.sCoopPeer = "host"')
     L.eval('function(s) return assert(load(s))() end')(open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read())
     return L
 ok = n = 0
 def check(name, cond, info=''):
     global ok, n; n += 1; ok += bool(cond); print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else '   ' + str(info)))
-H, G = game(100), game(900)
+H, G = game(100), game(900, True)
+if G.eval('TASK') is not None: raise SystemExit('a guest must not send its loans')
 def pump():
     """delivers both ways at once, as when the players act at the same moment"""
     a, b = H.globals().take(), G.globals().take()
@@ -70,4 +78,11 @@ H.execute('W.staff:WithdrawalJob(BOAR, 8)'); G.execute('W.staff:WithdrawalJob(BO
 r = [H.globals().recv('SET|staff|RequestJob|p1.00,0.00,5.00#1|n8~b1~b1'), H.globals().recv('SET|staff|RequestJob|gguid-boar|n3~b1~b1'), H.globals().recv('SET|staff|RequestJob|gabsent|n8~b1~b1')]
 check('travail d\'animal sur un batiment, ou l\'inverse : refuse', all(x.startswith('REFUSED') for x in r) and jobs()[0] == '', r)
 check('rien n\'est renvoye en echo', H.globals().take() == '' and G.globals().take() == '')
+# the host's offers and loans rule
+def loansync(): H.globals().tick(); m = H.globals().take(); return [G.globals().recvLoans(x) for x in m.splitlines() if x.startswith('LOANS')]
+H.execute('setOffer("SmallLoan", 4950)'); G.execute('setOffer("SmallLoan", 4250)'); loansync(); G.execute('W.money:TakeLoanOffer("SmallLoan")'); pump()
+check('offres differentes : l\'invite prend le montant de l\'hote', 'SmallLoan:10:4950' in state()[0] and 'SmallLoan:10:4950' in state()[1], state())
+G.execute('forgetLoan("SmallLoan")'); loansync(); a = 'SmallLoan' in state()[1]; loansync(); check('pret qui manque chez l\'invite : repris au deuxieme message, pas avant', not a and 'SmallLoan:10:4950' in state()[1], state())
+H.execute('forgetLoan("SmallLoan")'); G.execute('CASH = 0'); loansync(); a = 'SmallLoan' in state()[1]; r = loansync(); check('pret fini chez l\'hote : clos chez l\'invite meme sans argent', a and 'SmallLoan' not in state()[1] and r == ['OK|LOANS'], (state(), r))
+check('ces corrections ne repartent pas vers l\'hote', G.globals().take() == '')
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

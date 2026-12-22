@@ -156,7 +156,10 @@ local function apply(sUid, a)
   local sNow = read(e):match("[^|]*$")
   if sCol ~= sNow then
     for sTag, x, y, z in sCol:gmatch("([^=;]+)=([^,;]+),([^,;]+),([^,;]+)") do
-      if not (";" .. sNow .. ";"):find(";" .. sTag .. "=" .. x .. "," .. y .. "," .. z .. ";", 1, true) then
+      -- the game rounds colours: a difference nobody can see is left alone, or the colour would drift with every message
+      local x0, y0, z0 = (";" .. sNow):match(";" .. sTag:gsub("%p", "%%%0") .. "=([^,;]+),([^,;]+),([^,;]+)")
+      local function far(p, q) return math.abs((tonumber(p) or 9) - (tonumber(q) or 9)) > 0.02 end
+      if not x0 or far(x, x0) or far(y, y0) or far(z, z0) then
         V:SetTourFlexiColour(e, tonumber(sTag) or sTag, Vector3:new(tonumber(x), tonumber(y), tonumber(z)))
       end
     end

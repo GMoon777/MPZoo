@@ -40,6 +40,7 @@ TESTS = {
     'pause':     T(['pause_test.py'], 'menu', 25, what='waiting for slow, crashed or frozen players'),
     'steam':     T(['steam_test.py'], 'menu', 20, what='a game through Steam\'s network'),
     'report2':   T(['report2_test.py'], 'menu', 15, what='"Report a problem" in the game'),
+    'tours2':    T(['tours2_test.py'], 'session', 15, what='guided tours and calls to the staff in the game'),
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
     'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
     'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
@@ -52,8 +53,8 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'arrivals', 'transport'],
-    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
