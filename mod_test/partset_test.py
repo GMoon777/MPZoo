@@ -25,7 +25,7 @@ local function api_(name, ...) local t = {} for _, f in ipairs({ ... }) do t[f] 
 W = { scenery_signage = api_('s', 'SetTextOnSign', 'SetFontOnSign', 'SetAnimalMemorialName'), scenery_lights = api_('l', 'SetLightState'), facilities = api_('f', 'SetPerkOnStaffBuildingMoveObject'),
   scenery = api_('sc', 'SetPartSwapperSelectedPrefab'), scenery_guests = api_('g', 'SetUseSeatingOnly', 'AddSeatingArea', 'RemoveSeatingArea', 'SetAdvertTargetData', 'SetVistaPointFocusEntityID', 'SetVistaPointFocusSceneryPart') }
 W.scenery_guests.AdvertTarget_Shop, W.scenery_guests.AdvertTarget_Habitat, W.scenery_guests.AdvertTarget_Exhibit = 1, 2, 3
-W.scenery.IsSignPart = function(_, id) return id == nOff + 50 end W.scenery.IsLightPart = function() return false end W.scenery_signage.GetTextOnSign = function() return 'Singes' end W.scenery_signage.GetFontOnSign = function() return 'Arial' end
+W.scenery.IsSignPart = function(_, id) return id == nOff + 50 or id == nOff + 7 end W.scenery.IsLightPart = function(_, id) return id == nOff + 7 end W.scenery_signage.GetTextOnSign = function() return 'Singes' end W.scenery_signage.GetFontOnSign = function() return 'Arial' end
 W.scenery.CreateBuildingPartSet = function() return { Add = function(self, id) self.id = id end } end
 W.scenery_flexicolour = { GetFlexiColourForPartSet = function(_, set) assert(set.id == nOff + 50) return { Wood = { { vColour = vec(1, 0.5, 0) } }, Cloth = { { bIsPattern = true, vColour = vec(1, 1, 1) } } } end }
 api = { world = { GetWorldAPIs = function() return W end } }
@@ -73,6 +73,7 @@ for junk in ('t9:', 'zzz', 't1:i1;s5:ab'):
     B.globals().SETS = junk; r = B.eval('select(2, pcall(MPZ.PartSet.Apply, newObj(7), "", SETS))')
 check('message abime : rien n\'est appele', B.globals().calls() == '')
 B.execute('W.scenery_flexicolour.GetFlexiColourForPartSet = function() return {} end P = start(12, off + 7)'); b = B.eval('MPZ.PartSet.Text(P, pid)'); check('copie d\'une piece reglee par un autre joueur : garde ses reglages', 'SetLightState' in b and 'SetPartSwapperSelectedPrefab' in b, b)
+A.execute('P = start(7) W.scenery_lights:SetLightState(P.obj, 2)'); a, b, s = send('P', 8); check('lumiere reglee sur une piece qui n\'en est pas une : jamais appele', b == '', b)
 A.execute('W.scenery_signage:SetTextOnSign(newObj(3), "autre") P = start(7)'); check('objet inconnu du mod : ignore', send()[2] == '')
 A.execute('MPZ.PartSet.Uninstall() P.obj:SetColour("Wood", vec(0, 0, 0))'); check('session finie : plus rien n\'est releve', A.eval('P.tSets') is None)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

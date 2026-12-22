@@ -77,10 +77,12 @@ if len(s) == 2:
     act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % s[0]); from tlib import both; same_parts('panneau retire')
 s = one('IsLightPart').split(); print('   light', s)
 if len(s) == 2:
-    READ = "tostring(api.world.GetWorldAPIs().scenery_lights:GetLightState(%s))" % s[0]; t0 = val(1, READ)
+    q = theirs(1, s[0]); L0 = "tostring(api.world.GetWorldAPIs().scenery_lights:GetLightState(%s))"; ids = {1: s[0], 2: q}; print('   the same light is', ids)
     for pc, v in ((1, 2), (2, 1)):
-        n = val(2, 'MPZ.PartSet.nApplied'); ok = edit(pc, [s[0]], "W.scenery_lights:SetLightState(o,%d)" % v); x, y = both(READ)
-        # the game of PC 2 always reads 0, even after its own change (its graphics settings): there, only that the setting was applied
-        check('lumiere reglee par le PC %d' % pc, ok and x == str(v) and (y == x or pc == 2 or val(2, 'MPZ.PartSet.nApplied') == str(int(n) + 1)), (t0, x, y))
+        ok = edit(pc, [ids[pc]], "W.scenery_lights:SetLightState(o,%d)" % v); x, y = val(1, L0 % s[0]), val(2, L0 % q); check('lumiere reglee par le PC %d' % pc, ok and x == y == str(v), (x, y))
+    other = val(2, "(function() local W=api.world.GetWorldAPIs() for id=1,3000 do if W.placement:GetPartResourceName(id) and not W.scenery:IsLightPart(id) and W.scenery_puppets:PlacementIDToEntityID(id) then return id end end end)()")
+    m = lua(1, "local p=MPZ.PartSet.Text({tSets={{sKey='x',v={'scenery_lights','SetLightState',1,{2}}}}},tostring) return p", 3)[0]
+    lua(2, "local W=api.world.GetWorldAPIs() local p=W.transform:CalculateWorldPosition(W.scenery_puppets:PlacementIDToEntityID(%s)) MPZ.Coop.Local('MOVE|%s|'..p:GetX()..'|'..p:GetY()..'|'..p:GetZ()..'|0|0|1|0|1|0|1||t1:i1;t4:i1;s14:scenery_lightsi2;s13:SetLightStatei3;i1;i4;t1:i1;i2;') return 1" % (other, other), 3); time.sleep(4)
+    check('ordre de lumiere sur une autre piece : ignore, le jeu tient', alive(2)); lua(2, 'api.undo.Undo() return 1', 3); time.sleep(3)
 check('aucune nouvelle synchronisation, les deux jeux tiennent', alive(1) and alive(2) and val(2, 'MPZ.Link.nSyncs') == N0, (N0, val(2, 'MPZ.Link.nSyncs')))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

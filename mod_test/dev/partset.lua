@@ -150,6 +150,14 @@ M.Text = function(p, pid)
   return "|" .. table.concat(tIds, ",") .. "|" .. ser(t)
 end
 -- the same settings, made on this game's edit object before the change is committed. Only what the lists above name is ever called.
+local tKind = { scenery_lights = "IsLightPart", scenery_signage = "IsSignPart" }
+local function fits(obj, sApi, sFn)
+  local sIs = tKind[sApi]
+  if not sIs or sFn:find("Memorial", 1, true) then return true end
+  local id = obj:GetPlacementPartID()
+  if not MPZ.Coop.Exists(id) then return true end   -- a part being placed: its name was checked, and it comes from the same kind of part
+  return W.scenery[sIs](W.scenery, id) and true or false
+end
 M.Apply = function(obj, sIds, sSets)
   if not sSets or sSets == "" then return 0 end
   local tIds, t = {}, deser(sSets, 1)
@@ -169,6 +177,8 @@ M.Apply = function(obj, sIds, sSets)
       else
         local d = tApi[v[1]] and tApi[v[1]][v[2]]
         local f = d and M.tPrev[v[1] .. ":" .. v[2]]
+        -- a sign's function on what is not a sign crashes the game (seen with a light, 22/12/2026)
+        if f and not fits(obj, v[1], v[2]) then L("not applied, wrong kind of part: " .. v[2]) return end
         if not f then L("refused: " .. tostring(v[1]) .. ":" .. tostring(v[2])) return end
         local a, nArgs = type(v[4]) == "table" and v[4] or {}, math.min(tonumber(v[3]) or 0, 8)
         if d.sKind == "t" then
