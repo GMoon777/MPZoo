@@ -1,6 +1,7 @@
 -- Marketing campaigns and wild territories.
 --   MARKET|START|animal guid|campaign|tier|slot   MARKET|CANCEL|id   MARKET|DONE|id   MARKET|TIER|id|tier   MARKET|RENEW|id|0/1
 -- A campaign's id holds the GUID of its animal: the same in every game.
+--   OPTIONS|preset|text      the sandbox options, applied by a player during the game (all of them, as the options screen does)
 -- The zoo challenges need nothing: this version of the game ships with none (Components.ChallengeManager has empty lists).
 if MPZ.GameSync and MPZ.GameSync.Uninstall then pcall(MPZ.GameSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
@@ -91,7 +92,35 @@ for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory" }) do
     end)
   end
 end
+---------------------------------------------------------------- sandbox options
+local okO, SO = pcall(require, "Windows.SandboxOptionsMenu")
+local fnApply = okO and type(SO) == "table" and SO.ApplyOptionValues or nil
+if type(fnApply) == "function" then
+  rawset(SO, "ApplyOptionValues", function(sm, money, t, sPreset, ...)
+    local tR = table.pack(fnApply(sm, money, t, sPreset, ...))
+    if not bApply and type(t) == "table" then
+      local ok, s = pcall(MPZ.CoopSer.ser, t)
+      if ok then send("OPTIONS|" .. clean(sPreset or "") .. "|" .. s) else L("options not sent: " .. tostring(s)) end
+      if MPZ.Drift and MPZ.Drift.GuestRules then pcall(MPZ.Drift.GuestRules) end
+    end
+    return table.unpack(tR, 1, tR.n)
+  end)
+else L("no sandbox options: " .. tostring(SO)) end
+MPZ.Coop.H.OPTIONS = function(a)
+  M.nRecv = M.nRecv + 1
+  if not fnApply then return "REFUSED|OPTIONS|not here" end
+  local okT, t = pcall(MPZ.CoopSer.deser, table.concat(a, "|", 3), 1)
+  if not okT or type(t) ~= "table" or type(t.nMoneyAmount) ~= "number" then return "REFUSED|OPTIONS|text" end
+  local sm = api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager")
+  bApply = true
+  local ok, err = pcall(fnApply, sm, W.money, t, a[2] ~= "" and a[2] or nil)
+  bApply = false
+  if MPZ.Drift and MPZ.Drift.GuestRules then pcall(MPZ.Drift.GuestRules) end   -- births and deaths stay the host's business
+  return ok and "OK|OPTIONS" or "ERROR|OPTIONS|" .. tostring(err)
+end
 M.Uninstall = function()
+  if fnApply then rawset(SO, "ApplyOptionValues", fnApply) end
+  MPZ.Coop.H.OPTIONS = nil
   for k, p in pairs(M.tPrev) do rawset(mk, k, p.raw) end
   for k, p in pairs(tWild) do rawset(W.wildterritory, k, p) end
   MPZ.Coop.H.MARKET = nil

@@ -4,6 +4,7 @@
 --   "e" = entity id of a facility, habitat, exhibit... (sent as the place where it stands, see toPeer below),
 --   "a" = animal entity (sent as its GUID), "-" = no target (whole zoo),
 --   "j" = subject of a staff call (vet for an animal, mechanic for a building...): the job type, its second argument, says which,
+--   "c" = a habitat, and its second argument is one of its animals (sent as its GUID),
 --   "x" = an exhibit, and its third argument is one of its animals' entity (sent as its UID),
 --   "u" = an exhibit animal's entity: sent as a call of the same function ending in UsingUID, with its UID,
 --   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
@@ -22,7 +23,7 @@ local tCalls = {
     SetShopItemExtraUsed = "e" },
   habitat = { SetThermostatTemperature = "e", SetThermostatEnabled = "e", SetFoodGrade = "e", SetupHabitatSpeciesFoodGrade = "e",
     SetSpeciesContraceptiveSetting = "e", CallKeeperToInspectHabitat = "e", CallKeeperToRefillHabitat = "e", CallVetToHabitat = "e",
-    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e" },
+    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e", RemoveCarcass = "c" },
   weather = { SetModifierTargetTemperature = "e", SetModifierRadius = "e", SetModifierEnabled = "e" },
   park = { SetWaterTemperatureRegulatorTemperature = "e", SetWaterTemperatureRegulatorRadius = "e", SetUtilityActive = "e",
     SetSpawnPointOpen = "e", SetSalinity = "e", SetPondFilterTargetTemperature = "e", SetParkOpenForGuests = "-",
@@ -40,7 +41,7 @@ local tCalls = {
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e" },
   staff = { RequestJob = "j", WithdrawalJob = "j", SetFlexiColourForStaffType = "-", ResetFlexiColourForStaffType = "-",
-    SetApplyStaffTypeFlexiColoursToNewStaff = "-" },
+    SetApplyStaffTypeFlexiColoursToNewStaff = "-", ApplyFlexiColoursToStaffType = "-" },
   money = { TakeLoanOffer = "-", RepayLoan = "l", CompletePaidLoan = "l", SetLoanRepaymentAmount = "l" },
 }
 local function encScalar(v)
@@ -197,6 +198,7 @@ for sApi, t in pairs(tCalls) do
             end
             for i = i0, n do
               local v = (select(i, ...))
+              if sKind == "c" and i == 2 then v = tostring(A:EntityIDToAnimalGUID(v)) end
               if sKind == "x" and i == 3 then v = W.exhibits:ExhibitAnimalEntityIDToUID(v) end
               local s = enc(v)
               if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
@@ -235,7 +237,7 @@ MPZ.Coop.H.SET = function(a)
     local x = animalByGuid(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sTarget) end
     n = 1 t[1] = x
-  elseif sKind == "e" or sKind == "x" then
+  elseif sKind == "e" or sKind == "x" or sKind == "c" then
     local x = fromPeer(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|no object at " .. tostring(sTarget) end
     n = 1 t[1] = x
@@ -269,6 +271,7 @@ MPZ.Coop.H.SET = function(a)
     end
     if not bHere then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sUid) end
   end
+  if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
   -- two players who take the same loan at once: it was taken here already
@@ -276,6 +279,8 @@ MPZ.Coop.H.SET = function(a)
   bApply = true
   local ok, r = pcall(prev, W[sApi], table.unpack(t, 1, n))
   bApply = false
+  -- the uniforms come back as a change to commit, as the staff screen does
+  if ok and sFn == "ApplyFlexiColoursToStaffType" and r ~= nil and MPZ.Coop.Commit then return (MPZ.Coop.Commit(r) and "OK" or "REFUSED") .. "|SET|" .. sFn end
   if not ok then return "ERROR|SET|" .. sFn .. "|" .. tostring(r) end
   return "OK|SET|" .. sFn .. "|" .. tostring(sTarget)
 end

@@ -141,10 +141,12 @@ M.Uninstall = function()
   MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA = nil, nil, nil
 end
 -- the guest's game never decides a birth or a death by itself (the zoo it loaded carries the host's own settings)
+M.GuestRules = function()
+  if not MPZ.sCoopPeer then return end
+  A:SetDisableMating(true) W.exhibits:SetDisableMating(true) A:SetDisableDeath(true) A:SetDisableAgeDeath(true)
+end
 if MPZ.sCoopPeer then
-  local ok, err = pcall(function()
-    A:SetDisableMating(true) W.exhibits:SetDisableMating(true) A:SetDisableDeath(true) A:SetDisableAgeDeath(true)
-  end)
+  local ok, err = pcall(M.GuestRules)
   L("guest: mating and death left to the host -> " .. tostring(ok) .. " " .. tostring(err or ""))
 end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
