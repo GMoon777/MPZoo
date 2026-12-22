@@ -87,7 +87,7 @@ for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory", "Req
         if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sWho .. " fait venir des animaux en ce moment : réessayez dans une minute ou deux.", sWho .. " is bringing animals right now: try again in a minute or two.", true) end
         return
       end
-      if K and K.ShareZoo then pcall(K.ShareZoo, "wild territory (" .. sFn .. ")") end
+      if K and K.ShareZoo then pcall(K.ShareZoo, "wild territory (" .. sFn .. ")", sFn == "RequestReleaseCommittedGroup" and 30 or nil) end
       return prev(self, ...)
     end)
   end

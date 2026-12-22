@@ -88,7 +88,7 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
 - **The hub** (animal market, storage, research): every player can use it. While a player is there the game goes on for the others; back in the zoo, what happened meanwhile is applied, and nobody reloads. Animals brought from the market or the storage are created by the game in the buyer's zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and the other players load it once (about 25 s, the game paused for everyone). While a player is bringing animals, the others' stay in the hub: they send them a minute or two later.
 - **Own pictures and sounds** on signs and speakers are not sent: the files do not exist on the other PCs. The outfit of one single member of the staff is not sent either (the uniform of a job is).
-- **Injuries and escapes** of animals are still each game's own.
+- **Injuries** of animals are still each game's own. A fence that was already standing alone (around no habitat) in the save is repaired in one game only.
 - **The Multiplayer window** (card, menu, lobby, chat) depends on the game's interface page: after a game update it may not appear, and a simpler dialog then opens from the Sandbox card.
 - After a game update, the mod may stop working until it is updated too.
 

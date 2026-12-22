@@ -111,6 +111,10 @@ MPZ.Coop.H.ANIMAL = function(a)
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
   if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
+  if sKind == "g" then   -- an animal sold or gone meanwhile must not reach the game
+    local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
+    if okD and not bIs then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
+  end
   if sKind == "x" then
     local bHere = false
     for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if tostring(u) == sGuid then bHere = true end end end

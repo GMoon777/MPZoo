@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (in progress)
+
+- **An animal that escapes in the host's zoo escapes in every zoo.** It stayed in its habitat in the other games.
+- **The wear of the barriers is the host's everywhere**, repairs included: each game wore its own.
+- Exhibits: opening, species and the temperature linked to the air are shared. Names of the park's zones too.
+- Rides: names of the stations and loading rules. Exhibit animals that are sold. (Written, not tried in the game yet.)
+
 ## 0.5.0 (2026-12-22) - the same object in every game
 
 - **Moving or changing an object could act on another one in the other games.** The game numbers the parts of a zoo again when it

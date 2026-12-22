@@ -220,6 +220,7 @@ for sApi, t in pairs(tCalls) do
               if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
+            if sFn == "SetExhibitInteriorSpecies" then n = 2 end   -- a third one is a token of this game
             for i = i0, n do
               local v = (select(i, ...))
               if sKind == "c" and i == 2 then v = tostring(A:EntityIDToAnimalGUID(v)) end
@@ -305,7 +306,18 @@ MPZ.Coop.H.SET = function(a)
   if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
+  if sFn == "SetStationName" or sFn == "SetParkZoneName_PlayerOverride" then
+    if type(t[2]) ~= "string" then return "REFUSED|SET|" .. sFn .. "|name" end
+    n = 2 t[2] = t[2]:sub(1, 200)
+  elseif sFn == "SetStationLoadRules" then
+    local tIs = { minLoadFraction = "number", minWait = "number", minWaitEnabled = "boolean", maxWait = "number", maxWaitEnabled = "boolean", leaveIfWaiting = "boolean", timeBetweenDepartures = "number" }
+    local tR = type(t[2]) == "table" and W.rides:GetStationLoadRules(t[1]) or nil
+    if type(tR) ~= "table" then return "REFUSED|SET|" .. sFn .. "|rules" end
+    for k, v in pairs(t[2]) do if tIs[k] == type(v) and v == v then tR[k] = v end end   -- this game's rules, changed where the message says so
+    n = 2 t[2] = tR
+  end
   if sFn == "SetExhibitInteriorSpecies" then
+    n = 2
     local okS, bS = pcall(function()
       for _, v in pairs(W.exhibits:GetAnimalDatabaseEntries()) do if v.sSpecies == t[2] then return W.exhibits:ExhibitTypeSupportsSpecies(W.exhibits:GetExhibitType(t[1]), t[2]) end end
     end)

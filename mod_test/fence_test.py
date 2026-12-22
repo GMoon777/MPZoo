@@ -42,5 +42,7 @@ G.SENT[1] = ''; G.B.RepairPanel(G.B, G.PANELS[2]); m = [x for x in G.SENT.values
 check('... et faite chez l\'hote', H.recv(m[0]) == 'OK|REPAIR' and H.state().split()[1] == '1.00', H.state()); check('reparation d\'un lieu inconnu ou abimee : refusee', H.recv('REPAIR|1,1,1>2,2,2').startswith('REFUSED') and H.recv('REPAIR|x').startswith('REFUSED'))
 check('un invite n\'impose pas son usure a l\'hote', H.recv('FENCES|0,2,5>4,2.5,5=0').startswith('REFUSED'))
 k = H.SETS; H.MPZ.bFrozen = True; H.frames(50); a = len(list(H.SENT.values())); H.MPZ.bFrozen = False; H.set(1, 0.2); H.frames(120); check('hote parti au hub puis revenu : il envoie encore', len(list(H.SENT.values())) > a)
+H.set(1, 0.01); H.frames(120); m = list(H.SENT.values())[-1]; G.recv(m); check('presque tombee chez l\'hote : encore debout chez l\'invite', G.state().startswith('0.05'), (m, G.state()))
+G.set(1, 0.02); H.set(1, 0); H.frames(120); G.recv(list(H.SENT.values())[-1]); check('... puis tombee : tombee aussi', G.state().startswith('0.00'), G.state())
 H.MPZ.FenceSync.Uninstall(); a = len(list(H.SENT.values())); H.frames(400); check('session arretee : plus rien', len(list(H.SENT.values())) == a and H.MPZ.Coop.H.FENCES is None)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

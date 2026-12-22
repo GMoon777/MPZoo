@@ -20,8 +20,8 @@ local function scan()
     end
   end
   -- an animal that got out belongs to no habitat any more
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
-    if A:IsEscaped(id) and A:IsAlive(id) and not A:IsAnimalBoxed(id) then
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do
+    if A:IsAlive(id) and A:IsEscaped(id) and not A:IsAnimalBoxed(id) then
       local g = tostring(A:EntityIDToAnimalGUID(id))
       if not t[g] then t[g] = { id = id, vis = A:GetAnimalVisual(id), bAqua = false, bOut = true, sSpecies = A:GetSpecies(id) } end
     end

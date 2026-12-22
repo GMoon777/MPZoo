@@ -49,7 +49,7 @@ M.Frame = function(fnYield)
     if bStill or not fnYield then
       local t = {}
       panelsOf(h, t, {})
-      for _, p in ipairs(t) do if p.n < M.nBelow and not tDone[p.d.nEntityID] then tDone[p.d.nEntityID] = true r[#r + 1] = textOf(p.d) .. "=" .. string.format("%.2f", math.floor(p.n * 20 + 0.5) / 20) end end
+      for _, p in ipairs(t) do if p.n < M.nBelow and not tDone[p.d.nEntityID] then tDone[p.d.nEntityID] = true r[#r + 1] = textOf(p.d) .. "=" .. string.format("%.2f", p.n > 0 and math.max(0.05, math.floor(p.n * 20 + 0.5) / 20) or 0) end end   -- 0 = fallen: never a rounding
     end
     if fnYield and fnYield() then return nil end
   end
@@ -90,7 +90,7 @@ MPZ.Coop.H.FENCES = function(a)
   for _, p in ipairs(here()) do
     local h = find(p.a, p.b)
     local n = h and h.n or p.n < M.nBelow and 0.9 or nil   -- worn here only: as good as the host's
-    if n and math.abs(n - p.n) > 0.03 then setProp(p.o, n) M.nSet = M.nSet + 1 end
+    if n and (math.abs(n - p.n) > 0.03 or (n <= 0) ~= (p.n <= 0)) then setProp(p.o, n) M.nSet = M.nSet + 1 end
   end
   return "OK|FENCES"
 end
