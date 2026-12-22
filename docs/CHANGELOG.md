@@ -18,6 +18,8 @@
   placing them: the host waits, tells everybody, and the guest's zoo then becomes the shared one. Animals already placed
   are no longer removed by the comparison meanwhile.
 - An animal in a transport box is no longer steered in the other games.
+- **Guided tours**: name, fee, start, end, stops, their activity and habitat, colours. Written and tested without the game; the
+  test on two PCs is still to be run.
 - **Loans** (taken, repaid, closed, repayment changed) and **calls to the staff** (vet for an animal, mechanic for a building, and
   calling them off) reach the other players. Written and tested without the game; the test on two PCs is still to be run.
 - **Slow PCs keep up**: every message that arrived is now applied in each frame, instead of one. A game running at about 15

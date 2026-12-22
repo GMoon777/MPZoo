@@ -143,6 +143,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 ### Tests
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
+- `python mod_test/settings_test.py`, `tours_test.py`: settings, loans, calls to the staff and guided tours between simulated players whose games number things differently.
 - `python mod_test/report_test.py`: "Report a problem" with the real library and launcher, four simulated players and a local report service: what is gathered, what is taken out, the pace, refusals. `report2_test.py`: the same in the game, on two PCs.
 - `python mod_test/orchestrate.py`: runs all of these from one command (`list`, `run quick`, `run full`, `run release`, `status`, `pause`, `resume`): builds, installs on the two PCs, starts and closes the games, keeps the logs of what failed and writes a report. It refuses to run over somebody's game. `orchestrate_test.py` checks it without the games.
 - `mod_test/unload_test.py`, `placing_test.py`, `arrivals_test.py`, `transport_test.py`: a zoo replaced at the worst moments (during a comparison, while a guest places animals, with a whole market page of animals waiting, during a transport).

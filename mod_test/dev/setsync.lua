@@ -80,7 +80,7 @@ local T = W.transform
 local tLists = { { "facilities", "GetAllFacilityEntityIDs" }, { "facilities", "GetAllHabitatsEntityIDs" }, { "facilities", "GetAllExhibitEntityIDs" },
   { "facilities", "GetAllShopEntityIDs" }, { "facilities", "GetAllToiletEntityIDs" }, { "facilities", "GetAllStaffBuildingEntityIDs" },
   { "facilities", "GetAllVendingMachineEntityIDs" }, { "park", "GetAllPowerProducerEntityIDs" }, { "park", "GetAllWaterTreatmentEntityIDs" },
-  { "park", "GetParkEntrances" }, { "habitat", "GetHabitats" } }   -- not the education sources: some of them walk
+  { "park", "GetParkEntrances" }, { "habitat", "GetHabitats" }, { "tours", "GetAllStops" } }   -- not the education sources: some of them walk
 local tMap, tKeyOf, tMapTime = nil, nil, -10
 local function posKey(e)
   local ok, p = pcall(function() return T:CalculateWorldPosition(e) end)
