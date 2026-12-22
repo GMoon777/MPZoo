@@ -7,6 +7,7 @@
   their parts by name and place each time a zoo is sent, and fences are named by where they stand.
 - **Several objects at once** (a selection moved or copied, the brush) reach the other players, as one change that one undo takes back.
   They were not sent before.
+- **The clock of a slow PC** (under 15 frames a second) no longer stays 2 seconds behind the host's.
 - An action on an object that was just placed waits for the other game to have it, instead of being lost.
 - **New: settings of objects** reach the other players, with one undo for the lot: colours (one object, several, a copy), text and
   font of signs, lights, shop fronts, seats, advert targets, animal memorials.

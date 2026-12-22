@@ -3,7 +3,7 @@
 -- Host: sends "SIM|clock|weather|cash|unlimited|cc|unlimitedcc" every second. Guest: H.SIM applies it.
 if MPZ.SimSync and MPZ.SimSync.Stop then pcall(MPZ.SimSync.Stop) end
 local W = api.world.GetWorldAPIs()
-local M = { nMaxRate = 0.25, nGain = 0.1, nDead = 0.05, nErr = 0, nMaxErr = 0, nFrames = 0, nWeatherSet = 0, nCashSet = 0, nRate = 1 }
+local M = { nMaxRate = 0.25, nGain = 0.25, nLearn = 0.02, nSlow = 0, nDead = 0.05, nErr = 0, nMaxErr = 0, nFrames = 0, nWeatherSet = 0, nCashSet = 0, nRate = 1 }
 MPZ.SimSync = M
 MPZ.nSimGen = (MPZ.nSimGen or 0) + 1
 local nGen = MPZ.nSimGen
@@ -32,10 +32,17 @@ MPZ.Coop.H.SIM = function(a)
   local e = tonumber(a[2]) - clock()   -- > 0: this game is behind the host
   M.nErr = e
   if M.nFrames > 5 and math.abs(e) > M.nMaxErr then M.nMaxErr = math.abs(e) end
+  -- below 15 frames a second the game itself slows down (it caps its time step): what this PC lacks is learnt little by little and
+  -- given back all the time, or its clock would stay about 2 s behind. Nothing is learnt while the game is paused.
+  local nHost = tonumber(a[2])
+  local nStep = M.nHostLast and math.max(0, math.min(4, nHost - M.nHostLast)) or 0
+  M.nHostLast = nHost
+  if nStep > 0 and math.abs(e) < 4 and math.abs(e) > M.nDead then M.nSlow = math.max(-0.2, math.min(2, M.nSlow + e * M.nLearn * nStep)) end
   local k = 1
   if math.abs(e) > M.nDead then k = 1 + math.max(-M.nMaxRate, math.min(M.nMaxRate, e * M.nGain)) end
   -- far away (just after loading the host's zoo, which kept running meanwhile): catch up at up to 4x, or nearly stop
   if math.abs(e) > 2 then k = 1 + math.max(-0.9, math.min(3, e * 0.5)) end
+  k = math.max(0.1, math.min(4, k + M.nSlow))
   if not M.ts then M.ts = api.time.AcquireTimeScaler() end
   if k ~= M.nRate then api.time.SetTimeScaler(M.ts, k) M.nRate = k end
   local w = tonumber(a[3])
@@ -49,7 +56,7 @@ MPZ.Coop.H.SIM = function(a)
   return "OK|SIM"
 end
 M.State = function()
-  return string.format("simsync frames=%d err=%.3f s maxerr=%.3f s rate=%.3f weatherset=%d cashset=%d", M.nFrames, M.nErr, M.nMaxErr, M.nRate, M.nWeatherSet, M.nCashSet)
+  return string.format("simsync frames=%d err=%.3f s maxerr=%.3f s rate=%.3f slow=%.3f weatherset=%d cashset=%d", M.nFrames, M.nErr, M.nMaxErr, M.nRate, M.nSlow, M.nWeatherSet, M.nCashSet)
 end
 -- host side
 if not MPZ.sCoopPeer then
