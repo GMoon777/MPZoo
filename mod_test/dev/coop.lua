@@ -23,13 +23,13 @@ local bRemote = false   -- true while a peer action is being applied (so it is n
 local weakK = { __mode = "k" }
 local tHier, tOwner = setmetatable({}, weakK), setmetatable({}, weakK)
 local tWant = { CreateNewPart = true, CloneExistingPart = true, EditExistingPart = true, DestroyExistingPart = true,
-  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true }
+  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true }
 local sLastBlueprint
 local function onCall(rec, name, a1, r1)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
-    rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1) }
+    rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1), nFrom = a1 }
   elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" }
   elseif name == "DestroyExistingPart" then rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
   elseif name == "DestroyExistingParts" then
@@ -39,7 +39,13 @@ local function onCall(rec, name, a1, r1)
   elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
   elseif name == "StartEditingPart_Scenery" then
     local p = rec.tPending[a1]
-    if p and r1 ~= nil then p.obj = r1 rec.tObjs[#rec.tObjs + 1] = p end
+    if p and r1 ~= nil then
+      p.obj = r1 rec.tObjs[#rec.tObjs + 1] = p
+      local PS = MPZ.PartSet   -- its settings (partset.lua)
+      if PS then PS.Hook(r1) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
+    end
+  elseif name == "GetOngoingPartEdit_Scenery" then
+    if r1 ~= nil and MPZ.PartSet then for _, p in ipairs(rec.tObjs) do if p.obj == r1 or p.obj:GetPlacementPartID() == a1 then MPZ.PartSet.Started({ obj = r1 }, p) break end end end
   end
 end
 -- The metatables of the game's change-list objects are wrapped once for the whole run of the game. The wrappers call
@@ -66,6 +72,9 @@ C.chunk = function(self, comp, id, bClone)
   end
 end
 C.destroyed = function(c) tDestroyed[c] = true end
+C.members = function(self, comp, tObjs)
+  if tHier[self] and not bRemote and MPZ.PartSet then MPZ.PartSet.Hook(comp) MPZ.PartSet.Joined(comp, tObjs) end
+end
 C.remVol = function(self, id)
   local rec = tHier[self]
   if rec and not bRemote then
@@ -88,6 +97,13 @@ local function patch(h)
     rawset(mt, "AddVolumeChunkToCompositeObject", function(self, comp, id, bClone, ...)
       if C.chunk then C.chunk(self, comp, id, bClone) end
       return fChunk(self, comp, id, bClone, ...)
+    end)
+  end
+  local fAdd = rawget(mt, "AddPartsToCompositeObject")
+  if type(fAdd) == "function" then
+    rawset(mt, "AddPartsToCompositeObject", function(self, comp, tObjs, ...)
+      if C.members then local ok, err = pcall(C.members, self, comp, tObjs) if not ok then L("members record error " .. tostring(err)) end end
+      return fAdd(self, comp, tObjs, ...)
     end)
   end
   local fRem = rawget(mt, "RemoveVolume")
@@ -215,6 +231,10 @@ local function deser(s, i)
   return nil, j + 1
 end
 MPZ.CoopSer = { ser = ser, deser = deser }
+local okPS, rPS = pcall(dofile, MPZ.sBase .. "partset.lua")   -- the settings of a part (colours, text...)
+L("partset.lua -> " .. tostring(okPS) .. " " .. tostring(rPS))
+if not okPS then MPZ.PartSet = nil end
+local function partText(p) if not MPZ.PartSet then return "" end local ok, s = pcall(MPZ.PartSet.Text, p, function(id) return "\1" .. tostring(id) .. "\2" end) if not ok then L("settings not sent: " .. tostring(s)) return "" end return s end
 -- shape / free-drawn paths: volumes:CreateMoveObjectForVolumeOutline(composite, hierarchy, tOutline, nClip, nGrounded, bSticks)
 do
   local prev = vol.CreateMoveObjectForVolumeOutline
@@ -479,8 +499,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
       L("commit objs=" .. #rec.tObjs .. " del=" .. #rec.tDel .. " splines=" .. #rec.tSplines .. " bp=" .. tostring(rec.tBlueprint ~= nil))
       for _, p in ipairs(rec.tObjs) do
         local id = p.obj:GetPlacementPartID()
-        if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj))
-        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj))
+        if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p))
+        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p))
         else L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
       end
       if #rec.tChunks > 0 then
@@ -587,6 +607,7 @@ H.PLACE = function(a)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
   local obj = clh:StartEditingPart_Scenery(c)
   local vPos = setXform(obj, a, 4)
+  if a[15] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[14], a[15]) end
   local id = obj:GetPlacementPartID()
   local bOk = commit(clh, vPos)
   if bOk then idsOf(nFrom)[id] = tonumber(a[2]) end
@@ -604,6 +625,7 @@ H.MOVE = function(a)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
   local obj = clh:StartEditingPart_Scenery(c)
   local vPos = setXform(obj, a, 3)
+  if a[14] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[13], a[14]) end
   return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
 end
 -- DELETE|id,id,...
@@ -968,11 +990,17 @@ local function forward(a, res, nFromK)
   if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
   local c = a[1]
   local sRest = function(i) return table.concat(a, "|", i) end
+  -- the rest of a PLACE or MOVE: the part ids its settings name (field n) are this game's, marked again for each guest
+  local function withIds(i, n)
+    if not a[n + 1] then return sRest(i) end
+    local t = {} for s in a[n]:gmatch("%d+") do t[#t + 1] = pid(s) end
+    return table.concat(a, "|", i, n - 1) .. "|" .. table.concat(t, ",") .. "|" .. table.concat(a, "|", n + 1)
+  end
   if c == "PLACE" then
     local r = {} for part in (tostring(res) .. "|"):gmatch("(.-)|") do r[#r + 1] = part end   -- OK|PLACE|theirs|mine
-    out("PLACE|" .. tostring(r[4]) .. "|" .. sRest(3), nFromK)
+    out("PLACE|" .. tostring(r[4]) .. "|" .. withIds(3, 14), nFromK)
   elseif c == "MOVE" then
-    out("MOVE|" .. pid(a[2]) .. "|" .. sRest(3), nFromK)
+    out("MOVE|" .. pid(a[2]) .. "|" .. withIds(3, 13), nFromK)
   elseif c == "DELETE" then
     local t = {} for part in a[2]:gmatch("[^,]+") do local sId, sName = part:match("^([^~]+)~?(.*)$") t[#t + 1] = pid(sId) .. "~" .. sName end
     out("DELETE|" .. table.concat(t, ","), nFromK)
@@ -1067,6 +1095,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
 end)
 MPZ.Coop.Uninstall = function()
   bStop = true
+  if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
   rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
   rawset(ws, "LoadBlueprintFromFile", prevLoadBp)

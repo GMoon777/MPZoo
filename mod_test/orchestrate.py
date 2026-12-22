@@ -34,6 +34,7 @@ TESTS = {
     'lobby':     T(['lobby_test.py'], what='lobby, chat, waiting, simulated players'),
     'settings':  T(['settings_test.py'], what='settings and loans, two simulated games'),
     'tours':     T(['tours_test.py'], what='guided tours, a host and two guests simulated'),
+    'partset':   T(['partset_test.py'], what='settings of parts, two simulated games'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'zone':      T(['zone_test.py'], 'menu', 20, what='staff work zones, three players'),
@@ -41,6 +42,7 @@ TESTS = {
     'steam':     T(['steam_test.py'], 'menu', 20, what='a game through Steam\'s network'),
     'report2':   T(['report2_test.py'], 'menu', 15, what='"Report a problem" in the game'),
     'tours2':    T(['tours2_test.py'], 'session', 15, what='guided tours and calls to the staff in the game'),
+    'parts2':    T(['parts2_test.py'], 'session', 15, True, what='colours, texts and lights of parts in the game'),
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
     'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
     'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
@@ -51,10 +53,10 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'arrivals', 'transport'],
-    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
