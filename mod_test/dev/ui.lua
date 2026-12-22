@@ -177,8 +177,8 @@ function paintSaves() {
     var as = s.as || [];
     if (!as.length) tile.appendChild(btn('mpz-off', T('Héberger', 'Host'), function () { }));
     as.forEach(function (m) {
-      var label = as.length === 1 && m === s.mode ? T('Héberger', 'Host') : m === 'Challenge' ? T('Héberger en défi', 'Host as a challenge') : T('Héberger en bac à sable', 'Host as a sandbox');
-      tile.appendChild(btn(m === 'Sandbox' && as.length > 1 ? 'mpz-sec' : '', label, function () { send('host', String(s.i), hostPass.value.replace(/^\s+|\s+$/g, ''), m); }));
+      var label = as.length === 1 && m === s.mode ? T('Héberger', 'Host') : m === 'ScenarioCareer' ? T('Héberger la carrière', 'Host the career') : m === 'Challenge' ? T('Héberger en défi', 'Host as a challenge') : T('Héberger en bac à sable', 'Host as a sandbox');
+      tile.appendChild(btn(m !== as[0] ? 'mpz-sec' : '', label, function () { send('host', String(s.i), hostPass.value.replace(/^\s+|\s+$/g, ''), m); }));
     });
     grid.appendChild(tile);
   });

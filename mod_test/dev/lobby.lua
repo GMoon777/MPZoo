@@ -112,8 +112,9 @@ local function plain(s)
   return ""
 end
 -- how a save of each game mode can be hosted: as itself, or opened as a challenge / a sandbox, as the game's own menu offers
--- (a franchise zoo is played online with Frontier's servers, a career zoo belongs to the career: they are opened as another mode)
-local tHostAs = { Sandbox = { "Sandbox" }, Challenge = { "Challenge" }, Franchise = { "Challenge", "Sandbox" }, ScenarioCareer = { "Challenge", "Sandbox" },
+-- (a franchise zoo is played online with Frontier's servers: it is opened as another mode. A career zoo is hosted as it is,
+-- with its objectives and its story, which are in the save: careersync.lua keeps the guests' on the host's)
+local tHostAs = { Sandbox = { "Sandbox" }, Challenge = { "Challenge" }, Franchise = { "Challenge", "Sandbox" }, ScenarioCareer = { "ScenarioCareer", "Challenge", "Sandbox" },
   ScenarioChallenge = { "Challenge", "Sandbox" } }
 B.Saves = function()
   local hud, t = atMenu(), { bList = true }
@@ -176,7 +177,7 @@ B.Host = function(nSave, sPassword, sMode)
   if K.sRole then K.Stop() end
   B.Reset()
   B.nSave = nSave
-  B.sMode = (sMode == "Challenge") and "Challenge" or "Sandbox"
+  B.sMode = (sMode == "Challenge" or sMode == "ScenarioCareer") and sMode or "Sandbox"
   -- the password the guests must give (empty: none), kept for the next time
   if sPassword ~= nil then cfg().password = field(sPassword, 60):gsub("^%s+", ""):gsub("%s+$", "") MPZ.Menu.Save() end
   for _, s in ipairs(B.Saves()) do if s.i == nSave then B.sSave = s.park ~= "" and s.park or s.save end end
@@ -258,7 +259,7 @@ B.Start = function()
   sys(T("L'hôte lance la partie : chargement...", "The host starts the game: loading..."))
   B.bStarted = true
   setPhase("starting")
-  local ok, err = pcall(hud.LoadZoo, hud, "userPark_" .. tostring(B.nSave), B.sMode or "Sandbox")
+  local ok, err = pcall(hud.LoadZoo, hud, "userPark_" .. tostring(B.nSave), B.sMode ~= "ScenarioCareer" and (B.sMode or "Sandbox") or nil)   -- (a career: as it was saved, the game then opens the career's own hub)
   L("load save " .. tostring(B.nSave) .. " -> " .. tostring(ok) .. " " .. tostring(err))
   if not ok then B.sError = T("Le jeu n'a pas pu charger cette sauvegarde.", "The game could not load this savegame.") B.bStarted = false setPhase("lobbyHost") end
 end
