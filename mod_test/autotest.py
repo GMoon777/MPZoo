@@ -84,7 +84,9 @@ e = val(2, "string.format('%.3f', MPZ.SimSync.nErr)")
 try: check('horloge : ecart PC2 / PC1 < 0,5 s de jeu', abs(float(e)) < 0.5, 'ecart %s s' % e)
 except ValueError: check('horloge', False, e)
 W = "(function() local w=api.world.GetWorldAPIs().weather return tostring((w:GetHUDData()))..' '..tostring(w:GetExposedTemperature()) end)()"
-a, b = both(W); check('meteo et temperature identiques', a == b, '%s / %s' % (a, b))
+a, b = both(W); t = time.time()
+while a != b and time.time() - t < 40: time.sleep(4); a, b = both(W)   # a change of weather takes the guest a moment
+check('meteo et temperature identiques', a == b, '%s / %s apres %.0f s' % (a, b, time.time() - t))
 lua(1, "local m=api.world.GetWorldAPIs().money MPZ.bWasUnl=m:HasUnlimitedCash() m:SetUnlimitedCash(false) m:ModifyCash(-777) return 'x'", 3); time.sleep(2.5)
 C = "api.world.GetWorldAPIs().money:GetCash()"
 a, b = both(C)
