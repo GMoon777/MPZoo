@@ -24,14 +24,15 @@ g = (free(st(1)) or [''])[0]
 if not check('un animal s\'echappe chez l\'hote', g, '%s en %.0f s' % (g[:8], time.time() - t)): sys.exit(1)
 until('il est aussi dehors chez l\'invite', lambda a, b: a.get(g, '')[:2] == 'E-' and b.get(g, '')[:2] == 'E-', 90)
 # the guest's keepers catch their copy while the host's runs on
-print('   mise en caisse chez l\'invite seul :', lua(2, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) return tostring(c)..' '..tostring(raw('BoxAnimal',e))" % g, 4)[0])
+print('   mise en caisse chez l\'invite seul :', lua(2, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
+until('la copie de l\'invite est bien mise en caisse', lambda a, b: b.get(g, '')[1:2] == 'B', 30)
 until('capture par l\'invite seul : defaite', lambda a, b: a.get(g, '')[1:2] == '-' and b.get(g, '')[1:2] == '-', 60)
 # the host's keepers catch theirs
-print('   mise en caisse chez l\'hote :', lua(1, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) return tostring(c)..' '..tostring(raw('BoxAnimal',e))" % g, 4)[0])
+print('   mise en caisse chez l\'hote :', lua(1, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
 until('capture chez l\'hote : en caisse chez l\'invite aussi', lambda a, b: a.get(g, '')[1:2] == 'B' and b.get(g, '')[1:2] == 'B', 60)
 # back home, barriers whole again, in the host's game only
 fences(1); time.sleep(12)
-print('   retour demande chez l\'hote :', lua(1, W + RAW + "local e=find('%s') return tostring(raw('RequestTransportToAssignedHabitat',e))" % g, 4)[0])
+print('   retour demande chez l\'hote :', lua(1, W + RAW + "local e=find('%s') raw('RequestTransportToAssignedHabitat',e) return 'ok'" % g, 4)[0])
 until('revenu dans son enclos dans les deux jeux', lambda a, b: a.get(g) == '--H' and b.get(g) == '--H', 420)
 for pc in (1, 2): print('   PC%d' % pc, {k[:4]: v for k, v in st(pc).items()})
 same_parts('pieces identiques'); check('les deux jeux tiennent', alive(1) and alive(2)); print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
