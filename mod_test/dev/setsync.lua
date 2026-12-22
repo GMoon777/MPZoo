@@ -44,7 +44,7 @@ local tCalls = {
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e", SetStationLoadRules = "s" },
   ridestation = { SetStationName = "t" },
-  parkzone = { SetParkZoneIcon = "z", SetParkZoneName_PlayerOverride = "z", SetZoneSpatialBounds = "z", SetParkZoneVisibleToPlayer = "z", SetParkZoneInteractableToPlayer = "z" },
+  parkzone = { SetParkZoneName_PlayerOverride = "z" },   -- icons, bounds, visibility: only in a screen of the game's makers (and a wrong icon crashes)
   staff = { RequestJob = "j", WithdrawalJob = "j", SetFlexiColourForStaffType = "-", ResetFlexiColourForStaffType = "-",
     SetApplyStaffTypeFlexiColoursToNewStaff = "-", ApplyFlexiColoursToStaffType = "-" },
   money = { TakeLoanOffer = "-", RepayLoan = "l", CompletePaidLoan = "l", SetLoanRepaymentAmount = "l" },
@@ -305,6 +305,12 @@ MPZ.Coop.H.SET = function(a)
   if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
+  if sFn == "SetExhibitInteriorSpecies" then
+    local okS, bS = pcall(function()
+      for _, v in pairs(W.exhibits:GetAnimalDatabaseEntries()) do if v.sSpecies == t[2] then return W.exhibits:ExhibitTypeSupportsSpecies(W.exhibits:GetExhibitType(t[1]), t[2]) end end
+    end)
+    if not okS or not bS then return "REFUSED|SET|" .. sFn .. "|species " .. tostring(t[2]) end
+  end
   -- two players who take the same loan at once: it was taken here already
   if sFn == "TakeLoanOffer" and loanId(t[1]) then return "REFUSED|SET|" .. sFn .. "|already running" end
   bApply = true

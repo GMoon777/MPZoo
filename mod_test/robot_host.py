@@ -23,6 +23,7 @@ def main(zoo, minutes):
             for f in r.frames():
                 if f.startswith('PLACE|'): send('OK|PLACE|%s|900001' % f.split('|')[1])
                 if not f.startswith(QUIET): out.write(f + '\n'); out.flush()
+                if f == 'IDS|ASK': send('IDS|SAME')
                 if f.startswith('RESYNC|DONE'): send('IDS|SAME'); print('le jeu a charge le zoo', flush=True)
             if time.time() - ka > 4: ka = time.time(); send('KA')
             with open(IN, encoding='utf8') as h: h.seek(pos); new = h.read(); pos = h.tell()
