@@ -82,7 +82,10 @@ MPZ.Coop.H.APOS = function(a)
 end
 -- Direct link between two games: the host's ANIM frame is applied as it arrives; errors are kept in M.tErr.
 M.tErr = {}
+-- the first seconds of a session are the end of a load: the animals are left alone until the game has settled
+local nAnimFrom = api.time.GetTotalTimeUnscaled() + 4
 MPZ.Coop.H.ANIM = function(a)
+  if api.time.GetTotalTimeUnscaled() < nAnimFrom then return "OK|ANIM|later" end
   if a[4] and MPZ.Drift and MPZ.Drift.HostOut then
     local ok, err = pcall(MPZ.Drift.HostOut, a[4], a[3])
     if not ok and M.sErrOut ~= err then M.sErrOut = err MPZ.log("ANIM escaped animals: " .. tostring(err)) end

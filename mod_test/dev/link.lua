@@ -33,6 +33,7 @@ local tStream = { ANIM = true, APOS = true, SIM = true, RATING = true, FENCES = 
 local function worldReady()
   local ok, r = pcall(function()
     if api.world.GetActive() ~= "sandbox" then return false end
+    if api.game.IsInWorldSwitch and api.game.IsInWorldSwitch() then return false end   -- (the old zoo and the new one are both "sandbox")
     if lsm():HasPendingParkLoad() then return false end
     local W = api.world.GetWorldAPIs()
     return W ~= nil and W.park ~= nil and W.placement ~= nil and W.park:GetParkName() ~= nil
@@ -362,6 +363,7 @@ local function onFrame(s, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
   elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
+  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end
@@ -709,8 +711,10 @@ M.Tick = function()
   local bReady = worldReady()
   if bReady then MPZ.bLeavingZoo, MPZ.bQuitToMenu = nil, nil end   -- in a zoo again: the hub can be told from the menu again
   if not bReady then M.tReady = nil
-  elseif not M.tReady then M.tReady = t end
-  local bStable = bReady and (t - M.tReady) > 3
+  elseif not M.tReady then M.tReady = t M.nReadyTicks = 0 end
+  -- 3 s and 30 turns of the game: one long frame at the end of a load must not count as three quiet seconds
+  if bReady then M.nReadyTicks = (M.nReadyTicks or 0) + 1 end
+  local bStable = bReady and (t - M.tReady) > 3 and M.nReadyTicks > 30
   if bReady and not M.tMoney then pcall(function() M.tMoney = api.world.GetWorldAPIs().money end) end
   if not bReady and not M.bInHub then M.tMoney = nil end
   if M.bBackFromHub and bStable then M.BackFromHub() end
