@@ -77,11 +77,11 @@ lua(2, "MPZ.bTestSafe=true return 'x'", 3)
 same_parts('zoos identiques apres la connexion')
 # wrong password: the host must refuse and listen to nothing
 n0 = val(2, "MPZ.Link.nSyncs")
-lua(1, "MPZ.Link.sPassword='autre' return 'x'", 3); lua(2, "MPZ.N.close() return 'x'", 3)
+lua(1, "MPZ.Link.sPassword='autre' return 'x'", 3); lua(2, "MPZ.N.drop(1) return 'x'", 3)
 t = time.time(); e = ''
 while time.time() - t < 60 and 'wrong password' not in e: time.sleep(4); e = val(2, "MPZ.Link.sLastError")
 check('mauvais mot de passe : refuse par l\'hote', 'wrong password' in e and val(1, "MPZ.Link.bPeerHello") == 'false', 'invite: %s  hote bPeerHello=%s' % (e, val(1, "MPZ.Link.bPeerHello")))
-lua(1, "MPZ.Link.sPassword='essai 1' return 'x'", 3); lua(2, "MPZ.Link.sLastError=nil MPZ.N.close() return 'x'", 3)
+lua(1, "MPZ.Link.sPassword='essai 1' return 'x'", 3); lua(2, "MPZ.Link.sLastError=nil MPZ.N.drop(1) return 'x'", 3)
 t = time.time(); s = ''
 while time.time() - t < 150:
     s = val(2, "MPZ.Link.State()")
