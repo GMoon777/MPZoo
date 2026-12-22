@@ -8,7 +8,7 @@ for pc in (1, 2):
 def syncs(pc): r = val(pc, 'MPZ.Link.nSyncs'); return int(r) if r.isdigit() else -1
 UNKNOWN = "MPZ.tTasks[#MPZ.tTasks+1]=api.task.Spawn(function() local U=api.undo while U.IsPreviewingChangeList() do api.task.YieldFrame() end local h=api.world.GetWorldAPIs().editors:CreateUndoOperationsHierarchy() local cl=h:GetFullUndoChangeList() local w,p=U.PreviewChangeList(cl) while w==nil or p==nil do api.task.YieldFrame() w,p=U.PreviewChangeList(cl) end while not U.IsOperationComplete(w) do api.task.YieldFrame() end local b,n=U.CanCommitPreview(p),0 while b==nil and n<300 do n=n+1 api.task.YieldFrame() b=U.CanCommitPreview(p) end MPZ.sUnk=tostring(b) if b then U.CommitPreview(p) else U.CancelPreview(p) end end) return 1"
 SHARE = "tostring(MPZ.Link.tShareAt ~= nil)"
-act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); act(2, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-404"); p2 = val(2, 'MPZ.nLanPart')
+act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); act(2, "sOp='PLACE',sName='FAC_Guest_TourPoint',x=20,y=2.25,z=-404"); p2 = val(2, 'MPZ.nLanPart')
 check('construction ordinaire : aucun partage prevu', both(SHARE) == ('false', 'false'), both(SHARE)); act(1, "sOp='DELETE'"); check('suppression ordinaire non plus', both(SHARE) == ('false', 'false'), both(SHARE))
 s0 = syncs(2); lua(1, UNKNOWN, 3); time.sleep(4); print('   commit', val(1, 'MPZ.sUnk')); check('changement inconnu de l\'hote : partage prevu', val(1, SHARE) == 'true', val(1, SHARE))
 time.sleep(8); check('... pas tout de suite : il construit peut-etre encore', syncs(2) == s0, syncs(2)); t = time.time()

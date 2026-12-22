@@ -37,7 +37,7 @@ class Fake:
         if c not in ('KA', 'SIM', 'ANIM', 'APOS', 'RATING', 'DRIFT'): self.got.append(f)
         if c == 'FILE' and a[1] == 'END':
             self.loaded = True
-            if not getattr(self, 'hold', False): self.send('RESYNC|DONE')
+            if not getattr(self, 'hold', False): self.send('RESYNC|DONE'); self.send('IDS|SAME')
         elif c == 'PLACE': self.next_id += 1; self.ids[int(a[1])] = self.next_id; self.send('OK|PLACE|%s|%d' % (a[1], self.next_id))
         elif c in ('MOVE', 'DELETE'): self.send('OK|%s|%s' % (c, a[1]))
         elif c in ('SIM', 'ANIM', 'RATING', 'DRIFT', 'IDMAP'): self.send('OK|' + c)

@@ -592,6 +592,7 @@ end
 local function peerLost(k)
   L("peer " .. k .. " lost")
   M.tPeers[k] = nil
+  if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
   if M.tPlacing then M.tPlacing[k] = nil end
   local bWasUp = M.bUp
   updateUp()
