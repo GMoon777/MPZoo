@@ -25,7 +25,7 @@ local function api_(name, ...) local t = {} for _, f in ipairs({ ... }) do t[f] 
 W = { scenery_signage = api_('s', 'SetTextOnSign', 'SetFontOnSign', 'SetAnimalMemorialName'), scenery_lights = api_('l', 'SetLightState'), facilities = api_('f', 'SetPerkOnStaffBuildingMoveObject'),
   scenery = api_('sc', 'SetPartSwapperSelectedPrefab'), scenery_guests = api_('g', 'SetUseSeatingOnly', 'AddSeatingArea', 'RemoveSeatingArea', 'SetAdvertTargetData', 'SetVistaPointFocusEntityID', 'SetVistaPointFocusSceneryPart') }
 W.scenery_guests.AdvertTarget_Shop, W.scenery_guests.AdvertTarget_Habitat, W.scenery_guests.AdvertTarget_Exhibit = 1, 2, 3
-W.scenery.IsSignPart = function(_, id) return id == nOff + 50 or id == nOff + 7 end W.scenery.IsLightPart = function(_, id) return id == nOff + 7 end W.scenery_signage.GetTextOnSign = function() return 'Singes' end W.scenery_signage.GetFontOnSign = function() return 'Arial' end
+W.scenery.IsSignPart = function(_, id) return id == nOff + 50 or id == nOff + 7 or id == nOff + 9 end W.scenery.IsLightPart = function(_, id) return id == nOff + 7 end W.scenery_signage.GetTextOnSign = function() return 'Singes' end W.scenery_signage.GetFontOnSign = function() return 'Arial' end
 W.scenery.CreateBuildingPartSet = function() return { Add = function(self, id) self.id = id end } end
 W.scenery_flexicolour = { GetFlexiColourForPartSet = function(_, set) assert(set.id == nOff + 50) return { Wood = { { vColour = vec(1, 0.5, 0) } }, Cloth = { { bIsPattern = true, vColour = vec(1, 1, 1) } } } end }
 api = { world = { GetWorldAPIs = function() return W end } }
