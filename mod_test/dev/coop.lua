@@ -989,6 +989,7 @@ local function forward(a, res, nFromK)
 end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local co, coFrom, coA
+  local sAnim, kAnim   -- the newest animal positions that arrived: the older ones are out of date
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
     -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
@@ -1003,6 +1004,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           local n = N.poll()
           if bLink then MPZ.Link.Seen(n) end
           if n >= 0 then s = readFrame(n) k = N.from() end
+          if s and s:sub(1, 5) == "ANIM|" and not tLinkCmd.ANIM then sAnim, kAnim = s, k s = false   -- applied once nothing else waits
+          elseif not s and sAnim then s, k = sAnim, kAnim sAnim = nil end
         end
         bGot = s ~= nil
         if s and tLinkCmd[s:match("^[^|]*")] then

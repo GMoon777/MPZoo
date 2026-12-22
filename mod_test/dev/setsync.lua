@@ -130,7 +130,7 @@ M.Keys = function() rebuild() local r = {} for k in pairs(tMap) do r[#r + 1] = k
 -- running loans: number <-> name of the offer
 local function loans() local ok, t = pcall(function() return W.money:GetActiveLoansList() end) return ok and type(t) == "table" and t or {} end
 local function loanName(n) for _, l in pairs(loans()) do if l.nActiveLoanID == n then return l.sLoanOfferID end end end
-local function loanId(s) for _, l in pairs(loans()) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
+local function loanId(s) for _, l in pairs(loans()) do if l.sLoanOfferID == s then return l.nActiveLoanID, l.nDebtRemaining end end end
 -- a call to the staff about an animal names it by its GUID ("g..."), any other by the place where it stands ("p...")
 local function animalJob(n)
   for _, s in ipairs({ "AnimalFuneral", "AnimalTranquilisation", "AnimalTransport" }) do if n ~= nil and W.staff["JobType_" .. s] == n then return true end end
@@ -206,10 +206,20 @@ MPZ.Coop.H.SET = function(a)
     local x
     if animalJob(nJob) then x = c == "g" and animalByGuid(s) or nil else x = c == "p" and fromPeer(s) or nil end   -- never a building's job on an animal, or the reverse
     if not x then return "REFUSED|SET|" .. sFn .. "|no subject " .. tostring(sTarget) end
+    -- as the game's screens: asked once, called off only while it exists
+    local okJ, bHas = pcall(function() return W.staff:DoesJobTypeExistOnSubject(x, nJob) end)
+    if okJ and (bHas and true or false) == (sFn == "RequestJob") then return "OK|SET|" .. sFn .. "|nothing to do" end
     n = 1 t[1] = x
   elseif sKind == "l" then
-    local x = loanId(sTarget)
+    local x, nDebt = loanId(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|no running loan " .. tostring(sTarget) end
+    -- as the game's screen: a loan is closed once repaid, and repaid while something is due (each game repays at its own pace)
+    if sFn ~= "SetLoanRepaymentAmount" and type(nDebt) == "number" and (sFn == "CompletePaidLoan") ~= (nDebt <= 0) then
+      if sFn == "RepayLoan" then return "OK|SET|" .. sFn .. "|repaid already" end
+      pcall(M.tPrev["money:RepayLoan"], W.money, x)   -- closed at the other player's: what is left here is due now
+      x, nDebt = loanId(sTarget)
+      if not x or type(nDebt) == "number" and nDebt > 0 then return "REFUSED|SET|" .. sFn .. "|still due" end
+    end
     n = 1 t[1] = x
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end

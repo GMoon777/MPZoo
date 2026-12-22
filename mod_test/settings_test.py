@@ -10,20 +10,22 @@ local ACTIVE, nLoan, OFFERS = {}, nOff, { SmallLoan = 500, ModerateLoan = 5000 }
 local money = {
   GetActiveLoansList = function() return ACTIVE end,
   TakeLoanOffer = function(_, s) for _, l in ipairs(ACTIVE) do assert(l.sLoanOfferID ~= s, "taken twice") end
-    nLoan = nLoan + 1 ACTIVE[#ACTIVE + 1] = { nActiveLoanID = nLoan, sLoanOfferID = s, nPeriodicRepayment = 10, nLeft = OFFERS[s] } CASH = CASH + OFFERS[s] end,
+    nLoan = nLoan + 1 ACTIVE[#ACTIVE + 1] = { nActiveLoanID = nLoan, sLoanOfferID = s, nPeriodicRepayment = 10, nDebtRemaining = OFFERS[s] } CASH = CASH + OFFERS[s] end,
   SetLoanRepaymentAmount = function(_, n, v) for _, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then l.nPeriodicRepayment = v return end end error("no loan " .. n) end,
-  RepayLoan = function(_, n) for _, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then CASH = CASH - l.nLeft l.nLeft = 0 return end end error("no loan " .. n) end,
-  CompletePaidLoan = function(_, n) for i, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then table.remove(ACTIVE, i) return end end error("no loan " .. n) end }
+  RepayLoan = function(_, n) for _, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then assert(l.nDebtRemaining > 0, "nothing due") CASH = CASH - l.nDebtRemaining l.nDebtRemaining = 0 return end end error("no loan " .. n) end,
+  CompletePaidLoan = function(_, n) for i, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then assert(l.nDebtRemaining <= 0, "still due") table.remove(ACTIVE, i) return end end error("no loan " .. n) end }
 local function vec(x) return { GetX = function() return x end, GetY = function() return 0 end, GetZ = function() return 5 end } end
+function staff_has(e, n) return JOBS[(e == SHOP and "shop" or "boar") .. n] ~= nil end
 JOBS, SHOP, BOAR = {}, nOff + 1, nOff + 2      -- one building, one animal: other numbers in each game
 local staff = { JobType_AnimalFuneral = 7, JobType_AnimalTranquilisation = 8, JobType_AnimalTransport = 9, JobType_FacilityRepair = 3,
-  RequestJob = function(_, e, n, b1, b2) assert(b1 == true and b2 == true) JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = true end,
-  WithdrawalJob = function(_, e, n) JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = nil end }
+  DoesJobTypeExistOnSubject = function(_, e, n) return JOBS[(e == SHOP and "shop" or "boar") .. n] ~= nil end,
+  RequestJob = function(_, e, n, b1, b2) assert(b1 == true and b2 == true) assert(not staff_has(e, n), "asked twice") JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = true end,
+  WithdrawalJob = function(_, e, n) assert(staff_has(e, n), "no such job") JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = nil end }
 function jobs() local r = {} for k in pairs(JOBS) do r[#r + 1] = k end table.sort(r) return table.concat(r, ",") end
 W = { money = money, staff = staff, animals = { EntityIDToAnimalGUID = function(_, e) assert(e == BOAR, "not an animal: the game would crash") return "guid-boar" end },
   animalsDataHelpers = { GetAllAnimalEntities = function() return { BOAR } end }, transform = { CalculateWorldPosition = function(_, e) return vec(e - nOff) end }, facilities = { GetAllFacilityEntityIDs = function() return { SHOP } end }, habitat = {}, park = {} }
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
-function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nLeft end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
+function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nDebtRemaining end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
 function id(s) for _, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.SET(a) end
 function take() local r = table.concat(OUT, "\n") OUT = {} return r end
@@ -53,12 +55,18 @@ H.execute('W.money:RepayLoan(id("ModerateLoan"))'); pump(); check('rembourse par
 H.execute('W.money:CompletePaidLoan(id("ModerateLoan"))'); pump(); check('pret solde retire des deux cotes', same() and 'Moderate' not in state()[1], state())
 H.execute('W.money:TakeLoanOffer("ModerateLoan")'); G.execute('W.money:TakeLoanOffer("ModerateLoan")'); r = pump()
 check('meme pret pris au meme instant : une seule fois chacun', same() and all('REFUSED' in x for x in r), (r, state()))
-H.execute('W.money:CompletePaidLoan(id("SmallLoan"))'); G.execute('W.money:RepayLoan(id("SmallLoan"))'); r = pump()
+H.execute('W.money:RepayLoan(id("SmallLoan"))'); G.execute('W.money:RepayLoan(id("SmallLoan"))'); r = pump()
+check('rembourse par les deux au meme instant : une seule fois chacun', same() and all(x.startswith('OK') for x in r), (r, state()))
+G.execute('for _, l in ipairs(W.money:GetActiveLoansList()) do if l.sLoanOfferID == "ModerateLoan" then l.nDebtRemaining = 0 end end W.money:CompletePaidLoan(id("ModerateLoan"))'); r = pump()
+check('fini chez l\'invite avant l\'hote : solde aussi chez l\'hote', 'Moderate' not in state()[0] and 'Moderate' not in state()[1] and r[0].startswith('OK'), (r, state()))
+H.execute('W.money:CompletePaidLoan(id("SmallLoan"))'); G.execute('W.money:CompletePaidLoan(id("SmallLoan"))'); r = pump()
 check('pret inconnu chez l\'autre : refuse, sans erreur', any('REFUSED' in x for x in r) and not any('ERROR' in x for x in r), r)
 def jobs(): return H.globals().jobs(), G.globals().jobs()
 H.execute('W.staff:RequestJob(BOAR, 8, true, true)'); r = pump(); check('veterinaire appele par l\'hote pour un animal', jobs() == ('boar8', 'boar8'), (r, jobs()))
 G.execute('W.staff:RequestJob(SHOP, 3, true, true)'); r = pump(); check('mecanicien appele par l\'invite pour un batiment', jobs() == ('boar8,shop3',) * 2, (r, jobs()))
 G.execute('W.staff:WithdrawalJob(BOAR, 8)'); H.execute('W.staff:WithdrawalJob(SHOP, 3)'); r = pump(); check('appels annules', jobs() == ('', ''), (r, jobs()))
+H.execute('W.staff:RequestJob(BOAR, 8, true, true)'); G.execute('W.staff:RequestJob(BOAR, 8, true, true)'); r = pump(); check('meme appel des deux cotes au meme instant : une fois chacun', jobs() == ('boar8', 'boar8') and all(x.startswith('OK') for x in r), (r, jobs()))
+H.execute('W.staff:WithdrawalJob(BOAR, 8)'); G.execute('W.staff:WithdrawalJob(BOAR, 8)'); r = pump(); check('annule des deux cotes au meme instant', jobs() == ('', '') and all(x.startswith('OK') for x in r), (r, jobs()))
 r = [H.globals().recv('SET|staff|RequestJob|p1.00,0.00,5.00#1|n8~b1~b1'), H.globals().recv('SET|staff|RequestJob|gguid-boar|n3~b1~b1'), H.globals().recv('SET|staff|RequestJob|gabsent|n8~b1~b1')]
 check('travail d\'animal sur un batiment, ou l\'inverse : refuse', all(x.startswith('REFUSED') for x in r) and jobs()[0] == '', r)
 check('rien n\'est renvoye en echo', H.globals().take() == '' and G.globals().take() == '')
