@@ -35,6 +35,7 @@ TESTS = {
     'settings':  T(['settings_test.py'], what='settings and loans, two simulated games'),
     'tours':     T(['tours_test.py'], what='guided tours, a host and two guests simulated'),
     'partset':   T(['partset_test.py'], what='settings of parts, two simulated games'),
+    'careersync': T(['careersync_test.py'], what='the story of a career, a host and two guests simulated'),
     'gamesync':  T(['gamesync_test.py'], what='marketing and challenges, a host and two guests simulated'),
     'health':    T(['health_test.py'], what='diseases, two simulated games'),
     'ids':       T(['ids_test.py'], what='numbers of the parts, paired between two games'),
@@ -54,6 +55,9 @@ TESTS = {
     'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
     'ids2':      T(['ids2_test.py'], 'session', 15, what='parts moved and removed after a synchronisation of a changed zoo'),
     'exhibit2':  T(['exhibit2_test.py'], 'session', 10, what='settings of an exhibit, names of the zones'),
+    'exhibit3':  T(['exhibit3_test.py'], 'session', 20, what='animals of the exhibits: births and deaths of the host, sales, names'),
+    'sync30':    T(['sync30_test.py'], 'session', 90, what='the zoo sent thirty times in a row while the host builds'),
+    'career2':   T(['career2_test.py'], 'menu', 25, what='the career played together: the story stays the host\'s'),
     'escape2':   T(['escape2_test.py'], 'session', 20, True, what='wear of the barriers, animals that get out'),
     'escape3':  T(['escape3_test.py'], 'session', 25, what='which animals got out or were caught, one by one'),
     'difficulty2': T(['difficulty2_test.py'], 'session', 8, True, what='the difficulty set by one player'),
@@ -71,11 +75,12 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
+    'new':     ['careersync', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
 }
 
 class Paused(Exception): pass
