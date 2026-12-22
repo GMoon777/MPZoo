@@ -23,9 +23,11 @@ check('le PC 2 voit qui charge', 'Lent charge le zoo (1/2' in val(2, WAIT), val(
 base = val(1, PARTS)
 act(2, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); pumpw(F, 6)
 check('pendant l\'attente : la construction du PC 2 est acceptee', val(1, PARTS) != base and val(1, PARTS) == val(2, PARTS), val(1, PARTS) + ' / ' + val(2, PARTS))
-check('pendant l\'attente : elle part aussi au joueur lent', 'FAC_Guest_Toilet' in (F.last('PLACE|') or ''))
+check('pendant l\'attente : le joueur lent ne recoit encore rien, il charge', F.last('PLACE|') is None, F.last('PLACE|'))
 act(2, "sOp='DELETE'"); pumpw(F, 6)
-F.send('RESYNC|DONE'); pumpw(F, 6)
+F.send('RESYNC|DONE'); F.send('IDS|SAME'); pumpw(F, 6)
+ops = [f.split('|')[0] for f in F.got if f.startswith(('PLACE|', 'DELETE|'))]
+check('des qu\'il a fini : il recoit la construction puis le retrait, dans l\'ordre', 'FAC_Guest_Toilet' in (F.last('PLACE|') or '') and ops == ['PLACE', 'DELETE'], ops)
 check('le joueur lent a fini : la partie reprend chez l\'hote', val(1, PAUSED).startswith('false'), val(1, PAUSED))
 check('... et chez le PC 2', val(2, PAUSED).startswith('false'), val(2, PAUSED))
 check('... message de reprise', val(1, WAIT) == 'nil' and val(2, WAIT) == 'nil' and 'reprend' in val(2, "MPZ.Lobby.tChat[#MPZ.Lobby.tChat].text"))
