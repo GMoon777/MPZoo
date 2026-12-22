@@ -60,11 +60,16 @@ CE QUI EST PARTAGÉ
 ------------------
   - Construction : objets, bâtiments, plans, allées, barrières, terrain, suppression, annuler/rétablir.
   - Temps : pause, vitesse, date, saison, météo.
-  - Argent et crédits de préservation.
-  - Employés : embauche, renvoi, déplacement, salaire, formation, recherche, zones de travail.
+  - Argent, crédits de préservation, prêts.
+  - Objets : couleurs, texte des panneaux, lumières, façades des boutiques.
+  - Visites guidées, marketing, horaires, noms, options de bac à sable.
+  - Employés : embauche, renvoi, déplacement, salaire, formation, recherche, zones de travail,
+    uniformes, appels (vétérinaire, mécanicien).
   - Réglages : prix, ouverture/fermeture, chauffages, nourriture, contraception, etc.
-  - Animaux : positions, noms, vente, relâcher, quarantaine. Les naissances et les morts sont
-    décidées par le jeu de l'hôte.
+  - Animaux : positions, noms, vente, relâcher, quarantaine. Les naissances, les morts et les
+    maladies sont décidées par le jeu de l'hôte.
+  - Toute autre construction (rails, portes, piliers de toit...) : le zoo de celui qui construit est
+    envoyé à tous une fois qu'il a terminé (environ 25 secondes).
   - Note et réputation du zoo, nombre de visiteurs visé.
 Le mod surveille en permanence que les deux zoos sont identiques. S'il voit un écart (par exemple une
 naissance chez l'hôte), le zoo de l'hôte est renvoyé à l'invité, dont le jeu affiche alors l'écran de
@@ -81,8 +86,8 @@ LIMITES CONNUES
     joueur y est, la partie continue pour les autres ; à son retour, ce qui s'est passé est appliqué
     sans rechargement. Les animaux achetés au marché (ou sortis du stockage) n'existent d'abord que
     dans le zoo de l'acheteur : dès qu'il les a placés dans leur enclos, son zoo devient le zoo commun
-    et les autres le chargent une fois (environ 25 secondes, partie en pause pour tous). Si deux
-    joueurs ramènent des animaux exactement en même temps, seuls les premiers sont gardés.
+    et les autres le chargent une fois (environ 25 secondes, partie en pause pour tous). Pendant
+    qu'un joueur fait venir des animaux, ceux des autres restent au hub et partent un peu plus tard.
   - Seul l'hôte sauvegarde la partie commune.
   - Essayé en bac à sable et en défi. Une franchise ou une carrière se joue en défi ou en bac à
     sable (pas en ligne, ni comme étape de la carrière).

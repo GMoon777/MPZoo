@@ -57,18 +57,23 @@ WHAT IS SHARED
 --------------
   - Building: objects, buildings, blueprints, paths, barriers, terrain, deletion, undo/redo.
   - Time: pause, speed, date, season, weather.
-  - Money and conservation credits.
-  - Staff: hiring, firing, moving, salary, training, research, work zones.
+  - Money, conservation credits, loans.
+  - Objects: colours, text of signs, lights, shop fronts.
+  - Guided tours, marketing, opening hours, names, sandbox options.
+  - Staff: hiring, firing, moving, salary, training, research, work zones, uniforms,
+    calls (vet, mechanic).
   - Settings: prices, open/closed, heaters, food, contraception, and so on.
-  - Animals: positions, names, selling, release, quarantine. Births and deaths are decided by the
-    host's game.
+  - Animals: positions, names, selling, release, quarantine. Births, deaths and diseases are
+    decided by the host's game.
+  - Anything else that is built (rails, gates, roof pillars...): the builder's zoo is sent to
+    everybody once they are done (about 25 s).
   - Zoo rating and reputation, target number of guests.
 The mod keeps checking that both zoos are identical. When it sees a difference (a birth on the host,
 for example), the host's zoo is sent to the guest again, whose game then shows the loading screen for
 a few seconds: this is normal.
 
-KNOWN LIMITS (version 0.3)
---------------------------
+KNOWN LIMITS
+------------
   - Up to 9 players: one host and 8 guests. Every guest talks to the host, which passes the
     actions on. When a player joins during a game, every guest receives the host's zoo again.
   - Guests (visitors) are simulated by each game: their number follows the same target, but they are
@@ -77,8 +82,8 @@ KNOWN LIMITS (version 0.3)
     game goes on for the others; back in the zoo, what happened meanwhile is applied without
     reloading. Animals bought at the market (or taken from the storage) first exist in the buyer's
     zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and
-    the others load it once (about 25 s, the game paused for everyone). If two players bring animals
-    back at the very same time, only the first ones are kept.
+    the others load it once (about 25 s, the game paused for everyone). While a player is
+    bringing animals, the others' stay in the hub and can be sent a minute later.
   - Only the host saves the shared zoo.
   - Tested in sandbox and challenge modes. A franchise or career zoo is played as a challenge or a
     sandbox (not online, not as a step of the career).

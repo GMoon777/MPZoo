@@ -1,7 +1,23 @@
 # Changelog
 
-## 0.5.0 (2026-12-21) - report a problem
+## 0.5.0 (2026-12-22) - the same object in every game
 
+- **Moving or changing an object could act on another one in the other games.** The game numbers the parts of a zoo again when it
+  loads one that was changed: in our test zoo 3081 of 3154 parts had another number in the guest's game. Both games now pair
+  their parts by name and place each time a zoo is sent, and fences are named by where they stand.
+- **New: settings of objects** reach the other players, with one undo for the lot: colours (one object, several, a copy), text and
+  font of signs, lights, shop fronts, seats, advert targets, animal memorials.
+- **New: guided tours, loans, calls to the staff** (vet, mechanic, and calling them off), **marketing campaigns, sandbox options,
+  opening hours, uniforms, names** given to habitats and buildings, souvenir displays, exhibit animals (name, contraception,
+  moving), boxing and unboxing an animal, removing a carcass.
+- **New: diseases follow the host's zoo**, like births and deaths.
+- **New: a safety net.** What the mod cannot describe to the others (rails, habitat gates, roof pillars, park zones, wild
+  territories) is shared by sending the builder's zoo to everybody once they are done.
+- **Two players at the animal market**: while one is bringing animals to the zoo, the others' stay in the hub and they are told so.
+  Before, the second player's animals could be lost.
+- **Nine players** tested (one real guest and seven scripted ones): the host answers in 0.2 s and keeps its frame rate.
+- The conservation rating is the host's. A slider sends about ten values, not hundreds, and is never switched off any more.
+- The players are told when Planet Zoo 2 was updated since MPZoo was tested, or when one of them has another version of the game.
 - **Report a problem**, in the session panel of the game and in the launcher: the mod's log of every player of the session
   is gathered in a few seconds, the launcher asks what happened, makes one zip and opens a GitHub issue already written.
   Nothing leaves the reporting PC for GitHub before its player clicks.
@@ -18,10 +34,6 @@
   placing them: the host waits, tells everybody, and the guest's zoo then becomes the shared one. Animals already placed
   are no longer removed by the comparison meanwhile.
 - An animal in a transport box is no longer steered in the other games.
-- **Guided tours**: name, fee, start, end, stops, their activity and habitat, colours. Written and tested without the game; the
-  test on two PCs is still to be run.
-- **Loans** (taken, repaid, closed, repayment changed) and **calls to the staff** (vet for an animal, mechanic for a building, and
-  calling them off) reach the other players. Written and tested without the game; the test on two PCs is still to be run.
 - **Slow PCs keep up**: every message that arrived is now applied in each frame, instead of one. A game running at about 15
   frames a second fell several seconds behind the other players.
 

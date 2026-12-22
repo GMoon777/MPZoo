@@ -71,21 +71,24 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 | | |
 |---|---|
 | **Building** | Objects, buildings, blueprints, paths (every tool), barriers, terrain brushes, demolition, undo / redo |
+| **Objects** | Colours, text of signs, lights, shop fronts, seats, advert targets, memorials |
 | **Time** | Pause, speed, date, season, weather |
-| **Money** | Cash and conservation credits |
-| **Staff** | Hiring, firing, moving, salary, training, research, work zones |
-| **Settings** | Prices, opening / closing, heaters, food, contraception... |
-| **Animals** | Positions, names, sale, release, quarantine. Births and deaths are decided by the host's game |
-| **Zoo** | Rating, reputation, target number of guests |
+| **Money** | Cash, conservation credits, loans |
+| **Staff** | Hiring, firing, moving, salary, training, research, work zones, uniforms, calls (vet, mechanic) |
+| **Visitors' services** | Guided tours, marketing, prices, opening hours, souvenir displays |
+| **Settings** | Names, opening / closing, heaters, food, contraception, sandbox options... |
+| **Animals** | Positions, names, sale, release, quarantine, boxing. Births, deaths and diseases are decided by the host's game |
+| **Zoo** | Rating, reputation, conservation rating, target number of guests |
+| **Anything else that is built** | Rails, habitat gates, roof pillars, park zones, wild territories: the builder's zoo is sent to everybody once they are done (about 25 s) |
 
 ## Known limitations
 
-- **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and a scripted third player: please report what you see with three or more real players. When a player joins during a game, every guest receives the host's zoo again (about 25 s of loading).
+- **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and up to seven scripted players: please report what you see with three or more real players. When a player joins during a game, every guest receives the host's zoo again (about 25 s of loading).
 - **Game modes.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
-- **The hub** (animal market, storage, research): every player can use it. While a player is there the game goes on for the others; back in the zoo, what happened meanwhile is applied, and nobody reloads. Animals brought from the market or the storage are created by the game in the buyer's zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and the other players load it once (about 25 s, the game paused for everyone). If two players bring animals back at the very same time, only the first ones are kept.
-- **Challenges** are not replicated action by action: the guest gets them with the host's zoo.
-- **The conservation rating** is computed by each game and can differ.
+- **The hub** (animal market, storage, research): every player can use it. While a player is there the game goes on for the others; back in the zoo, what happened meanwhile is applied, and nobody reloads. Animals brought from the market or the storage are created by the game in the buyer's zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and the other players load it once (about 25 s, the game paused for everyone). While a player is bringing animals, the others' stay in the hub: they send them a minute or two later.
+- **Own pictures and sounds** on signs and speakers are not sent: the files do not exist on the other PCs. The outfit of one single member of the staff is not sent either (the uniform of a job is).
+- **Injuries and escapes** of animals are still each game's own.
 - **The Multiplayer window** (card, menu, lobby, chat) depends on the game's interface page: after a game update it may not appear, and a simpler dialog then opens from the Sandbox card.
 - After a game update, the mod may stop working until it is updated too.
 
@@ -120,7 +123,7 @@ By hand: open an [issue](https://github.com/dkdknight/MPZoo/issues) with every p
 |---|---|---|
 | Launcher | `launcher/` (C#, .NET Framework 4.8) | Updates itself from the GitHub releases, finds the game, installs / updates / uninstalls the mod, starts the game through Steam, shows the session's status from the mod's log. |
 | Content pack | `mod/` | `Win64\ovldata\MPZoo`: makes the game's own Lua load the native library and the mod's Lua files. |
-| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `lobby.lua`: host / join / lobby / chat / Steam invitations. `ui.lua`: the window drawn in the game's interface page. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. `report.lua`: gathers the logs for a problem report. The other files there are test and probe scripts. |
+| Game mod | `mod_test/dev/` (Lua) | `link.lua`: connection and zoo transfer. `lobby.lua`: host / join / lobby / chat / Steam invitations. `ui.lua`: the window drawn in the game's interface page. `coop.lua`: build replication. `*sync.lua`: simulation state. `driftsync.lua`: comparison and repair. `menu.lua`: the multiplayer dialog. `report.lua`: gathers the logs for a problem report. `partset.lua`: settings of objects. The other files there are test and probe scripts. |
 | Native library | `mod_test/src/mpzoo.c` (C) | `mpzoo.dll`, loaded by the game's Lua: log, TCP link, file transfer, the tunnel through Steam's network, and the script that adds the Multiplayer card to the menu page, run through the public API of the JavaScript engine shipped with the game (`v8.dll`). No function of the game is hooked or patched in memory, and its executable is never touched. |
 | Tests | `mod_test/*.py` (Python + lupa) | Checks without the game, and two-PC benches driving two real games. |
 
@@ -143,9 +146,10 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 ### Tests
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
-- `python mod_test/settings_test.py`, `tours_test.py`: settings, loans, calls to the staff and guided tours between simulated players whose games number things differently.
+- `python mod_test/settings_test.py`, `tours_test.py`, `partset_test.py`, `gamesync_test.py`, `health_test.py`, `ids_test.py`: settings, tours, objects, marketing, diseases and the pairing of parts, between simulated players whose games number things differently.
 - `python mod_test/report_test.py`: "Report a problem" with the real library and launcher, four simulated players and a local report service: what is gathered, what is taken out, the pace, refusals. `report2_test.py`: the same in the game, on two PCs.
 - `python mod_test/orchestrate.py`: runs all of these from one command (`list`, `run quick`, `run full`, `run release`, `status`, `pause`, `resume`): builds, installs on the two PCs, starts and closes the games, keeps the logs of what failed and writes a report. It refuses to run over somebody's game. `orchestrate_test.py` checks it without the games.
+- `mod_test/tours2_test.py`, `parts2_test.py`, `divers_test.py`, `health2_test.py`, `ids2_test.py`, `safety_test.py`, `hubboth_test.py`, `nine_test.py`: the same in the real game on two PCs, the safety net, two players at the hub, nine players.
 - `mod_test/unload_test.py`, `placing_test.py`, `arrivals_test.py`, `transport_test.py`: a zoo replaced at the worst moments (during a comparison, while a guest places animals, with a whole market page of animals waiting, during a transport).
 - `mod_test/hub2_test.py`: the hub without reloading anybody, and animals bought at the market by the host and by a guest, placed, then found in both zoos.
 - `mod_test/hub_test.py`: the hub visited by the host then the guest during a game, and the pause menu's return to the main menu.
