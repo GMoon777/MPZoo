@@ -7,6 +7,8 @@
 --   "c" = a habitat, and its second argument is one of its animals (sent as its GUID),
 --   "x" = an exhibit, and its third argument is one of its animals' entity (sent as its UID),
 --   "u" = an exhibit animal's entity: sent as a call of the same function ending in UsingUID, with its UID,
+--   "z" = a park zone (sent as its stable id, which the save keeps), "s" = a station of a ride (sent as its place),
+--   "t" = the edit token of a station (sent as the place of the station it was asked for),
 --   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
 -- The other arguments are sent as they are (numbers, booleans, strings, flat tables of those).
 -- A function that the game itself calls in a loop would flood the link: it is switched off after 600 calls in 5 s.
@@ -40,7 +42,9 @@ local tCalls = {
     SetOverpopulationExemption = "x", SetOverpopulationDescending = "e", SetSpeciesGenderStorageTag = "e", SetSpeciesGenderColourmorphExempt = "e" },
   habitatboundary = { SetRoofStatus = "e" },
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
-  rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e" },
+  rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e", SetStationLoadRules = "s" },
+  ridestation = { SetStationName = "t" },
+  parkzone = { SetParkZoneIcon = "z", SetParkZoneName_PlayerOverride = "z", SetZoneSpatialBounds = "z", SetParkZoneVisibleToPlayer = "z", SetParkZoneInteractableToPlayer = "z" },
   staff = { RequestJob = "j", WithdrawalJob = "j", SetFlexiColourForStaffType = "-", ResetFlexiColourForStaffType = "-",
     SetApplyStaffTypeFlexiColoursToNewStaff = "-", ApplyFlexiColoursToStaffType = "-" },
   money = { TakeLoanOffer = "-", RepayLoan = "l", CompletePaidLoan = "l", SetLoanRepaymentAmount = "l" },
@@ -138,6 +142,25 @@ local function fresh() if not tMap or api.time.GetTotalTimeUnscaled() - tMapTime
 local function toPeer(e) fresh() local k = tKeyOf[e] if not k then rebuild() k = tKeyOf[e] end return k end
 local function fromPeer(sKey) fresh() local e = tMap[sKey] if not e then rebuild() e = tMap[sKey] end return e end
 M.Key, M.Find = toPeer, fromPeer
+-- stations of the rides, by their place
+local function stations()
+  local r = {}
+  for _, n in pairs(W.rides:GetAllRides() or {}) do for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do r[#r + 1] = e end end
+  return r
+end
+local function stationKey(e) for _, x in pairs(stations()) do if x == e then return posKey(e) end end end
+local function stationAt(s) for _, e in pairs(stations()) do if posKey(e) == s then return e end end end
+M.Stations = function() local r = {} for _, e in pairs(stations()) do r[#r + 1] = tostring(posKey(e)) end table.sort(r) return #r .. ":" .. table.concat(r, " ") end
+local fnToken, nTokenOf = W.ridestation and W.ridestation.GetRideStationEditToken, nil
+if type(fnToken) == "function" then rawset(W.ridestation, "GetRideStationEditToken", function(self, e, ...) nTokenOf = e return fnToken(self, e, ...) end) end
+M.UnhookToken = function() if type(fnToken) == "function" then rawset(W.ridestation, "GetRideStationEditToken", fnToken) end end
+local function zoneKey(e) if not W.parkzone:IsParkZoneEntity(e) then return nil end local n = W.parkzone:GetParkZoneStableIDFromEntityID(e) return n and tostring(n) end
+local function zoneAt(s)   -- looked for among the zones there are: an unknown number never reaches the game
+  for _, g in ipairs({ W.parkzone.ParkZoneGridType_Ecosystem, W.parkzone.ParkZoneGridType_PlayableArea, W.parkzone.ParkZoneGridType_PaperDesign }) do
+    for _, e in pairs(W.parkzone:GetAllParkZones(g) or {}) do if zoneKey(e) == s then return e end end
+  end
+end
+M.ZoneKey, M.ZoneAt = zoneKey, zoneAt
 M.Keys = function() rebuild() local r = {} for k in pairs(tMap) do r[#r + 1] = k end table.sort(r) return #r .. ":" .. table.concat(r, " ") end
 -- running loans: number <-> name of the offer
 local function loans() local ok, t = pcall(function() return W.money:GetActiveLoansList() end) return ok and type(t) == "table" and t or {} end
@@ -194,7 +217,7 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             for i = i0, n do
@@ -252,6 +275,12 @@ MPZ.Coop.H.SET = function(a)
     -- as the game's screens: asked once, called off only while it exists
     local okJ, bHas = pcall(function() return W.staff:DoesJobTypeExistOnSubject(x, nJob) end)
     if okJ and (bHas and true or false) == (sFn == "RequestJob") then return "OK|SET|" .. sFn .. "|nothing to do" end
+    n = 1 t[1] = x
+  elseif sKind == "z" or sKind == "s" or sKind == "t" then
+    local x
+    if sKind == "z" then x = zoneAt(sTarget) else x = stationAt(sTarget) end
+    if x and sKind == "t" then x = fnToken(W.ridestation, x) end
+    if not x then return "REFUSED|SET|" .. sFn .. "|nothing at " .. tostring(sTarget) end
     n = 1 t[1] = x
   elseif sKind == "l" then
     local x, nDebt = loanId(sTarget)
@@ -374,6 +403,7 @@ M.State = function()
   return string.format("setsync sent=%d recv=%d notsent=%d off=%s", M.nSent, M.nRecv, M.nNotSent, table.concat(off, ","))
 end
 M.Uninstall = function()
+  M.UnhookToken()
   if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
   MPZ.Coop.H.LOANS = nil
