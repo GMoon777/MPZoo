@@ -50,6 +50,7 @@ TESTS = {
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
     'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
     'ids2':      T(['ids2_test.py'], 'session', 15, what='parts moved and removed after a synchronisation of a changed zoo'),
+    'fence2':    T(['fence2_test.py'], 'session', 10, True, what='fences taken away and put back after a synchronisation'),
     'safety':    T(['safety_test.py'], 'session', 15, what='a change no message describes: the zoo is shared'),
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
     'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
@@ -64,8 +65,8 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
