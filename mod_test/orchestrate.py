@@ -56,6 +56,7 @@ TESTS = {
     'exhibit2':  T(['exhibit2_test.py'], 'session', 10, what='settings of an exhibit, names of the zones'),
     'escape2':   T(['escape2_test.py'], 'session', 20, True, what='wear of the barriers, animals that get out'),
     'escape3':  T(['escape3_test.py'], 'session', 25, what='which animals got out or were caught, one by one'),
+    'difficulty2': T(['difficulty2_test.py'], 'session', 8, True, what='the difficulty set by one player'),
     'refusal2':  T(['refusal2_test.py'], 'session', 12, True, what='a wrong password is refused, and the guest reads why'),
     'fence2':    T(['fence2_test.py'], 'session', 10, False, what='fences taken away and put back after a synchronisation'),
     'safety':    T(['safety_test.py'], 'session', 15, what='a change no message describes: the zoo is shared'),
@@ -72,8 +73,8 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
