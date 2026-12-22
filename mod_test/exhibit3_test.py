@@ -25,12 +25,16 @@ S0 = val(2, 'MPZ.Link.nSyncs')
 lua(2, 'MPZ.nExhibitAskEvery=30 return 1', 3)   # (ten minutes between two in a real game)
 # a birth: only the host's game has the new animal, the guest's must ask for the host's zoo
 print('   ajout', lua(1, W + "return tostring(X:AddAnimalToExhibit(e,'%s',true))..' '..tostring(X:AddAnimalToExhibit(e,'%s',false))" % (sp, sp), 6)[0]); time.sleep(6); h = n(val(1, COUNT)); n0 = h - 1 if h > n0 else n0; check('naissance chez l\'hote', h == n0 + 1, h)
+if h <= 0:
+    # (seen on 22/12/2026: the game's debug call adds nothing in the released game. With no animal, nothing below can be tried,
+    #  and a call without an animal crashed the host's game.)
+    print('   aucun animal dans l\'exhibit : la suite ne peut pas etre essayee ainsi'); print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(1)
 same('la naissance se retrouve chez l\'invite', n0 + 1, 240)
 for pc in (1, 2):
     t = time.time()
     while 'state=idle session=true' not in val(pc, 'MPZ.Link.State()') and time.time() - t < 120: time.sleep(4)
 # a death: the same
-do(1, FIRST + "X:KillAnimal(a)", 8); h = n(val(1, COUNT)); print('   apres la mort : hote', h)
+do(1, FIRST + "if a then X:KillAnimal(a) end", 8); h = n(val(1, COUNT)); print('   apres la mort : hote', h)
 if h == n0: same('la mort se retrouve chez l\'invite', n0, 240)
 else: print('   (le jeu garde l\'animal mort dans son compte : non verifie)')
 for pc in (1, 2):
@@ -39,10 +43,10 @@ for pc in (1, 2):
 time.sleep(10); S1 = val(2, 'MPZ.Link.nSyncs'); h = n(val(1, COUNT))
 # a name and a sale by each player: sent as they are made, no zoo loaded
 NAME = fn("(function() %s return tostring(a and X:GetExhibitAnimalName(a)) end)()" % FIRST)
-do(1, FIRST + "X:SetExhibitAnimalName(a,'Gaston')"); x, y = both(NAME); check('animal nomme par l\'hote', x == y == 'Gaston', (x, y))
-do(2, FIRST + "X:SetExhibitAnimalName(a,'Lucie')"); x, y = both(NAME); check('... puis par l\'invite', x == y == 'Lucie', (x, y))
-do(2, FIRST + "X:SellAnimalFromExhibit(a)", 5); same('animal vendu par l\'invite', h - 1, 20)
-do(1, FIRST + "X:SellAnimalFromExhibit(a)", 5); same('animal vendu par l\'hote', h - 2, 20)
+do(1, FIRST + "if a then X:SetExhibitAnimalName(a,'Gaston') end"); x, y = both(NAME); check('animal nomme par l\'hote', x == y == 'Gaston', (x, y))
+do(2, FIRST + "if a then X:SetExhibitAnimalName(a,'Lucie') end"); x, y = both(NAME); check('... puis par l\'invite', x == y == 'Lucie', (x, y))
+do(2, FIRST + "if a then X:SellAnimalFromExhibit(a) end", 5); same('animal vendu par l\'invite', h - 1, 20)
+do(1, FIRST + "if a then X:SellAnimalFromExhibit(a) end", 5); same('animal vendu par l\'hote', h - 2, 20)
 check('ventes et noms sans rechargement', val(2, 'MPZ.Link.nSyncs') == S1, (S0, S1, val(2, 'MPZ.Link.nSyncs')))
 check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS))
 lua(2, 'MPZ.nExhibitAskEvery=nil return 1', 3)

@@ -71,6 +71,7 @@ for sApi, t in pairs(tCalls) do
       if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
       if sKind == "c" then g = "-" end
+      if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
       local a = {}
       for i = 1, n - 1 do
