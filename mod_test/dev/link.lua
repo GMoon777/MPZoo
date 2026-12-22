@@ -20,6 +20,7 @@ if MPZ.Link and MPZ.Link.nGen then MPZ.Link.nGen = MPZ.Link.nGen + 1 end
 local M = { nGen = MPZ.Link and MPZ.Link.nGen or 1, sRole = MPZ.Link and MPZ.Link.sRole, sPeer = MPZ.Link and MPZ.Link.sPeer, nPort = MPZ.Link and MPZ.Link.nPort or 47800,
   bUp = MPZ.Link and MPZ.Link.bUp or false, sState = "idle", tBuf = {}, nSyncs = 0, tReady = nil, tRetry = 0, bPeerHello = MPZ.Link and MPZ.Link.bPeerHello or false,
   tPeers = MPZ.Link and MPZ.Link.tPeers or {} }   -- tPeers[slot] = { bHello, tLastRx }
+M.tRefused = {}   -- guests told no, their connection about to be closed: { [slot] = when }
 MPZ.Link = M
 local sFileVfs = "/run/MPZoo/sync.bin"
 local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
@@ -315,7 +316,9 @@ local function onFrame(s, k)
   if c == "HELLO" then
     L("recv HELLO|" .. tostring(a[2]) .. " from " .. k)
     if M.sRole ~= "host" then return end
-    local function refuse(sWhy, sErr) sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr pcall(N.drop, k) end
+    if M.tRefused[k] then return end   -- already told why
+    -- told why, then left 2 s to read it: a connection closed at once, while the guest is still writing, loses what it had not read
+    local function refuse(sWhy, sErr) sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr M.tRefused[k] = now() + 2 end
     if a[2] ~= tostring(MPZ.sVersion) then refuse("version " .. tostring(MPZ.sVersion) .. " here, " .. tostring(a[2]) .. " there", "version mismatch: " .. tostring(a[2])) return end
     if (a[3] or "") ~= pass(M.sPassword) then refuse("wrong password", "a guest gave a wrong password") return end
     if MPZ.Lobby and MPZ.Lobby.Full and MPZ.Lobby.Full() then refuse("full", "a guest found the game full") return end
@@ -607,6 +610,7 @@ M.HandoffLoad = function(a)
 end
 -- peers that arrived or left (the library's events)
 local function peerLost(k)
+  M.tRefused[k] = nil
   L("peer " .. k .. " lost")
   M.tPeers[k] = nil
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
@@ -655,7 +659,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.bAsked = false
   M.bPeerHello = false
   M.sLastError = nil
-  M.tPeers, M.tWait = {}, nil
+  M.tPeers, M.tWait, M.tRefused = {}, nil, {}
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
@@ -670,6 +674,7 @@ local nGen = M.nGen
 M.Tick = function()
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
+  for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end
   if MPZ.nTicks % 120 == 0 then M.WatchQuit() M.WatchArrivals() end
   -- 0. the hub: the session pauses (its modules work on the zoo's world); back in the zoo, the host sends its zoo again (what
   -- was bought or researched in the hub comes with it) and a guest asks for the host's current one

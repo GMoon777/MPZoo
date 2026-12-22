@@ -3,7 +3,7 @@
 -- Host: sends "SIM|clock|weather|cash|unlimited|cc|unlimitedcc" every second. Guest: H.SIM applies it.
 if MPZ.SimSync and MPZ.SimSync.Stop then pcall(MPZ.SimSync.Stop) end
 local W = api.world.GetWorldAPIs()
-local M = { nMaxRate = 0.25, nGain = 0.25, nLearn = 0.02, nSlow = 0, nDead = 0.05, nErr = 0, nMaxErr = 0, nFrames = 0, nWeatherSet = 0, nCashSet = 0, nRate = 1 }
+local M = { nMaxRate = 0.25, nGain = 0.25, nLearn = 0.02, nSlow = MPZ.SimSync and MPZ.SimSync.nSlow or 0, nDead = 0.05, nErr = 0, nMaxErr = 0, nFrames = 0, nWeatherSet = 0, nCashSet = 0, nRate = 1 }
 MPZ.SimSync = M
 MPZ.nSimGen = (MPZ.nSimGen or 0) + 1
 local nGen = MPZ.nSimGen

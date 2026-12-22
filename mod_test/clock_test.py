@@ -31,5 +31,6 @@ st, e = run(0.65, 200); k = st[0].eval('MPZ.SimSync.nSlow'); st, e = run(0.65, 3
 check('une longue pause n\'apprend rien', abs(k - k2) < 0.02, (round(k, 3), round(k2, 3)))
 st, e = run(0.65, 60, st); check('... et la reprise se fait sans a-coup', max(map(abs, e)) < 0.4, round(max(map(abs, e)), 2))
 st, e = run(0.65, 90, st, late=20); check('zoo renvoye, 20 s de retard : rattrape en 40 s', max(map(abs, e[40:])) < 0.5, round(max(map(abs, e[40:])), 2))
+k = st[0].eval('MPZ.SimSync.nSlow'); st[0].execute(open(os.path.join(HERE, 'dev', 'simsync.lua'), encoding='utf8').read()); check('zoo recharge : la lenteur apprise est gardee', st[0].eval('MPZ.SimSync.nSlow') == k and k > 0.3, round(k, 2))
 st, e = run(1.0, 120, st); check('le PC redevient rapide : pas d\'avance durable', max(map(abs, e[60:])) < 0.4, round(max(map(abs, e)), 2))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
