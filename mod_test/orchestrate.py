@@ -32,6 +32,7 @@ TESTS = {
     'offline':   T(['offline_test.py'], what='staff logic, two simulated games'),
     'menu':      T(['menu_test.py'], what='menu and settings, simulated'),
     'lobby':     T(['lobby_test.py'], what='lobby, chat, waiting, simulated players'),
+    'settings':  T(['settings_test.py'], what='settings and loans, two simulated games'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'zone':      T(['zone_test.py'], 'menu', 20, what='staff work zones, three players'),
@@ -48,10 +49,10 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'arrivals', 'transport'],
     'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 

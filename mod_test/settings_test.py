@@ -1,0 +1,65 @@
+"""Checks of dev/setsync.lua without the game: two Lua states (host, guest) with a small imitation of the game's functions, whose
+entity and loan numbers differ between the two, linked by lists of messages. Run: python settings_test.py"""
+import os, sys, lupa
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOCK = r'''
+local nOff = ...
+NOW, OUT, LOGS, CASH = 0, {}, {}, 1000
+MPZ = { log = function(s) LOGS[#LOGS + 1] = s end, Coop = { H = {}, N = { send = function(s) OUT[#OUT + 1] = s return #s end } } }
+local ACTIVE, nLoan, OFFERS = {}, nOff, { SmallLoan = 500, ModerateLoan = 5000 }
+local money = {
+  GetActiveLoansList = function() return ACTIVE end,
+  TakeLoanOffer = function(_, s) for _, l in ipairs(ACTIVE) do assert(l.sLoanOfferID ~= s, "taken twice") end
+    nLoan = nLoan + 1 ACTIVE[#ACTIVE + 1] = { nActiveLoanID = nLoan, sLoanOfferID = s, nPeriodicRepayment = 10, nLeft = OFFERS[s] } CASH = CASH + OFFERS[s] end,
+  SetLoanRepaymentAmount = function(_, n, v) for _, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then l.nPeriodicRepayment = v return end end error("no loan " .. n) end,
+  RepayLoan = function(_, n) for _, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then CASH = CASH - l.nLeft l.nLeft = 0 return end end error("no loan " .. n) end,
+  CompletePaidLoan = function(_, n) for i, l in ipairs(ACTIVE) do if l.nActiveLoanID == n then table.remove(ACTIVE, i) return end end error("no loan " .. n) end }
+local function vec(x) return { GetX = function() return x end, GetY = function() return 0 end, GetZ = function() return 5 end } end
+JOBS, SHOP, BOAR = {}, nOff + 1, nOff + 2      -- one building, one animal: other numbers in each game
+local staff = { JobType_AnimalFuneral = 7, JobType_AnimalTranquilisation = 8, JobType_AnimalTransport = 9, JobType_FacilityRepair = 3,
+  RequestJob = function(_, e, n, b1, b2) assert(b1 == true and b2 == true) JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = true end,
+  WithdrawalJob = function(_, e, n) JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = nil end }
+function jobs() local r = {} for k in pairs(JOBS) do r[#r + 1] = k end table.sort(r) return table.concat(r, ",") end
+W = { money = money, staff = staff, animals = { EntityIDToAnimalGUID = function(_, e) assert(e == BOAR, "not an animal: the game would crash") return "guid-boar" end },
+  animalsDataHelpers = { GetAllAnimalEntities = function() return { BOAR } end }, transform = { CalculateWorldPosition = function(_, e) return vec(e - nOff) end }, facilities = { GetAllFacilityEntityIDs = function() return { SHOP } end }, habitat = {}, park = {} }
+api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
+function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nLeft end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
+function id(s) for _, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
+function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.SET(a) end
+function take() local r = table.concat(OUT, "\n") OUT = {} return r end
+'''
+def game(off):
+    L = lupa.LuaRuntime(unpack_returned_tuples=True)
+    L.eval('function(s, n) load(s)(n) end')(MOCK, off)
+    L.eval('function(s) return assert(load(s))() end')(open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read())
+    return L
+ok = n = 0
+def check(name, cond, info=''):
+    global ok, n; n += 1; ok += bool(cond); print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else '   ' + str(info)))
+H, G = game(100), game(900)
+def pump():
+    """delivers both ways at once, as when the players act at the same moment"""
+    a, b = H.globals().take(), G.globals().take()
+    return [G.globals().recv(s) for s in a.splitlines()] + [H.globals().recv(s) for s in b.splitlines()]
+def same(): return H.globals().loans() == G.globals().loans()
+def state(): return H.globals().loans(), G.globals().loans()
+H.execute('W.money:TakeLoanOffer("SmallLoan")'); r = pump()
+check('pret pris par l\'hote : pris chez l\'invite', same() and 'SmallLoan' in state()[1] and r[0].startswith('OK|'), (r, state()))
+check('les numeros different vraiment', H.globals().id('SmallLoan') != G.globals().id('SmallLoan'))
+G.execute('W.money:SetLoanRepaymentAmount(id("SmallLoan"), 25)'); r = pump()
+check('montant change par l\'invite : change chez l\'hote', same() and ':25:' in state()[0], (r, state()))
+G.execute('W.money:TakeLoanOffer("ModerateLoan")'); pump(); check('deuxieme pret, par l\'invite', same() and 'ModerateLoan' in state()[0], state())
+H.execute('W.money:RepayLoan(id("ModerateLoan"))'); pump(); check('rembourse par l\'hote', same() and 'ModerateLoan:10:0' in state()[1], state())
+H.execute('W.money:CompletePaidLoan(id("ModerateLoan"))'); pump(); check('pret solde retire des deux cotes', same() and 'Moderate' not in state()[1], state())
+H.execute('W.money:TakeLoanOffer("ModerateLoan")'); G.execute('W.money:TakeLoanOffer("ModerateLoan")'); r = pump()
+check('meme pret pris au meme instant : une seule fois chacun', same() and all('REFUSED' in x for x in r), (r, state()))
+H.execute('W.money:CompletePaidLoan(id("SmallLoan"))'); G.execute('W.money:RepayLoan(id("SmallLoan"))'); r = pump()
+check('pret inconnu chez l\'autre : refuse, sans erreur', any('REFUSED' in x for x in r) and not any('ERROR' in x for x in r), r)
+def jobs(): return H.globals().jobs(), G.globals().jobs()
+H.execute('W.staff:RequestJob(BOAR, 8, true, true)'); r = pump(); check('veterinaire appele par l\'hote pour un animal', jobs() == ('boar8', 'boar8'), (r, jobs()))
+G.execute('W.staff:RequestJob(SHOP, 3, true, true)'); r = pump(); check('mecanicien appele par l\'invite pour un batiment', jobs() == ('boar8,shop3',) * 2, (r, jobs()))
+G.execute('W.staff:WithdrawalJob(BOAR, 8)'); H.execute('W.staff:WithdrawalJob(SHOP, 3)'); r = pump(); check('appels annules', jobs() == ('', ''), (r, jobs()))
+r = [H.globals().recv('SET|staff|RequestJob|p1.00,0.00,5.00#1|n8~b1~b1'), H.globals().recv('SET|staff|RequestJob|gguid-boar|n3~b1~b1'), H.globals().recv('SET|staff|RequestJob|gabsent|n8~b1~b1')]
+check('travail d\'animal sur un batiment, ou l\'inverse : refuse', all(x.startswith('REFUSED') for x in r) and jobs()[0] == '', r)
+check('rien n\'est renvoye en echo', H.globals().take() == '' and G.globals().take() == '')
+print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

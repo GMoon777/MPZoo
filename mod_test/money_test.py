@@ -35,6 +35,19 @@ check('depense de l\'invite : l\'argent a bien baisse', n3 < n2, '%d -> %d' % (n
 check('depense de l\'invite : la piece a bien ete posee', p2 not in ('', 'nil', 'NO REPLY'), p2)
 check('depense de l\'invite : son prix paye par l\'hote', n2 - n3 > 100000, n2 - n3)
 same_parts('pieces identiques apres la pose de l\'invite')
+# loans: taken, changed, repaid and closed, each by one player and seen by the other
+LOANS = "(function() local r={} for _,l in pairs(api.world.GetWorldAPIs().money:GetActiveLoansList()) do r[#r+1]=l.sLoanOfferID..':'..tostring(l.nPeriodicRepayment) end table.sort(r) return #r..' '..table.concat(r,',') end)()"
+OFFER = val(1, "(function() local on={} for _,l in pairs(api.world.GetWorldAPIs().money:GetActiveLoansList()) do on[l.sLoanOfferID]=1 end for _,o in pairs(api.world.GetWorldAPIs().money:GetLoanOffersList()) do if not on[o.sNameID] then return o.sNameID..' '..o.nTotalLoan..' '..o.nMaxPeriodicPayment end end return 'none' end)()").split()
+def loan(pc, fn, *more): return lua(pc, "local m=api.world.GetWorldAPIs().money for _,l in pairs(m:GetActiveLoansList()) do if l.sLoanOfferID=='%s' then m:%s(l.nActiveLoanID%s) return 1 end end return 'no loan'" % (OFFER[0], fn, ''.join(', ' + x for x in more)), 4)[0]
+if len(OFFER) == 3:
+    b0 = int(cash(1).split('/')[0]); l0 = val(1, LOANS)
+    lua(2, "api.world.GetWorldAPIs().money:TakeLoanOffer('%s') return 1" % OFFER[0], 4); time.sleep(4)
+    x, y = val(1, LOANS), val(2, LOANS); check('pret pris par l\'invite : chez les deux joueurs', x == y and OFFER[0] in x, (x, y))
+    a = same('pret : meme argent des deux cotes'); check('pret : l\'argent est arrive une seule fois', 0.8 * float(OFFER[1]) < int(a.split('/')[0]) - b0 < 1.2 * float(OFFER[1]), (b0, a, OFFER[1]))
+    loan(1, 'SetLoanRepaymentAmount', OFFER[2]); time.sleep(3); x, y = val(1, LOANS), val(2, LOANS); check('montant change par l\'hote : chez les deux', x == y, (x, y))
+    loan(2, 'RepayLoan'); time.sleep(3); loan(1, 'CompletePaidLoan'); time.sleep(4)
+    x, y = val(1, LOANS), val(2, LOANS); check('pret rembourse : plus chez personne', x == y == l0, (l0, x, y)); same('pret rembourse : meme argent')
+else: check('prets : une offre existe dans ce zoo', False, OFFER)
 lua(1, "api.world.GetWorldAPIs().money:SetCash(100) return 1", 3); time.sleep(3)
 same('argent presque a zero : recopie')
 act(2, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-404"); time.sleep(4)

@@ -2,7 +2,9 @@
 --   SET|api|fn|target|args
 -- One table (tCalls) lists the functions of the game that a player's click ends in. The first argument names the target:
 --   "e" = entity id of a facility, habitat, exhibit... (sent as the place where it stands, see toPeer below),
---   "a" = animal entity (sent as its GUID), "-" = no target (whole zoo).
+--   "a" = animal entity (sent as its GUID), "-" = no target (whole zoo),
+--   "j" = subject of a staff call (vet for an animal, mechanic for a building...): the job type, its second argument, says which,
+--   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
 -- The other arguments are sent as they are (numbers, booleans, strings, flat tables of those).
 -- A function that the game itself calls in a loop would flood the link: it is switched off after 30 sends in 5 s.
 if MPZ.SetSync and MPZ.SetSync.Uninstall then pcall(MPZ.SetSync.Uninstall) end
@@ -30,6 +32,8 @@ local tCalls = {
   habitatboundary = { SetRoofStatus = "e" },
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e" },
+  staff = { RequestJob = "j", WithdrawalJob = "j" },
+  money = { TakeLoanOffer = "-", RepayLoan = "l", CompletePaidLoan = "l", SetLoanRepaymentAmount = "l" },
 }
 local function encScalar(v)
   local ty = type(v)
@@ -123,6 +127,19 @@ local function toPeer(e) fresh() local k = tKeyOf[e] if not k then rebuild() k =
 local function fromPeer(sKey) fresh() local e = tMap[sKey] if not e then rebuild() e = tMap[sKey] end return e end
 M.Key, M.Find = toPeer, fromPeer
 M.Keys = function() rebuild() local r = {} for k in pairs(tMap) do r[#r + 1] = k end table.sort(r) return #r .. ":" .. table.concat(r, " ") end
+-- running loans: number <-> name of the offer
+local function loans() local ok, t = pcall(function() return W.money:GetActiveLoansList() end) return ok and type(t) == "table" and t or {} end
+local function loanName(n) for _, l in pairs(loans()) do if l.nActiveLoanID == n then return l.sLoanOfferID end end end
+local function loanId(s) for _, l in pairs(loans()) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
+-- a call to the staff about an animal names it by its GUID ("g..."), any other by the place where it stands ("p...")
+local function animalJob(n)
+  for _, s in ipairs({ "AnimalFuneral", "AnimalTranquilisation", "AnimalTransport" }) do if n ~= nil and W.staff["JobType_" .. s] == n then return true end end
+  return false
+end
+local function jobTarget(x, n)
+  if animalJob(n) then local g = A:EntityIDToAnimalGUID(x) return g and "g" .. tostring(g) end
+  local k = toPeer(x) return k and "p" .. k
+end
 local function flood(sName)
   local t, r = api.time.GetTotalTime(), M.tRate[sName]
   if not r or t - r.t0 > 5 then M.tRate[sName] = { t0 = t, n = 1 } return false end
@@ -146,7 +163,7 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             for i = i0, n do
@@ -183,8 +200,21 @@ MPZ.Coop.H.SET = function(a)
     local x = fromPeer(sTarget)
     if not x then return "REFUSED|SET|" .. sFn .. "|no object at " .. tostring(sTarget) end
     n = 1 t[1] = x
+  elseif sKind == "j" then
+    local c, s = tostring(sTarget):sub(1, 1), tostring(sTarget):sub(2)
+    local nJob = dec((a[5] or ""):match("^[^~]*"))
+    local x
+    if animalJob(nJob) then x = c == "g" and animalByGuid(s) or nil else x = c == "p" and fromPeer(s) or nil end   -- never a building's job on an animal, or the reverse
+    if not x then return "REFUSED|SET|" .. sFn .. "|no subject " .. tostring(sTarget) end
+    n = 1 t[1] = x
+  elseif sKind == "l" then
+    local x = loanId(sTarget)
+    if not x then return "REFUSED|SET|" .. sFn .. "|no running loan " .. tostring(sTarget) end
+    n = 1 t[1] = x
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  -- two players who take the same loan at once: it was taken here already
+  if sFn == "TakeLoanOffer" and loanId(t[1]) then return "REFUSED|SET|" .. sFn .. "|already running" end
   bApply = true
   local ok, r = pcall(prev, W[sApi], table.unpack(t, 1, n))
   bApply = false
