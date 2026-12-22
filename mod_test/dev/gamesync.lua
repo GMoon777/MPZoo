@@ -120,7 +120,7 @@ MPZ.Coop.H.OPTIONS = function(a)
   if MPZ.Drift and MPZ.Drift.GuestRules then pcall(MPZ.Drift.GuestRules) end   -- births and deaths stay the host's business
   return ok and "OK|OPTIONS" or "ERROR|OPTIONS|" .. tostring(err)
 end
----------------------------------------------------------------- difficulty (WRITTEN WITHOUT THE GAME, 22/12/2026)
+---------------------------------------------------------------- difficulty (tried on two PCs: difficulty2_test.py)
 local smD, fnDiff
 do
   local ok, sm = pcall(function() return api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager") end)
@@ -147,7 +147,7 @@ MPZ.Coop.H.DIFFICULTY = function(a)
   return ok and "OK|DIFFICULTY" or "ERROR|DIFFICULTY|" .. tostring(err)
 end
 
----------------------------------------------------------------- conservation projects (WRITTEN WITHOUT THE GAME, 22/12/2026)
+---------------------------------------------------------------- conservation projects (tried on two PCs from the hub with a project that does not exist: the zoo is shared)
 local tCons = {}
 for _, sFn in ipairs({ "RequestCompleteConservationProject", "RequestDeleteConservationProject" }) do
   local prev = W.park and W.park[sFn]

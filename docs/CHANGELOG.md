@@ -3,7 +3,7 @@
 ## 0.5.2 (in progress)
 
 - The difficulty changed in the game's options is everybody's. A conservation project ended or given up from the hub shares that
-  player's zoo. (Written, not tried in the game yet.)
+  player's zoo.
 
 ## 0.5.1 (2026-12-22) - escapes and barriers
 
