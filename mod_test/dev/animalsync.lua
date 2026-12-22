@@ -37,8 +37,11 @@ end
 local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
     RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
-    BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e" },
-  exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g", SellAnimalFromExhibit = "x", SellAnimalFromTradeCentre = "g" },   -- "x": the entity of an exhibit animal
+    BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e",
+    -- a memorial: the game is told which dead animal the next one placed is for, then the memorial is placed as any other part
+    -- ("m": the dead animal's id, "c": nothing). WRITTEN WITHOUT THE GAME (22/12/2026).
+    SetAnimalGUIDForNextMemorial = "m", ClearNextMemorialAnimal = "c" },
+  exhibits = { SetAnimalIDForNextMemorial = "m", AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g", SellAnimalFromExhibit = "x", SellAnimalFromTradeCentre = "g" },   -- "x": the entity of an exhibit animal
 }
 local tWatch = { animals = { "RemoveAnimal" }, exhibits = {} }
 local function wrap(sApi, sFn, fnAfter, bBefore)
@@ -67,6 +70,7 @@ for sApi, t in pairs(tCalls) do
       local g = x
       if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
+      if sKind == "c" then g = "-" end
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
       local a = {}
       for i = 1, n - 1 do
@@ -111,6 +115,26 @@ MPZ.Coop.H.ANIMAL = function(a)
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
   if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
+  if sKind == "m" or sKind == "c" then
+    M.nMem = (M.nMem or 0) + 1
+    local nMine = M.nMem
+    if sKind == "c" then
+      -- the memorial itself may arrive after this: the animal is kept a few seconds, unless another one was chosen meanwhile
+      MPZ.tTasks = MPZ.tTasks or {}
+      MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+        local nAt = api.time.GetTotalTimeUnscaled() + 5
+        while api.time.GetTotalTimeUnscaled() < nAt do if api.task.YieldFrame() then return end end
+        if M.nMem == nMine and MPZ.AnimalSync == M then pcall(prev, tApi[sApi]) end
+      end)
+      return "OK|ANIMAL|" .. sFn .. "|later"
+    end
+    if sApi == "animals" then   -- the GUID travels as text: the game's own value is found in its list of dead animals
+      local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A)
+      if okL and type(tL) == "table" then for _, g in pairs(tL) do if tostring(g) == sGuid then x = g break end end end
+    end
+    local ok, r = pcall(prev, tApi[sApi], x)
+    return (ok and "OK" or "ERROR") .. "|ANIMAL|" .. sFn .. "|" .. tostring(sGuid) .. "|" .. tostring(r)
+  end
   if sKind == "g" then   -- an animal sold or gone meanwhile must not reach the game
     local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
     if okD and not bIs then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end

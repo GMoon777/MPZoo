@@ -80,6 +80,8 @@ W.habitat = { GetHabitats = function() return { 1 } end, GetAnimalsInHabitat = f
 W.animalsDataHelpers = { GetAllAnimalEntities = function() local r = {} for e in pairs(tAn) do r[#r + 1] = e end table.sort(r) return r end }
 W.animals = { EntityIDToAnimalGUID = function(_, e) return tAn[e] end,
   InstantlySellAnimal = function(_, e) tAn[e] = nil nCash = nCash + 100 return true end,
+  SetAnimalGUIDForNextMemorial = function(_, g) MPZ.sMem = tostring(g) end, ClearNextMemorialAnimal = function() MPZ.sMem = 'none' end,
+  GetDeadAnimalGUIDsForUI = function() return { 'dead-7' } end,
   AttemptRequestToTransportAnimalToPosition = function(_, e, v) MPZ.sLastMove = tAn[e] .. "@" .. v:GetX() return true end,
   AttemptRequestToTransportAnimalToTarget = function() return true end }
 W.exhibits = {}
@@ -176,6 +178,8 @@ check('animaux : meme liste apres la vente', H.eval('MPZ.AnimalSync.List()') == 
 H.eval('function() api.world.GetWorldAPIs().animals:AttemptRequestToTransportAnimalToPosition(MPZ.AnimalSync.First(), require("Vector3"):new(12.5, 0, 3)) end')(); w = pump()
 check('animaux : deplacement avec position', G.eval('MPZ.sLastMove') == 'guid-2@12.5', str(w))
 H.eval('function() api.world.GetWorldAPIs().animals:AttemptRequestToTransportAnimalToTarget(MPZ.AnimalSync.First(), 77, 1) end')(); check('animaux : transport vers une cible signale, pas envoye', pump() == [])
+G.eval('function() api.world.GetWorldAPIs().animals:SetAnimalGUIDForNextMemorial("dead-7") end')(); w = pump()
+check('animaux : memorial, l\'animal mort choisi est envoye', len(w) == 2 and w[0] == 'ANIMAL|animals|SetAnimalGUIDForNextMemorial|dead-7|' and H.eval('MPZ.sMem') == 'dead-7', '%s %s' % (w, H.eval('MPZ.sMem')))
 r = G.eval('MPZ.Deliver')('ANIMAL|animals|InstantlySellAnimal|guid-99|'); check('animaux : animal inconnu refuse', r.startswith('REFUSED|'), r)
 # rating and reputation
 G2 = game(5000, True)[0]; H2 = game(1000, False)[0]
