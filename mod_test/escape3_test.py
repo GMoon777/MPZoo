@@ -27,9 +27,11 @@ until('il est aussi dehors chez l\'invite', lambda a, b: a.get(g, '')[:2] == 'E-
 print('   mise en caisse chez l\'invite seul :', lua(2, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
 until('la copie de l\'invite est bien mise en caisse', lambda a, b: b.get(g, '')[1:2] == 'B', 30)
 until('capture par l\'invite seul : defaite', lambda a, b: a.get(g, '')[1:2] == '-' and b.get(g, '')[1:2] == '-', 200)
-# the host's keepers catch theirs
-print('   mise en caisse chez l\'hote :', lua(1, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
-until('capture chez l\'hote : en caisse chez l\'invite aussi', lambda a, b: a.get(g, '')[1:2] == 'B' and b.get(g, '')[1:2] == 'B', 60)
+# the host's keepers catch theirs (when theirs is still out: they may have brought it home meanwhile)
+if st(1).get(g, '')[:2] == 'E-':
+    print('   mise en caisse chez l\'hote :', lua(1, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
+    until('capture chez l\'hote : en caisse chez l\'invite aussi', lambda a, b: a.get(g, '')[1:2] == 'B' and b.get(g, '')[1:2] == 'B', 60)
+else: print('   deja rentre chez l\'hote : capture non essayee')
 # back home, barriers whole again, in the host's game only
 fences(1); time.sleep(12)
 print('   retour demande chez l\'hote :', lua(1, W + RAW + "local e=find('%s') raw('RequestTransportToAssignedHabitat',e) return 'ok'" % g, 4)[0])
