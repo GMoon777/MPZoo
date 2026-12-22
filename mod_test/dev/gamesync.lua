@@ -2,6 +2,8 @@
 --   MARKET|START|animal guid|campaign|tier|slot   MARKET|CANCEL|id   MARKET|DONE|id   MARKET|TIER|id|tier   MARKET|RENEW|id|0/1
 -- A campaign's id holds the GUID of its animal: the same in every game.
 --   OPTIONS|preset|text      the sandbox options, applied by a player during the game (all of them, as the options screen does)
+--   DIFFICULTY|name          the difficulty, changed in the game's options
+-- A conservation project ended or given up from the hub: this player's zoo is shared (its reward and its staff are this game's).
 -- The zoo challenges need nothing: this version of the game ships with none (Components.ChallengeManager has empty lists).
 if MPZ.GameSync and MPZ.GameSync.Uninstall then pcall(MPZ.GameSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
@@ -118,7 +120,51 @@ MPZ.Coop.H.OPTIONS = function(a)
   if MPZ.Drift and MPZ.Drift.GuestRules then pcall(MPZ.Drift.GuestRules) end   -- births and deaths stay the host's business
   return ok and "OK|OPTIONS" or "ERROR|OPTIONS|" .. tostring(err)
 end
+---------------------------------------------------------------- difficulty (WRITTEN WITHOUT THE GAME, 22/12/2026)
+local smD, fnDiff
+do
+  local ok, sm = pcall(function() return api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager") end)
+  if ok and type(sm) == "table" and type(sm.SetGameDifficulty) == "function" then
+    smD, fnDiff = sm, sm.SetGameDifficulty
+    M.rawDiff = rawget(sm, "SetGameDifficulty")
+    rawset(sm, "SetGameDifficulty", function(self, s, ...)
+      local tR = table.pack(fnDiff(self, s, ...))
+      if not bApply and type(s) == "string" then send("DIFFICULTY|" .. clean(s)) end
+      return table.unpack(tR, 1, tR.n)
+    end)
+  end
+end
+MPZ.Coop.H.DIFFICULTY = function(a)
+  M.nRecv = M.nRecv + 1
+  if not fnDiff then return "REFUSED|DIFFICULTY|not here" end
+  -- a name the game does not know must not reach it
+  local okD, d = pcall(function() return require("Database.GameDatabase").GetGameDifficultyData(a[2]) end)
+  if not okD or not d then return "REFUSED|DIFFICULTY|unknown " .. tostring(a[2]) end
+  if smD.GetGameDifficulty and smD:GetGameDifficulty() == a[2] then return "OK|DIFFICULTY" end
+  bApply = true
+  local ok, err = pcall(fnDiff, smD, a[2])
+  bApply = false
+  return ok and "OK|DIFFICULTY" or "ERROR|DIFFICULTY|" .. tostring(err)
+end
+
+---------------------------------------------------------------- conservation projects (WRITTEN WITHOUT THE GAME, 22/12/2026)
+local tCons = {}
+for _, sFn in ipairs({ "RequestCompleteConservationProject", "RequestDeleteConservationProject" }) do
+  local prev = W.park and W.park[sFn]
+  if type(prev) == "function" then
+    tCons[sFn] = prev
+    rawset(W.park, sFn, function(self, ...)
+      local tR = table.pack(prev(self, ...))
+      local K = MPZ.Link
+      if K and K.ShareZoo then pcall(K.ShareZoo, "conservation project (" .. sFn .. ")", 30) end
+      return table.unpack(tR, 1, tR.n)
+    end)
+  end
+end
 M.Uninstall = function()
+  if fnDiff then rawset(smD, "SetGameDifficulty", M.rawDiff) end
+  for k, p in pairs(tCons) do rawset(W.park, k, p) end
+  MPZ.Coop.H.DIFFICULTY = nil
   if fnApply then rawset(SO, "ApplyOptionValues", fnApply) end
   MPZ.Coop.H.OPTIONS = nil
   for k, p in pairs(M.tPrev) do rawset(mk, k, p.raw) end

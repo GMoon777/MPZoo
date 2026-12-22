@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (in progress)
+
+- The difficulty changed in the game's options is everybody's. A conservation project ended or given up from the hub shares that
+  player's zoo. (Written, not tried in the game yet.)
+
 ## 0.5.1 (2026-12-22) - escapes and barriers
 
 - **An animal that escapes in the host's zoo escapes in every zoo**, runs where the host's runs, is caught when the host's is caught
