@@ -530,11 +530,19 @@ M.ArrivalsTaken = function()
 end
 -- Something this player made creates animals the game gives an identity of its own (a wild territory): nobody else can make the same
 -- ones, so this zoo is shared, as after the hub: the host sends its own, a guest hands its zoo over.
-M.ShareZoo = function(sWhy)
+-- Also the safety net of coop.lua: something was built that no message describes (rails, gates, roof pillars, park zones...). nDelay: how
+-- long after the last such change, so that a player who goes on building is not interrupted; at most once every 2 minutes.
+M.ShareZoo = function(sWhy, nDelay)
   if not MPZ.bSession then return end
+  if M.sRole == "host" and #M.Guests() == 0 or M.sRole == "guest" and not M.bUp then return end
+  local t = now()
   L("this zoo will be shared: " .. tostring(sWhy))
-  if M.sRole == "host" then if #M.Guests() > 0 then M.tShareAt = now() + 5 end
-  elseif M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") M.tShareAt = now() + 5 end
+  if nDelay and not M.tShareAt and MPZ.Lobby and MPZ.Lobby.Announce then
+    pcall(MPZ.Lobby.Announce, "Cette construction sera partagée avec les autres joueurs quand vous aurez terminé (chargement d'environ 25 s pour tous).",
+      "This construction will be shared with the other players once you are done (about 25 s of loading for everybody).", true)
+  end
+  M.tShareAt = global.math.max(M.tShareAt or 0, t + (nDelay or 5), nDelay and (M.tLastShare or -999) + 120 or 0)
+  if M.sRole == "guest" and t - (M.tSaidPlacing or -99) > 20 then M.tSaidPlacing = t send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
 end
 M.ArrivalsMine = function()
   if M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") elseif M.sRole == "host" then M.tHostBring = now() end
@@ -682,8 +690,9 @@ M.Tick = function()
   if M.bBackFromHub and bStable then M.BackFromHub() end
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
+  if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
-    M.tShareAt = nil
+    M.tShareAt, M.tLastShare = nil, t
     if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true else M.bHandoffPending = true end
   end
   if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then

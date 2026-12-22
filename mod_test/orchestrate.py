@@ -46,6 +46,7 @@ TESTS = {
     'tours2':    T(['tours2_test.py'], 'session', 15, what='guided tours and calls to the staff in the game'),
     'parts2':    T(['parts2_test.py'], 'session', 15, True, what='colours, texts and lights of parts in the game'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
+    'safety':    T(['safety_test.py'], 'session', 15, what='a change no message describes: the zoo is shared'),
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
     'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
     'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
@@ -59,8 +60,8 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 

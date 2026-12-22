@@ -23,7 +23,7 @@ local bRemote = false   -- true while a peer action is being applied (so it is n
 local weakK = { __mode = "k" }
 local tHier, tOwner = setmetatable({}, weakK), setmetatable({}, weakK)
 local tWant = { CreateNewPart = true, CloneExistingPart = true, EditExistingPart = true, DestroyExistingPart = true,
-  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true }
+  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true, StartEditingPart_Group = true }
 local sLastBlueprint
 local function onCall(rec, name, a1, r1)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
@@ -44,6 +44,7 @@ local function onCall(rec, name, a1, r1)
       local PS = MPZ.PartSet   -- its settings (partset.lua)
       if PS then PS.Hook(r1) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
     end
+  elseif name == "StartEditingPart_Group" then rec.bGroup = true   -- the name or the list of a group: nothing anybody sees
   elseif name == "GetOngoingPartEdit_Scenery" then
     if r1 ~= nil and MPZ.PartSet then for _, p in ipairs(rec.tObjs) do if p.obj == r1 or p.obj:GetPlacementPartID() == a1 then MPZ.PartSet.Started({ obj = r1 }, p) break end end end
   end
@@ -380,13 +381,15 @@ local function out(s, nExcept)
       local bMissing = false
       -- \3id\4: a part a setting refers to; unknown there, the setting alone is dropped (partset.lua)
       local sK = s:gsub("\3(%d+)\4", function(id) return tostring(theirId(k, id) or 0) end):gsub("\1(%d+)\2", function(id) local t = theirId(k, id) if not t then bMissing = true return "?" end return tostring(t) end)
-      if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80))
+      if bMissing then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80))
       else L("send to " .. k .. " " .. sK .. " -> " .. tostring(N.send_to(k, sK))) end
     end
   end
 end
 local undo = api.undo
 local fnAfterCommit
+local sUncovered   -- set while a change no message describes is being prepared (see uncovered() below)
+local function clearUncovered() sUncovered = nil end
 local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo.CommitPreview, undo.Undo, undo.Redo
 local function afterPreview(cl, wt, pt, ...)
   local rec = tOwner[cl] if rec and pt ~= nil then tOwner[pt] = rec end
@@ -408,6 +411,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
   return afterPreview(cl, wt, pt)
 end)
 rawset(undo, "CancelPreview", function(pt, ...)
+  if not bRemote then clearUncovered() end
   local sl = not bRemote and tAlias[pt]
   if not sl then return tUndoPrev.CancelPreview(pt, ...) end
   tAlias[pt] = nil
@@ -460,8 +464,30 @@ local function release()
   end
   bSusp = false
 end
+-- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
+local function uncovered(sWhy)
+  if MPZ.bCoopMute then return end
+  L("NOT COVERED: " .. sWhy)
+  if MPZ.Link and MPZ.Link.sRole and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "a change no message describes (" .. sWhy .. ")", 20) end
+end
+do
+  local st = api.world.GetWorldAPIs().staff   -- the outfit of one member of the staff: not worth a reload
+  for _, k in ipairs({ "SetFlexiColourForTag", "ResetFlexiColourForTag" }) do
+    local prev = st and st[k]
+    if type(prev) == "function" then tVolPrev["st:" .. k] = prev rawset(st, k, function(...) if not bRemote then MPZ.nQuietCommit = MPZ.nTicks end return prev(...) end) end
+  end
+  local hb = api.world.GetWorldAPIs().habitatboundary
+  for _, k in ipairs({ "PlaceAttachableProp", "DeleteAttachableProp", "CreateNewRoofPillar", "DeleteRoofPillar" }) do
+    local prev = hb and hb[k]
+    if type(prev) == "function" then
+      tVolPrev["hb:" .. k] = prev
+      rawset(hb, k, function(...) if not bRemote then sUncovered = k end return prev(...) end)
+    end
+  end
+end
 rawset(undo, "CommitPreview", function(pt, ...)
   if not bRemote then
+    local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
     local ok, err = pcall(function()
       local rec = tOwner[pt]
       if not rec then L("commit of unknown change list") return end
@@ -502,13 +528,13 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local id = p.obj:GetPlacementPartID()
         if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p))
         elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p))
-        else L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
+        else tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
       end
       if #rec.tChunks > 0 then
         local t, nMoved = {}, 0
         for _, c in ipairs(rec.tChunks) do if tDestroyed[c.comp] then t[#t + 1] = c.sPos else nMoved = nMoved + 1 end end
         if #t > 0 then out("DELCHUNK|" .. table.concat(t, ";")) end
-        if nMoved > 0 then L("NOT SENT: move of " .. nMoved .. " path chunk(s)") end
+        if nMoved > 0 then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of " .. nMoved .. " path chunk(s)") end
       end
       for _, sHit in ipairs(rec.tVolDel) do out("DELVOL|" .. sHit) end
       for _, o in ipairs(rec.tOutlines) do
@@ -535,11 +561,19 @@ rawset(undo, "CommitPreview", function(pt, ...)
         for _, id in ipairs(rec.tDel) do
           if known(id) then t[#t + 1] = pid(id) .. "~" .. tostring(rec.tDelName[id] or "") else nLost = nLost + 1 end
         end
-        if nLost > 0 then L("NOT SENT: delete of " .. nLost .. " part(s), the peer's ids for them are unknown") end
+        if nLost > 0 then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: delete of " .. nLost .. " part(s), the peer's ids for them are unknown") end
         if #t > 0 then out("DELETE|" .. table.concat(t, ",")) end
       end
     end)
     if not ok then L("commit error " .. tostring(err)) end
+    local rec = tOwner[pt]
+    local sWhy = sUncovered
+    sUncovered = nil
+    if not sWhy and (tStats.nLost or 0) > nLost0 then sWhy = "a part of it could not be sent" end
+    if not sWhy and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
+      sWhy = rec and "nothing known in it" or "unknown kind"
+    end
+    if sWhy then uncovered(sWhy) end
   end
   local fn = fnAfterCommit
   fnAfterCommit = nil
@@ -1100,7 +1134,7 @@ MPZ.Coop.Uninstall = function()
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
   rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
   rawset(ws, "LoadBlueprintFromFile", prevLoadBp)
-  for k, f in pairs(tVolPrev) do rawset(vol, k, f) end
+  for k, f in pairs(tVolPrev) do if k:sub(1, 3) == "hb:" then rawset(api.world.GetWorldAPIs().habitatboundary, k:sub(4), f) elseif k:sub(1, 3) == "st:" then rawset(api.world.GetWorldAPIs().staff, k:sub(4), f) else rawset(vol, k, f) end end
   for k, f in pairs(tGtPrev) do rawset(gt, k, f) end
   rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
   rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo)

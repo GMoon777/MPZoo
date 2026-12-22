@@ -210,6 +210,7 @@ for sApi, t in pairs(tCalls) do
           if ok then sMsg = r else L("record error " .. sName .. " " .. tostring(r)) end
         end
         local tR = table.pack(prev(self, ...))
+        if sFn == "ApplyFlexiColoursToStaffType" then MPZ.nQuietCommit = MPZ.nTicks end   -- the change it returns is committed next: sent already
         if sMsg then
           sendSoon(sMsg, sFn)
         end
