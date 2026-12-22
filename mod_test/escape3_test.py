@@ -26,7 +26,7 @@ until('il est aussi dehors chez l\'invite', lambda a, b: a.get(g, '')[:2] == 'E-
 # the guest's keepers catch their copy while the host's runs on
 print('   mise en caisse chez l\'invite seul :', lua(2, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
 until('la copie de l\'invite est bien mise en caisse', lambda a, b: b.get(g, '')[1:2] == 'B', 30)
-until('capture par l\'invite seul : defaite', lambda a, b: a.get(g, '')[1:2] == '-' and b.get(g, '')[1:2] == '-', 60)
+until('capture par l\'invite seul : defaite', lambda a, b: a.get(g, '')[1:2] == '-' and b.get(g, '')[1:2] == '-', 200)
 # the host's keepers catch theirs
 print('   mise en caisse chez l\'hote :', lua(1, W + RAW + "local e=find('%s') local c=A:ClaimBoxing(e) raw('BoxAnimal',e) return tostring(c)" % g, 4)[0])
 until('capture chez l\'hote : en caisse chez l\'invite aussi', lambda a, b: a.get(g, '')[1:2] == 'B' and b.get(g, '')[1:2] == 'B', 60)
@@ -34,5 +34,10 @@ until('capture chez l\'hote : en caisse chez l\'invite aussi', lambda a, b: a.ge
 fences(1); time.sleep(12)
 print('   retour demande chez l\'hote :', lua(1, W + RAW + "local e=find('%s') raw('RequestTransportToAssignedHabitat',e) return 'ok'" % g, 4)[0])
 until('revenu dans son enclos dans les deux jeux', lambda a, b: a.get(g) == '--H' and b.get(g) == '--H', 420)
-for pc in (1, 2): print('   PC%d' % pc, {k[:4]: v for k, v in st(pc).items()})
+a, b = st(1), st(2)
+for pc, x in ((1, a), (2, b)): print('   PC%d' % pc, {k[:4]: v for k, v in x.items()})
+# the others: what each one is (out, caught, home) must be the same within two minutes
+t = time.time()
+while time.time() - t < 150 and {k: v[:2] for k, v in a.items()} != {k: v[:2] for k, v in b.items()}: time.sleep(5); a, b = st(1), st(2)
+check('tous les animaux dans le meme etat dans les deux jeux', a and {k: v[:2] for k, v in a.items()} == {k: v[:2] for k, v in b.items()}, ({k[:4]: v for k, v in a.items()}, {k[:4]: v for k, v in b.items()}))
 same_parts('pieces identiques'); check('les deux jeux tiennent', alive(1) and alive(2)); print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

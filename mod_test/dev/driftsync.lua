@@ -14,7 +14,7 @@ if MPZ.Drift and MPZ.Drift.Uninstall then pcall(MPZ.Drift.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P, A = W.placement, W.animals
 local M = { nSent = 0, nRecv = 0, nDiff = 0, nAsked = 0, tMine = nil, tBad = { parts = 0, animals = 0, staff = 0, zones = 0 }, tAsk = {}, sLast = "", tSeenHost = {}, tSeenMine = {} }
-if MPZ.Drift then M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
+if MPZ.Drift then M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
 MPZ.Drift = M
 MPZ.nDriftGen = (MPZ.nDriftGen or 0) + 1
 local nGen = MPZ.nDriftGen
@@ -156,6 +156,7 @@ end
 local function raw(sFn, id) return ((MPZ.AnimalSync and MPZ.AnimalSync.tPrev["animals:" .. sFn]) or A[sFn])(A, id) end
 -- sOut: guid=o;guid=b, the host's animals that got out; sIn: every animal the host's game steers (guid,x,y,z;...)
 -- An animal caught there is caught here, one still running there is let go here, one that is back in its habitat there is sent home here.
+-- When the game will not do it, the host's zoo is asked for again.
 -- Each only once the difference lasted nWait seconds (the two games' keepers do most of it by themselves), and not again before 20 s.
 M.nWait = 8
 M.HostOut = function(sOut, sIn)
@@ -183,8 +184,15 @@ M.HostOut = function(sOut, sIn)
       local e = M.tSince[g]
       if not sDo then M.tSince[g] = nil
       elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t = now + M.nWait }
+      elseif now >= e.t and (e.n or 0) >= 2 then
+        -- the game would not do it (a box its own keepers hold, seen on 22/12/2026): the host's zoo puts it right, twice per ten minutes at most
+        M.tSince[g] = nil
+        local t = {}
+        for _, x in ipairs(M.tOutAsk or {}) do if now - x < 600 then t[#t + 1] = x end end
+        M.tOutAsk = t
+        if #t < 2 and M.bAuto then t[#t + 1] = now M.sLast = "animals: " .. g:sub(1, 8) .. " is not as in the host's zoo (" .. sDo .. ")" ask(M.sLast) end
       elseif now >= e.t then
-        e.t = now + 20
+        e.t, e.n = now + 20, (e.n or 0) + 1
         local bMine = true
         if sDo ~= "RequestTransportToAssignedHabitat" then bMine = A:ClaimBoxing(id) end
         local ok, x = false, "taken"
