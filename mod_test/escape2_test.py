@@ -32,6 +32,13 @@ while time.time() - t < 600 and not g:
     if not g: time.sleep(4)
 g = g.split()[0] if g else ''; check('un animal s\'echappe chez l\'hote', bool(g), '%s en %.0f s' % (g[:8], time.time() - t))
 if g:
+    # the copy walks to where the animal is, then follows it: the way there is not counted (a minute at most)
+    t = time.time(); d0 = None
+    while time.time() - t < 60 and (d0 is None or d0 > 5):
+        a, b = pos(1, g), pos(2, g)
+        if not a or not b: break
+        d0 = ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+    check('la copie rejoint l\'animal echappe', d0 is not None and d0 <= 5, '%.1f m apres %.0f s' % (d0 if d0 is not None else -1, time.time() - t))
     ds = []; t = time.time()
     while time.time() - t < 90:
         a, b = pos(1, g), pos(2, g)

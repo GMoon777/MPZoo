@@ -140,11 +140,30 @@ M.Uninstall = function()
   MPZ.nDriftGen = MPZ.nDriftGen + 1
   MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA = nil, nil, nil
 end
+-- An animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua). With escapes off the game puts an animal that is
+-- outside straight back at the gate, and forgets that a caught one had got out (seen on 22/12/2026): they are off only while no animal of
+-- the host's is out. Before the host's first word, the zoo just loaded (the host's own) tells.
+M.Escapes = function()
+  local bOn = (M.nHostOut or 0) > 0
+  if not M.nHostOut then
+    for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if A:IsAlive(id) and A:IsEscaped(id) then bOn = true end end
+  end
+  A:SetEnableEscapes(bOn)
+  M.bEscapes = bOn
+end
+M.HostOut = function(n)
+  if not MPZ.sCoopPeer then return end
+  local bSame = M.nHostOut ~= nil and (M.nHostOut > 0) == (n > 0)
+  M.nHostOut = n
+  if bSame then return end
+  L("the host has " .. n .. " animal(s) out")
+  M.Escapes()
+end
 -- the guest's game never decides a birth or a death by itself (the zoo it loaded carries the host's own settings)
 M.GuestRules = function()
   if not MPZ.sCoopPeer then return end
   A:SetDisableMating(true) W.exhibits:SetDisableMating(true) A:SetDisableDeath(true) A:SetDisableAgeDeath(true)
-  A:SetEnableEscapes(false)   -- an animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua)
+  M.Escapes()
   A:SetDisableInfection(true) A:SetDisableInjury(true)   -- the host's diseases come by healthsync.lua
 end
 if MPZ.sCoopPeer then

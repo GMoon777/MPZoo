@@ -1,5 +1,5 @@
 -- Animal position stream (prototype). Host side: MPZ.Anim.Start(nFramesBetween) sends
---   ANIM|time|guid,x,y,z;guid,x,y,z;...
+--   ANIM|time|guid,x,y,z;guid,x,y,z;...|number of animals that got out (caught ones waiting in their box included)
 -- Client side: APOS|guid,x,y,z;... orders each animal to walk/swim to the given point and answers
 --   OK|APOS|guid=distance between where the animal was and where it was told to be;...
 local Vector3 = require("Vector3")
@@ -11,7 +11,7 @@ local M = MPZ.Anim
 M.nGen = (M.nGen or 0) + 1
 local nGen = M.nGen
 local function scan()
-  local t = {}
+  local t, nOut = {}, 0
   for _, h in ipairs(H:GetHabitats()) do
     local bAqua = H:IsAquarium(h)
     for _, id in ipairs(H:GetAnimalsInHabitat(h) or {}) do
@@ -21,12 +21,13 @@ local function scan()
   end
   -- an animal that got out belongs to no habitat any more
   for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do
+    if A:IsAlive(id) and A:IsEscaped(id) then nOut = nOut + 1 end
     if A:IsAlive(id) and A:IsEscaped(id) and not A:IsAnimalBoxed(id) then
       local g = tostring(A:EntityIDToAnimalGUID(id))
       if not t[g] then t[g] = { id = id, vis = A:GetAnimalVisual(id), bAqua = false, bOut = true, sSpecies = A:GetSpecies(id) } end
     end
   end
-  M.tByGuid = t
+  M.tByGuid, M.nOut = t, nOut
   return t
 end
 scan()
@@ -46,7 +47,7 @@ M.Start = function(nEvery)
           r[#r + 1] = string.format("%s,%.3f,%.3f,%.3f", g, p:GetX(), p:GetY(), p:GetZ())
         else M.nSkipped = (M.nSkipped or 0) + 1 end
       end
-      net.send(string.format("ANIM|%.3f|%s", api.time.GetTotalTime(), table.concat(r, ";")))
+      net.send(string.format("ANIM|%.3f|%s|%d", api.time.GetTotalTime(), table.concat(r, ";"), M.nOut or 0))
       for i = 1, nEvery or 30 do if api.task.YieldFrame() then return end end
     end
   end)
@@ -81,7 +82,11 @@ MPZ.Coop.H.APOS = function(a)
 end
 -- Direct link between two games: the host's ANIM frame is applied as it arrives; errors are kept in M.tErr.
 M.tErr = {}
-MPZ.Coop.H.ANIM = function(a) MPZ.Coop.H.APOS({ "APOS", a[3] }) return "OK|ANIM" end
+MPZ.Coop.H.ANIM = function(a)
+  if MPZ.Drift and MPZ.Drift.HostOut then pcall(MPZ.Drift.HostOut, tonumber(a[4]) or 0) end
+  MPZ.Coop.H.APOS({ "APOS", a[3] })
+  return "OK|ANIM"
+end
 M.Reset = function() M.tErr = {} end
 M.Stats = function()
   local r = {}
