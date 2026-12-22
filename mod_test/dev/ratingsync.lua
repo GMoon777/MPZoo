@@ -7,6 +7,7 @@
 -- WRITTEN WITH THE GAME CLOSED (20/12/2026): to check on the first run that M.mgr gets set (the class wrapper is reached).
 if MPZ.RatingSync and MPZ.RatingSync.Uninstall then pcall(MPZ.RatingSync.Uninstall) end
 local PRM = require("Managers.ParkRatingManager")
+local W = api.world.GetWorldAPIs()
 local M = { nSent = 0, nRecv = 0, nApplied = 0, nPeriod = 2 }
 MPZ.RatingSync = M
 MPZ.nRatingGen = (MPZ.nRatingGen or 0) + 1
@@ -46,6 +47,16 @@ rawset(PRM, "_CalculateRating", function(self, ...)
   end
   return r
 end)
+-- the conservation rating the goals and the challenges read is worked out by the game itself: here too the host's value rules
+local fnCons = W and W.park and W.park.GetConservationRating
+if MPZ.sCoopPeer and type(fnCons) == "function" then
+  M.fnConsSeen = function(self, ...)
+    local n = M.tRep and tonumber(M.tRep.nSustainabilityRating)
+    if n then return n end
+    return fnCons(self, ...)
+  end
+  rawset(W.park, "GetConservationRating", M.fnConsSeen)
+end
 MPZ.Coop.H.RATING = function(a)
   M.nRecv = M.nRecv + 1
   M.tRating, M.tRep = deser(a[2]), deser(a[3])
@@ -69,6 +80,7 @@ end
 M.Uninstall = function()
   MPZ.nRatingGen = MPZ.nRatingGen + 1
   rawset(PRM, "_CalculateRating", prevCalc)
+  if M.fnConsSeen and W.park.GetConservationRating == M.fnConsSeen then rawset(W.park, "GetConservationRating", fnCons) end
   MPZ.Coop.H.RATING = nil
 end
 if not MPZ.sCoopPeer then

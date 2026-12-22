@@ -35,6 +35,7 @@ TESTS = {
     'settings':  T(['settings_test.py'], what='settings and loans, two simulated games'),
     'tours':     T(['tours_test.py'], what='guided tours, a host and two guests simulated'),
     'partset':   T(['partset_test.py'], what='settings of parts, two simulated games'),
+    'gamesync':  T(['gamesync_test.py'], what='marketing and challenges, a host and two guests simulated'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'zone':      T(['zone_test.py'], 'menu', 20, what='staff work zones, three players'),
@@ -53,10 +54,10 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'arrivals', 'transport'],
     'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
