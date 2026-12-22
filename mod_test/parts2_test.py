@@ -38,6 +38,24 @@ if tags:
     if ok and c1 != a1: act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % c1); time.sleep(2)
 for p in (a1, b1): act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % p); time.sleep(2)
 same_parts('pieces identiques')
+# several at once, with the functions the selection tool and the brush use; one undo takes all of them
+SPOTS = "(function() local W=api.world.GetWorldAPIs() local P,S,T=W.placement,W.scenery_puppets,W.transform local r={} for id=1,30000 do if P:GetPartResourceName(id)=='fac_guest_tourpoint' then local p=T:CalculateWorldPosition(S:PlacementIDToEntityID(id)) r[#r+1]=string.format('%.0f,%.0f',p:GetX(),p:GetZ()) end end table.sort(r) return #r..' '..table.concat(r,' ') end)()"
+def spots(name, want, sec=20):
+    t = time.time()
+    while True:
+        a, b = both(SPOTS)
+        if a == b and want(a) or time.time() - t > sec: return check(name, a == b and want(a), (a, b))
+        time.sleep(1)
+def undo(pc): lua(pc, 'api.undo.Undo() return 1', 3); time.sleep(3)
+V = "require('Vector3'):new"; TO = "local p=o:GetPosition() o:SetTransform(require('TransformQ').FromOrPos(o:GetQuaternion(),%s(%%s,2.25,%%s)),{})" % V
+for pc in (1, 2):
+    z = -404 - 6 * (pc - 1)
+    edit(pc, [], TO % ('14+6*i', z), "sMany='brush',sName='FAC_Guest_TourPoint',"); spots('pinceau du PC %d : trois objets d\'un coup' % pc, lambda s: s.startswith('3 '))
+    ids = val(pc, "(function() local P=api.world.GetWorldAPIs().placement local r={} for id=1,30000 do if P:GetPartResourceName(id)=='fac_guest_tourpoint' then r[#r+1]=id end end return table.concat(r,' ') end)()").split()
+    edit(pc, ids, TO % ('p:GetX()', z - 3), "sMany='move',"); spots('selection deplacee par le PC %d' % pc, lambda s: s.startswith('3 ') and s.count(',%d' % (z - 3)) == 3)
+    edit(pc, ids, TO % ('p:GetX()+30', z - 3), "sMany='clone',"); spots('selection copiee par le PC %d' % pc, lambda s: s.startswith('6 '))
+    undo(pc); spots('annuler retire toute la copie', lambda s: s.startswith('3 ')); undo(pc); spots('annuler remet la selection en place', lambda s: s.startswith('3 ') and s.count(',%d' % z) == 3); undo(pc); spots('annuler retire tout', lambda s: s.startswith('0'))
+same_parts('pieces identiques apres les lots'); check('aucun partage du zoo demande', both("tostring(MPZ.Link.tShareAt ~= nil)") == ('false', 'false'), both("tostring(MPZ.Link.tShareAt ~= nil)"))
 # a sign with a text: none in the test zoo, so one is found in the game's own list of parts and placed
 TAGS = "(function() local D=api.database local function all(ps) D.BindComplete(ps) D.Step(ps) local t=D.GetAllResults(ps,false,0) D.Reset(ps) return t end local r={} for _,x in pairs(all(D.GetPreparedStatementInstance('ModularScenery','GetAllTagsTest'))) do local s=tostring(type(x)=='table' and (x[1] or x[0]) or x) if s:find('ign') or s:find('ext') or s:find('etter') then r[#r+1]=s end end return table.concat(r,' ') end)()"
 NAMES = "(function() local D=api.database local ps=D.GetPreparedStatementInstance('ModularScenery','GetPartNamesForTag') D.BindParameter(ps,1,'%s') D.BindComplete(ps) D.Step(ps) local t=D.GetAllResults(ps,false,0) D.Reset(ps) local r={} for _,x in pairs(t) do r[#r+1]=tostring(type(x)=='table' and (x[1] or x[0]) or x) end return table.concat(r,' ',1,math.min(#r,40)) end)()"

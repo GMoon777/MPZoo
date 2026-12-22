@@ -23,9 +23,14 @@ local bRemote = false   -- true while a peer action is being applied (so it is n
 local weakK = { __mode = "k" }
 local tHier, tOwner = setmetatable({}, weakK), setmetatable({}, weakK)
 local tWant = { CreateNewPart = true, CloneExistingPart = true, EditExistingPart = true, DestroyExistingPart = true,
-  DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true, StartEditingPart_Group = true }
+  EditExistingParts = true, CloneExistingParts = true, DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true, StartEditingPart_Group = true }
 local sLastBlueprint
-local function onCall(rec, name, a1, r1)
+local function started(rec, p, obj)   -- a part's edit object, for its place and its settings (partset.lua)
+  p.obj = obj rec.tObjs[#rec.tObjs + 1] = p
+  local PS = MPZ.PartSet
+  if PS then PS.Hook(obj) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
+end
+local function onCall(rec, name, a1, r1, r2)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
@@ -39,10 +44,19 @@ local function onCall(rec, name, a1, r1)
   elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
   elseif name == "StartEditingPart_Scenery" then
     local p = rec.tPending[a1]
-    if p and r1 ~= nil then
-      p.obj = r1 rec.tObjs[#rec.tObjs + 1] = p
-      local PS = MPZ.PartSet   -- its settings (partset.lua)
-      if PS then PS.Hook(r1) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
+    if p and r1 ~= nil then started(rec, p, r1) end
+  -- a selection of several parts, the brush: lists of objects, in the same order
+  elseif name == "EditExistingParts" then for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
+  elseif name == "CloneExistingParts" then
+    for _, c in pairs(type(r1) == "table" and r1 or {}) do
+      local id = c:GetPlacementPartID()
+      local nFrom = type(r2) == "table" and r2[id] or nil
+      rec.tPending[c] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(nFrom or id), nFrom = nFrom }
+    end
+  elseif name == "StartEditingParts_Scenery" then
+    for i, c in pairs(type(a1) == "table" and a1 or {}) do
+      local p, o = rec.tPending[c], type(r1) == "table" and r1[i] or nil
+      if p and o ~= nil then started(rec, p, o) end
     end
   elseif name == "StartEditingPart_Group" then rec.bGroup = true   -- the name or the list of a group: nothing anybody sees
   elseif name == "GetOngoingPartEdit_Scenery" then
@@ -83,9 +97,9 @@ C.remVol = function(self, id)
     else L("NOT SENT: removal of volume " .. tostring(id) .. ", no cursor hit known for it") end
   end
 end
-C.after = function(self, name, a1, r1)
+C.after = function(self, name, a1, r1, r2)
   local rec = tHier[self]
-  if rec then local ok, err = pcall(onCall, rec, name, a1, r1) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
+  if rec then local ok, err = pcall(onCall, rec, name, a1, r1, r2) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
 end
 C.bcl = function(self, b) local rec = tHier[self] if rec then rec.bcl = b end end
 local function patch(h)
@@ -118,7 +132,7 @@ local function patch(h)
     local fn = rawget(mt, name)
     if type(fn) == "function" then
       local function after(self, a1, ...)
-        if C.after then C.after(self, name, a1, (...)) end
+        if C.after then local r1, r2 = ... C.after(self, name, a1, r1, r2) end
         return ...
       end
       rawset(mt, name, function(self, a1, ...) return after(self, a1, fn(self, a1, ...)) end)
@@ -404,12 +418,11 @@ local function theirId(k, id)
   if not id then return nil end
   local t = idsOf(k)[id]
   if t then return t end
-  if t == nil and (not tMapped[k] or tMapped[k] == "none") and id <= nBase then return id end   -- a peer that never answered: as before, the same numbers
   return nil
 end
 local function known(id)
   if type(id) ~= "number" then return false end
-  for _, k in ipairs(peers()) do if idsOf(k)[id] or not tMapped[k] or tMapped[k] == "none" and id <= nBase then return true end end
+  for _, k in ipairs(peers()) do if idsOf(k)[id] or not tMapped[k] then return true end end
   return #peers() == 0
 end
 local tBpMineOf, tBpTheirsOf = {}, {}   -- per peer: new parts of each blueprint placed here / reported by that peer, oldest first
@@ -429,38 +442,71 @@ local function matchBlueprints(k)
     end
     L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " (peer " .. k .. ")")
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
+    if MPZ.CoopFlush then MPZ.CoopFlush(k) end
   end
 end
 -- sends to every peer, each with its own ids for the parts marked by pid(); a peer that does not know one of them gets nothing
-local bFlushing, nOnly = false, nil
+-- What goes to one peer goes in order. A message waits (tQueue) until that peer's numbers are known; and, after that, while it names a part
+-- whose own message was sent but not answered yet: the answer brings the number (tPend).
+local tPend = {}
+local uncovered
+local function trySend(k, s)   -- true: gone (or lost for good), false: it has to wait
+  if not tMapped[k] then return false end
+  local bMissing, bWait = false, false
+  local tP = tPend[k] or {}
+  local bBp = #bpq(tBpMineOf, k) > 0   -- a blueprint whose parts that peer has not told yet
+  local function num(id, sNone) local t = theirId(k, id) if t then return tostring(t) end if tP[tonumber(id)] or bBp then bWait = true else bMissing = sNone == nil or bMissing end return sNone or "?" end
+  -- \1id\2: without it the message means nothing. \3id\4: only that setting, or that item of a list, is dropped
+  local bList, nNone = s:sub(1, 6) == "PARTS|", 0
+  local sK = s:gsub("\3(%d+)\4", function(id) local r = num(id, "0") if r == "0" then nNone = nNone + 1 end return r end):gsub("\1(%d+)\2", function(id) return num(id) end)
+  if bWait then return false end
+  if bMissing or bList and nNone > 0 then
+    tStats.nLost = (tStats.nLost or 0) + 1
+    if uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have") end   -- (in a commit, it is counted there)
+  end
+  if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80)) return true end
+  local n = s:match("^PLACE|(%d+)|")
+  if n or bList then
+    tP = tPend[k] or {} tPend[k] = tP
+    if n then tP[tonumber(n)] = api.time.GetTotalTimeUnscaled() end
+    if bList then for id in s:gmatch("PLACE\29(%d+)\29") do tP[tonumber(id)] = api.time.GetTotalTimeUnscaled() end end
+  end
+  L("send to " .. k .. " " .. sK:sub(1, 400) .. " -> " .. tostring(N.send_to(k, sK)))
+  return true
+end
+local function flush(k)
+  local q = tQueue[k]
+  if not q or not tMapped[k] then return end
+  local n = 0
+  while q[1] do
+    if not trySend(k, q[1]) then break end
+    table.remove(q, 1) n = n + 1
+  end
+  if not q[1] then tQueue[k] = nil end
+  if n > 0 then L("sent to " .. k .. " what waited: " .. n .. ", left " .. #q) end
+end
+-- sends to every peer, each with its own ids for the parts marked by pid()
 local function out(s, nExcept)
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
   for _, k in ipairs(peers()) do
-    if k ~= nExcept and not tMapped[k] and not bFlushing then
-      local q = tQueue[k] if not q then q = { t0 = api.time.GetTotalTimeUnscaled() } tQueue[k] = q end
-      q[#q + 1] = s
-    elseif k ~= nExcept and (not nOnly or k == nOnly) then
-      local bMissing = false
-      -- \3id\4: a part a setting refers to; unknown there, the setting alone is dropped (partset.lua)
-      local sK = s:gsub("\3(%d+)\4", function(id) return tostring(theirId(k, id) or 0) end):gsub("\1(%d+)\2", function(id) local t = theirId(k, id) if not t then bMissing = true return "?" end return tostring(t) end)
-      if bMissing then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80))
-      else L("send to " .. k .. " " .. sK .. " -> " .. tostring(N.send_to(k, sK))) end
+    if k ~= nExcept then
+      local q = tQueue[k]
+      if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
     end
   end
 end
--- that peer's numbers are known: what waited for them goes out
-local function flush(k)
-  local q = tQueue[k]
-  tQueue[k] = nil
-  bFlushing, nOnly = true, k
-  for _, s in ipairs(q or {}) do tStats.nSent = tStats.nSent - 1 out(s) end
-  bFlushing, nOnly = false, nil
-  if q and #q > 0 then L("sent to " .. k .. " what waited for its part numbers: " .. #q) end
+-- the answer to a PLACE or PARTS came: the numbers it brought may free what waits
+local function answered(k, ids) local tP = tPend[k] if tP then for _, id in ipairs(ids) do tP[id] = nil end end flush(k) end
+local function lateFlush()   -- an answer that never came: no reason to keep the rest back
+  local t = api.time.GetTotalTimeUnscaled()
+  for k, tP in pairs(tPend) do
+    local b = false
+    for id, t0 in pairs(tP) do if t - t0 > 30 then tP[id] = nil b = true end end
+    if b then flush(k) return end
+  end
 end
-local function lateFlush()   -- a peer that does not know this exchange
-  for k, q in pairs(tQueue) do if api.time.GetTotalTimeUnscaled() - q.t0 > 20 then L("peer " .. k .. " never gave its part numbers") tMapped[k] = "none" flush(k) return end end
-end
+MPZ.CoopFlush = flush
 local undo = api.undo
 local fnAfterCommit
 local sUncovered   -- set while a change no message describes is being prepared (see uncovered() below)
@@ -497,6 +543,7 @@ rawset(undo, "CancelPreview", function(pt, ...)
 end)
 for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons" }) do
   rawset(undo, k, function(pt, ...)
+    if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Handing and MPZ.Link.Handing() then return false end
     local sl = not bRemote and tAlias[pt]
     if not sl then return tUndoPrev[k](pt, ...) end
     if not sl.ptReal then return nil end   -- suspended: "not known yet"
@@ -540,7 +587,7 @@ local function release()
   bSusp = false
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
-local function uncovered(sWhy)
+uncovered = function(sWhy)
   if MPZ.bCoopMute then return end
   L("NOT COVERED: " .. sWhy)
   if MPZ.Link and MPZ.Link.sRole and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "a change no message describes (" .. sWhy .. ")", 20) end
@@ -563,6 +610,8 @@ end
 rawset(undo, "CommitPreview", function(pt, ...)
   if not bRemote then
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
+    MPZ.bInCommit = true
+    if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
       local rec = tOwner[pt]
       if not rec then L("commit of unknown change list") return end
@@ -585,6 +634,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
           local function id(o) local d = o:GetAllData() return enc(d.vPos and "P" .. v3(d.vPos) or "Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd)) end
           -- removed objects carry committed ids now; added ones only get theirs once the commit has completed
           local sRemPosts, sRemPanels = list("GetRemovedControlPosts", id), list("GetRemovedPanels", id)
+          for _, g in ipairs({ "GetRemovedControlPosts", "GetRemovedPanels" }) do for _, o in pairs(b[g](b) or {}) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = nil end end end
           local tP, tQ = {}, {}
           for _, o in pairs(b:GetAddedControlPosts() or {}) do tP[#tP + 1] = o end
           for _, o in pairs(b:GetAddedPanels() or {}) do tQ[#tQ + 1] = o end
@@ -593,7 +643,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
               local r1, r2 = {}, {}
               for i, o in ipairs(tP) do r1[i] = data(o) end
               for i, o in ipairs(tQ) do r2[i] = data(o) end
-              for _, l in ipairs({ tP, tQ }) do for _, o in ipairs(l) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tBoundaryMap[n] = n end end end
+              for _, l in ipairs({ tP, tQ }) do for _, o in ipairs(l) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = n end end end
               MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled()
               out("BARRIER|" .. table.concat(r1, "~") .. "|" .. table.concat(r2, "~") .. "|" .. sRemPosts .. "|" .. sRemPanels)
             end
@@ -602,12 +652,20 @@ rawset(undo, "CommitPreview", function(pt, ...)
         if not ok then L("barrier send error " .. tostring(err)) end
       end
       L("commit objs=" .. #rec.tObjs .. " del=" .. #rec.tDel .. " splines=" .. #rec.tSplines .. " bp=" .. tostring(rec.tBlueprint ~= nil))
-      for _, p in ipairs(rec.tObjs) do
+      if #rec.tObjs > 1 then   -- together, so that one undo takes them all back there as here
+        local t = {}
+        for _, p in ipairs(rec.tObjs) do
+          local id = p.obj:GetPlacementPartID()
+          local s = p.sKind == "PLACE" and "PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) or "MOVE|\3" .. tostring(id) .. "\4"
+          t[#t + 1] = (s .. "|" .. xform(p.obj) .. partText(p)):gsub("|", "\29")
+        end
+        out("PARTS|" .. table.concat(t, "\30"))
+      else for _, p in ipairs(rec.tObjs) do
         local id = p.obj:GetPlacementPartID()
         if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p))
         elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p))
         else tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
-      end
+      end end
       if #rec.tChunks > 0 then
         local t, nMoved = {}, 0
         for _, c in ipairs(rec.tChunks) do if tDestroyed[c.comp] then t[#t + 1] = c.sPos else nMoved = nMoved + 1 end end
@@ -644,11 +702,12 @@ rawset(undo, "CommitPreview", function(pt, ...)
       end
     end)
     if not ok then L("commit error " .. tostring(err)) end
+    MPZ.bInCommit = false
     local rec = tOwner[pt]
     local sWhy = sUncovered
     sUncovered = nil
     if not sWhy and (tStats.nLost or 0) > nLost0 then sWhy = "a part of it could not be sent" end
-    if not sWhy and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
+    if not sWhy and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
     if sWhy then uncovered(sWhy) end
@@ -676,8 +735,8 @@ rawset(ws, "LoadBlueprintFromFile", function(self, sPath, ...)
   if not bRemote then sLastBlueprint = sPath end
   return prevLoadBp(self, sPath, ...)
 end)
-rawset(undo, "Undo", function(...) if not bRemote then out("UNDO") end return prevUndo(...) end)
-rawset(undo, "Redo", function(...) if not bRemote then out("REDO") end return prevRedo(...) end)
+rawset(undo, "Undo", function(...) if not bRemote then out("UNDO") MPZ.Coop.tFences = {} end return prevUndo(...) end)
+rawset(undo, "Redo", function(...) if not bRemote then out("REDO") MPZ.Coop.tFences = {} end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i)
@@ -711,7 +770,17 @@ end
 local function newHier() return prevCreate(ed) end   -- unrecorded hierarchy
 local H = {}
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
-MPZ.Coop = { H = H, N = N, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase }
+-- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
+local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true }
+local NP = setmetatable({ send = function(s)
+  if tAct[s:match("^[^|]*")] then
+    local bAll = true
+    for _, k in ipairs(peers()) do if not tMapped[k] or tQueue[k] then bAll = false end end
+    if not bAll then out(s) return #s end
+  end
+  return N.send(s)
+end }, { __index = N })
+MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase }
 MPZ.tTasks = MPZ.tTasks or {}
 -- PLACE|peerId|name|px|py|pz|fx|fy|fz|ux|uy|uz|scale
 H.PLACE = function(a)
@@ -725,6 +794,29 @@ H.PLACE = function(a)
   local bOk = commit(clh, vPos)
   if bOk then idsOf(nFrom)[id] = tonumber(a[2]) end
   return (bOk and "OK" or "REFUSED") .. "|PLACE|" .. a[2] .. "|" .. tostring(id)
+end
+-- PARTS|item<30>item...   several PLACE and MOVE at once (their "|" written <29>), one change
+H.PARTS = function(a)
+  local clh, tok, t, tMap, nSkip = newHier(), api.entity.CreateRequestCompletionToken(), {}, {}, 0
+  for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
+    local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
+    if b[1] == "PLACE" and #b >= 13 then t[#t + 1] = { a = b, n = 4, c = clh:CreateNewPart(b[3], tok) }
+    elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) then t[#t + 1] = { a = b, n = 3, c = clh:EditExistingPart(tonumber(b[2]), 0, tok) }
+    else nSkip = nSkip + 1 end
+  end
+  if #t == 0 then return "REFUSED|PARTS|nothing" end
+  wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+  local vPos
+  for _, x in ipairs(t) do
+    local obj = clh:StartEditingPart_Scenery(x.c)
+    vPos = setXform(obj, x.a, x.n)
+    if x.a[x.n + 11] and MPZ.PartSet then MPZ.PartSet.Apply(obj, x.a[x.n + 10], x.a[x.n + 11]) end
+    if x.a[1] == "PLACE" then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
+  end
+  local bOk, r = commit(clh, vPos), {}
+  for i, m in ipairs(tMap) do if bOk and m[1] then idsOf(nFrom)[m[2]] = m[1] end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
+  if nSkip > 0 then L("PARTS: " .. nSkip .. " unknown here") end
+  return (bOk and "OK" or "REFUSED") .. "|PARTS|" .. table.concat(r, ",")
 end
 -- MOVE|localId|px|...|scale
 -- a part that does not exist here must never reach the game: DestroyExistingPart on a missing id crashed it (20/12/2026)
@@ -1007,6 +1099,7 @@ end
 -- BARRIER|added posts|added panels|removed post ids|removed panel ids   (ids are the sender's entity ids)
 local hb = api.world.GetWorldAPIs().habitatboundary
 MPZ.Coop.tBoundaryMap = MPZ.Coop.tBoundaryMap or {}
+MPZ.Coop.tFences = {}   -- entity ids of the posts and panels made in this session, in this game
 local tBMap = MPZ.Coop.tBoundaryMap
 local function applyBarrier(a, bLocal)
   -- every post and panel that can be reached: those of the habitats, those made in this session, and what is joined to them
@@ -1022,7 +1115,7 @@ local function applyBarrier(a, bLocal)
     local function addSelection(t) for _, x in pairs(type(t) == "table" and t or {}) do if type(x) == "table" then for o in pairs(x) do if type(o) ~= "number" and type(o) ~= "string" then add(o) end end end end end
     local WA = api.world.GetWorldAPIs()
     for _, h in ipairs(WA.habitat:GetHabitats() or {}) do pcall(function() addSelection(hb:GetBoundaryObjectsForHabitat(WA.habitat:GetHabitatIDFromEntityID(h))) end) end
-    for _, e in pairs(tBMap) do
+    for _, e in pairs(MPZ.Coop.tFences) do
       local okE, bHit, oPanel, oPost = pcall(hb.GetBoundaryObjectFromEntity, hb, e)
       if okE and bHit and add(oPost or oPanel) then pcall(function() addSelection(hb:GetAllConnectedBoundaryObjects(oPost or oPanel)) end) end
     end
@@ -1038,7 +1131,7 @@ local function applyBarrier(a, bLocal)
         if c == "P" and x.d.vPos and at(x.d.vPos, vA) then return x.o end
         if c == "Q" and x.d.vBasePosStart and (at(x.d.vBasePosStart, vA) and at(x.d.vBasePosEnd, vB) or at(x.d.vBasePosStart, vB) and at(x.d.vBasePosEnd, vA)) then return x.o end
       end
-      if type(id) == "string" or not tBMap[id] then error("no fence at " .. (type(id) == "string" and id or v3(vHint))) end   -- never another one that happens to have that number
+      if type(id) == "string" or not bLocal then error("no fence at " .. (type(id) == "string" and id or v3(vHint))) end   -- never another one that happens to have that number
     end
     local bHit, oPanel, oPost = hb:GetBoundaryObjectFromEntity(tBMap[id] or id)
     if not bHit then error("no boundary object for id " .. tostring(id) .. " -> " .. tostring(tBMap[id])) end
@@ -1069,8 +1162,9 @@ local function applyBarrier(a, bLocal)
       tNewPanels[#tNewPanels + 1] = { id = id, o = o }
     end
   end
-  if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do bcl:RemovePanel(existing(id)) end end
-  if a[4] and a[4] ~= "" then for _, id in ipairs((decList(a[4]))) do bcl:RemoveControlPost(existing(id)) end end
+  local function gone(o) local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = nil end return o end
+  if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do bcl:RemovePanel(gone(existing(id))) end end
+  if a[4] and a[4] ~= "" then for _, id in ipairs((decList(a[4]))) do bcl:RemoveControlPost(gone(existing(id))) end end
   h:EndVolumeModificationsBlock()
   local fPreview, fCommit = bLocal and undo.PreviewChangeList or prevPreview, bLocal and undo.CommitPreview or prevCommit
   if bLocal then wait(function() return not api.undo.IsPreviewingChangeList() end) else acquire() end
@@ -1093,8 +1187,11 @@ local function applyBarrier(a, bLocal)
   wait(function() return api.undo.IsOperationComplete(wt) end)
   api.undo.Checkpoint({})
   coroutine.yield()
-  for _, p in ipairs(tNew) do if p.id then tBMap[p.id] = p.o:GetAllData().nEntityID end end
-  for _, p in ipairs(tNewPanels) do if p.id then tBMap[p.id] = p.o:GetAllData().nEntityID end end
+  for _, l in ipairs({ tNew, tNewPanels }) do for _, p in ipairs(l) do
+    local n = p.o:GetAllData().nEntityID
+    if n then MPZ.Coop.tFences[n] = n end
+    if p.id then tBMap[p.id] = n end   -- (the tests name them)
+  end end
   return "OK|BARRIER|posts=" .. #tNew .. " panels=" .. #tNewPanels
 end
 H.BARRIER = function(a) return applyBarrier(a, false) end
@@ -1157,7 +1254,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, MARKET = true, OPTIONS = true }
+  TERRAIN = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true }
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
@@ -1174,6 +1271,17 @@ local function forward(a, res, nFromK)
   if c == "PLACE" then
     local r = {} for part in (tostring(res) .. "|"):gmatch("(.-)|") do r[#r + 1] = part end   -- OK|PLACE|theirs|mine
     out("PLACE|" .. tostring(r[4]) .. "|" .. withIds(3, 14), nFromK)
+  elseif c == "PARTS" then
+    local tMine, t = {}, {}
+    for x, y in tostring(res):gmatch("(%d+):(%d+)") do tMine[x] = y end
+    for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
+      local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
+      if b[1] == "PLACE" then b[2] = tMine[b[2]] or "0" elseif b[1] == "MOVE" then b[2] = "\3" .. b[2] .. "\4" end
+      local n = b[1] == "PLACE" and 14 or 13
+      if b[n + 1] then b[n] = b[n]:gsub("%d+", "\3%0\4") end
+      t[#t + 1] = table.concat(b, "\29")
+    end
+    out("PARTS|" .. table.concat(t, "\30"), nFromK)
   elseif c == "MOVE" then
     out("MOVE|" .. pid(a[2]) .. "|" .. withIds(3, 13), nFromK)
   elseif c == "DELETE" then
@@ -1181,6 +1289,7 @@ local function forward(a, res, nFromK)
     out("DELETE|" .. table.concat(t, ","), nFromK)
   elseif c == "ZONE" and a[2] == "PART" then
     out("ZONE|PART|" .. tostring(a[3]) .. "|" .. pid(a[4]), nFromK)
+  elseif c == "BARRIER" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
     local new = {} for sId, sName in tostring(res):gmatch("(%d+)~([^,]+)") do new[tonumber(sId)] = sName end
@@ -1227,8 +1336,15 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if tReply[a[1]] then
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
-            if (a[1] == "ERROR" or a[1] == "REFUSED" and a[2] == "BARRIER") and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
-            if a[1] == "OK" and a[2] == "PLACE" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
+            if a[2] == "PLACE" and tonumber(a[3]) then
+              if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
+              answered(k, { tonumber(a[3]) })
+            elseif a[2] == "PARTS" then
+              local t = {}
+              for x, y in tostring(a[3]):gmatch("(%d+):(%d+)") do t[#t + 1] = tonumber(x) if a[1] == "OK" then idsOf(k)[tonumber(x)] = tonumber(y) end end
+              answered(k, t)
+            end
             if a[1] == "OK" and a[2] == "BLUEPRINT" then
               local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
@@ -1256,7 +1372,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         nFrom = coFrom
         local ok, res = coroutine.resume(co)
         bRemote = false
-        if not ok then res = "ERROR|" .. tostring(res) end
+        if not ok then res = "ERROR|" .. tostring(coA and coA[1]) .. "|" .. tostring(res) end
         if not ok or coroutine.status(co) == "dead" then
           co = nil
           MPZ.Coop.bBusy = false
@@ -1272,7 +1388,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   end
   L("stopped")
 end)
-MPZ.Coop.Forget = function(k) tMapped[k] = nil tQueue[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
+MPZ.Coop.Forget = function(k) tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
 MPZ.Coop.Uninstall = function()
   bStop = true
   if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end

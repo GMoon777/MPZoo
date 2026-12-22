@@ -38,6 +38,7 @@ TESTS = {
     'gamesync':  T(['gamesync_test.py'], what='marketing and challenges, a host and two guests simulated'),
     'health':    T(['health_test.py'], what='diseases, two simulated games'),
     'ids':       T(['ids_test.py'], what='numbers of the parts, paired between two games'),
+    'queue':     T(['queue_test.py'], what='order of the messages about parts'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'nine':      T(['nine_test.py'], 'menu', 25, what='nine players: one PC and seven scripted ones besides the host'),
@@ -63,10 +64,10 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
     'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'health', 'ids', 'queue', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'divers', 'health2', 'ids2', 'fence2', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 

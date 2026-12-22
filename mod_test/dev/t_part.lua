@@ -6,9 +6,12 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     local Y, W, U = api.task.YieldFrame, api.world.GetWorldAPIs(), api.undo
     for _, id in ipairs(t.ids) do if W.placement:GetPartResourceName(id) == nil then error("no part " .. tostring(id)) end end
     local clh, tok, c, objs = W.editors:CreateUndoOperationsHierarchy(), api.entity.CreateRequestCompletionToken(), {}, {}
-    for i, id in ipairs(t.ids) do c[i] = t.bClone and clh:CloneExistingPart(id, 0, tok) or clh:EditExistingPart(id, 0, tok) end
+    if t.sMany then   -- as the selection tool and the brush do: the plural functions
+      if t.sMany == "brush" then for i = 1, 3 do c[i] = clh:CreateNewPart(t.sName, tok) end
+      else local set = W.scenery:CreateBuildingPartSet() for _, id in ipairs(t.ids) do set:Add(id) end c = t.sMany == "clone" and clh:CloneExistingParts(set, tok) or clh:EditExistingParts(set, tok) end
+    else for i, id in ipairs(t.ids) do c[i] = t.bClone and clh:CloneExistingPart(id, 0, tok) or clh:EditExistingPart(id, 0, tok) end end
     while not api.entity.HaveRequestsCompleted(tok) do Y() end
-    for i, x in ipairs(c) do objs[i] = clh:StartEditingPart_Scenery(x) end
+    if t.sMany then objs = clh:StartEditingParts_Scenery(c) else for i, x in ipairs(c) do objs[i] = clh:StartEditingPart_Scenery(x) end end
     if t.bComposite then
       local comp = clh:CreateCompositeObject({})
       clh:AddPartsToCompositeObject(comp, objs)

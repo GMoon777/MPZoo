@@ -228,16 +228,18 @@ local function hostSync()
   M.sState = "saving"
   M.bHostSyncing = true
   M.PauseForSync()
-  if #tTo == 0 then syncOver("no other guest to send the zoo to") return end
+  local function rebase() local k = M.nRebase M.nRebase = nil if k and M.tPeers[k] then sendTo(k, "RESYNC|REBASE") end end
+  if #tTo == 0 then rebase() syncOver("no other guest to send the zoo to") return end
   for _, k in global.ipairs(tTo) do sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "")) end   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
   N.mkdir(MPZ.sGame .. "MPZoo")
   local t0 = now()
   local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
   local nSize = N.fsize(sFileOs())
   L(string.format("zoo saved -> %s %s %s, %s bytes, %.2f s", tostring(okS), tostring(bOk), tostring(sErr), tostring(nSize), now() - t0))
-  if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") syncOver("the host could not save") return end
+  if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") rebase() syncOver("the host could not save") return end
   -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
   if MPZ.bSession and not MPZ.bNoRebase then M.StopSession("resync") startSession() end
+  rebase()
   M.sState = "sending"
   local n = N.file_send(sFileOs(), nMask)
   if n < 0 then L("file_send failed") send("RESYNC|FAILED|host could not send") syncOver("the host could not send") return end
@@ -271,6 +273,7 @@ M.GameMode = function()
 end
 local function guestBegin()
   L("resync begins")
+  M.tShareAt, M.bHandoffPending, M.sHandoff, M.tHandoffRetry, M.tArrivalWait = nil, false, nil, nil, nil   -- this zoo is about to be replaced
   M.bHold = true
   M.tBuf = {}
   M.sState = "receiving"
@@ -485,7 +488,7 @@ M.OnHandoff = function(a, k)
       local kNow = M.Bringing()
       if kNow ~= nil and kNow ~= k then sendTo(k, "HANDOFF|ABORT|" .. M.BringerName(kNow) .. " was first") return end
       if M.sState ~= "idle" or M.co or M.tWait or M.bInHub or not MPZ.bSession or M.bOwed then
-        M.tPlacing = { [k] = now() }   -- it still waits: its turn does not run out meanwhile
+        if not M.bOwed then M.tPlacing = { [k] = now() } end   -- it still waits: its turn does not run out meanwhile
         sendTo(k, "HANDOFF|WAIT") return
       end
       M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
@@ -500,8 +503,9 @@ M.OnHandoff = function(a, k)
   else
     if c == "DENY" then
       M.sBringing = a[3]
-      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, tostring(a[3]) .. " a fait venir des animaux au même moment : les vôtres ne pourront pas être partagés cette fois.",
-        tostring(a[3]) .. " brought animals at the same moment: yours cannot be shared this time.", true) end
+      M.tShareAt = nil
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, tostring(a[3]) .. " partage son zoo au même moment : vos derniers animaux ou constructions ne pourront pas être partagés cette fois.",
+        tostring(a[3]) .. " is sharing its zoo at the same moment: your last animals or constructions cannot be shared this time.", true) end
     elseif c == "BUSY" then M.sBringing = (a[3] or "") ~= "" and a[3] or nil
     elseif c == "GO" then M.coH = coroutine.create(handoffSend)
     elseif c == "WAIT" then M.tHandoffRetry = now() + 5
@@ -538,14 +542,26 @@ M.ShareZoo = function(sWhy, nDelay)
   if not MPZ.bSession then return end
   if M.sRole == "host" and #M.Guests() == 0 or M.sRole == "guest" and not M.bUp then return end
   local t = now()
+  local sWho = M.ArrivalsTaken()
+  if sWho then   -- its zoo is on its way and will replace this one
+    L("not shared, " .. sWho .. "'s zoo comes first: " .. tostring(sWhy))
+    if MPZ.Lobby and MPZ.Lobby.Announce and t - (M.tSaidLost or -99) > 60 then
+      M.tSaidLost = t
+      pcall(MPZ.Lobby.Announce, sWho .. " est en train de partager son zoo : votre dernière construction devra être refaite ensuite.", sWho .. " is sharing its zoo right now: your last construction has to be made again afterwards.", true)
+    end
+    return
+  end
   L("this zoo will be shared: " .. tostring(sWhy))
   if nDelay and not M.tShareAt and MPZ.Lobby and MPZ.Lobby.Announce then
     pcall(MPZ.Lobby.Announce, "Cette construction sera partagée avec les autres joueurs quand vous aurez terminé (chargement d'environ 25 s pour tous).",
       "This construction will be shared with the other players once you are done (about 25 s of loading for everybody).", true)
   end
+  if not M.tShareAt then M.tShareFirst = t end
   M.tShareAt = global.math.max(M.tShareAt or 0, t + (nDelay or 5), nDelay and (M.tLastShare or -999) + 120 or 0)
   if M.sRole == "guest" and t - (M.tSaidPlacing or -99) > 20 then M.tSaidPlacing = t send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
 end
+M.StillBuilding = function() if M.tShareAt and now() - (M.tShareFirst or now()) < 300 then M.tShareAt = global.math.max(M.tShareAt, now() + 20) end end
+M.Handing = function() return M.sHandoff == "sending" or M.sHandoff == "sent" or M.sState == "handoff" or M.sState == "hostloading" end
 M.ArrivalsMine = function()
   if M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") elseif M.sRole == "host" then M.tHostBring = now() end
 end
@@ -562,6 +578,7 @@ end
 -- host: a guest is placing the animals it brought from the hub. They are in its zoo only, so a zoo sent now would erase them:
 -- the synchronisation waits (its own zoo comes within 5 minutes and goes to everybody, also to a player who just joined).
 local function guestPlacing()
+  if M.bOwed then return false end   -- a zoo everybody waits for goes first (its maker is not sent it back)
   for k, t0 in global.pairs(M.tPlacing or {}) do
     if now() - t0 > 330 or not M.tPeers[k] then M.tPlacing[k] = nil
     else
@@ -603,6 +620,7 @@ local function peerLost(k)
   elseif bWasUp then
     M.bAsked = false
     M.sBringing = nil   -- told again after the next HELLO
+    M.bHandoffPending, M.sHandoff, M.tHandoffRetry = false, nil, nil
     if M.sState ~= "idle" and M.sState ~= "loading" then M.sState = "idle" M.bHold = false end
   end
 end
@@ -713,7 +731,7 @@ M.Tick = function()
       startSession()
       local src = M.nHandoffFrom
       M.nHandoffFrom, M.tHandoffStart = nil, nil
-      if src and M.tPeers[src] then sendTo(src, "RESYNC|REBASE") end
+      M.nRebase = src   -- told by the synchronisation that follows, once this session is started for good
       -- that zoo ran with births, deaths and diseases switched off (driftsync.lua): this game's options are applied again
       pcall(function() api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager"):ApplyScenarioSettings(false, true) end)
       M.nBroughtBy = src M.bOwed = #M.Guests() > 1   -- the others must get this zoo before any other one is taken
