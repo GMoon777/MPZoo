@@ -144,6 +144,7 @@ end
 M.GuestRules = function()
   if not MPZ.sCoopPeer then return end
   A:SetDisableMating(true) W.exhibits:SetDisableMating(true) A:SetDisableDeath(true) A:SetDisableAgeDeath(true)
+  A:SetEnableEscapes(false)   -- an animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua)
   A:SetDisableInfection(true) A:SetDisableInjury(true)   -- the host's diseases come by healthsync.lua
 end
 if MPZ.sCoopPeer then

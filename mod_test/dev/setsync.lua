@@ -30,6 +30,7 @@ local tCalls = {
     SetParkEntranceChildTicketPrice = "-", SetParkEntranceAdultTicketPrice = "-",
     SetOpeningProp = "-", SetClosingProp = "-" },
   exhibits = { SetExhibitTargetTemperature = "e", SetExhibitTargetHumidity = "e", SetExhibitSalinity = "e", SetExhibitIsOpen = "e",
+    LockExhibitTargetTemperatureToAmbient = "e", LockExhibitTargetHumidityToAmbient = "e", SetExhibitInteriorSpecies = "e",
     SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e",
     ResetWaterCustomisationColour = "e", SetShouldSyncWalls = "e", TeleportExhibitAnimal = "e", SetExhibitAnimalNameUsingUID = "-", SetExhibitAnimalName = "u", SetExhibitAnimalUsingContraceptive = "u",
     SetExhibitAnimalUsingContraceptiveUsingUID = "-" },

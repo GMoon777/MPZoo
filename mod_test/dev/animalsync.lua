@@ -38,7 +38,7 @@ local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
     RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
     BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e" },
-  exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g" },
+  exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g", SellAnimalFromExhibit = "x", SellAnimalFromTradeCentre = "g" },   -- "x": the entity of an exhibit animal
 }
 local tWatch = { animals = { "RemoveAnimal" }, exhibits = {} }
 local function wrap(sApi, sFn, fnAfter, bBefore)
@@ -66,6 +66,7 @@ for sApi, t in pairs(tCalls) do
     wrap(sApi, sFn, function(n, x, ...)
       local g = x
       if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
+      if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
       local a = {}
       for i = 1, n - 1 do
@@ -107,6 +108,13 @@ MPZ.Coop.H.ANIMAL = function(a)
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
       if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then x = id break end
     end
+    if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
+  end
+  if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
+  if sKind == "x" then
+    local bHere = false
+    for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if tostring(u) == sGuid then bHere = true end end end
+    x = bHere and W.exhibits:ExhibitAnimalUIDToEntityID(x) or nil
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
   local t, n = {}, 0

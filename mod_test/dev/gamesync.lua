@@ -76,7 +76,7 @@ end
 ---------------------------------------------------------------- wild territories
 -- A territory comes with its herd, whose animals get an identity in this game only: the zoo is shared once it is placed or removed.
 local tWild = {}
-for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory" }) do
+for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory", "RequestReleaseCommittedGroup", "DestroyReleaseGroupInStorage" }) do
   local prev = W.wildterritory and W.wildterritory[sFn]
   if type(prev) == "function" then
     tWild[sFn] = prev
