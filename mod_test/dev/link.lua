@@ -713,6 +713,8 @@ M.Tick = function()
       local src = M.nHandoffFrom
       M.nHandoffFrom, M.tHandoffStart = nil, nil
       if src and M.tPeers[src] then sendTo(src, "RESYNC|REBASE") end
+      -- that zoo ran with births, deaths and diseases switched off (driftsync.lua): this game's options are applied again
+      pcall(function() api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager"):ApplyScenarioSettings(false, true) end)
       M.nBroughtBy = src M.bOwed = #M.Guests() > 1   -- the others must get this zoo before any other one is taken
       M.nSyncExclude = src M.bWantSync = true M.nSyncs = M.nSyncs + 1
     elseif t - M.tLoadStart > 300 then M.HandoffAbort("the zoo did not load in 5 minutes") M.sState = "idle" M.bHostSyncing = false end
