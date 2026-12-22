@@ -38,6 +38,7 @@ TESTS = {
     'gamesync':  T(['gamesync_test.py'], what='marketing and challenges, a host and two guests simulated'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
+    'nine':      T(['nine_test.py'], 'menu', 25, what='nine players: one PC and seven scripted ones besides the host'),
     'zone':      T(['zone_test.py'], 'menu', 20, what='staff work zones, three players'),
     'pause':     T(['pause_test.py'], 'menu', 25, what='waiting for slow, crashed or frozen players'),
     'steam':     T(['steam_test.py'], 'menu', 20, what='a game through Steam\'s network'),
@@ -57,8 +58,8 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report', 'multi', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'report2', 'money', 'tours2', 'parts2', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
     'release': ['build', 'release'],
 }
 
