@@ -32,7 +32,7 @@ CM.Advance = function(self) if FAIL then local n = FAIL FAIL = nil self:_AwardOr
 cmgr = setmetatable({ tChallenges = {}, nNextChallengeID = 1, bEnabled = true, tChallengeCoolDownTimers = {}, tChallengeTypes = { ['challenges.breed'] = Ch }, tWorldAPIs = 'apis', tWorldEnvironment = 'env' }, CM)
 click = cmgr._AwardOrDiscardChallenge      -- the panel keeps the function it got when the zoo was loaded
 package.preload['Components.ChallengeManager'] = function() return CM end
-local W = { animals = { EntityIDToAnimalGUID = function(_, e) return e == LION and 'lion' or nil end }, animalsDataHelpers = { GetAllAnimalEntities = function() return { LION } end } }
+local W = { wildterritory = { DeleteWildTerritory = function() DEL = (DEL or 0) + 1 return 'ret' end }, animals = { EntityIDToAnimalGUID = function(_, e) return e == LION and 'lion' or nil end }, animalsDataHelpers = { GetAllAnimalEntities = function() return { LION } end } }
 api = { world = { GetWorldAPIs = function() return W end, GetActive = function() return 'sandbox' end, GetScript = function() return { tEnvironment = { RequireInterface = function(_, s) assert(s == 'Interfaces.IMarketingManager') return MK end } } end },
   time = { GetTotalTimeUnscaled = function() return NOW end }, task = { Spawn = function(f) TASK = coroutine.create(f) return TASK end, YieldFrame = function() coroutine.yield() return false end } }
 function recv(m) local a = {} for p in (m .. '|'):gmatch('(.-)|') do a[#a + 1] = p end return MPZ.Coop.H[a[1]](a) end
@@ -75,6 +75,7 @@ B.execute('click(cmgr, 1)'); pump(); check('recompense prise par un invite : pay
 H.execute('cmgr.tChallenges[2].nHave = 3'); pump(); A.execute('click(cmgr, 2)'); B.execute('click(cmgr, 2)'); pump(); check('recompense prise par deux invites au meme instant : payee une seule fois', H.eval('CASH') == 2000 and ch() == ['', '', ''], (H.eval('CASH'), ch()))
 H.execute('cmgr.bSpawn = true'); pump(); H.execute('FAIL = 3'); pump(); check('defi rate chez l\'hote : retire partout', ch() == ['', '', ''], ch())
 check('texte abime : refuse sans rien casser', A.globals().recv('CHAL|LIST|t4:zz').startswith(('REFUSED', 'OK')) and ch()[1] == '')
+A.execute('MPZ.Link = { ShareZoo = function(s) SHARED = s end } RET = api.world.GetWorldAPIs().wildterritory:DeleteWildTerritory(5)'); check('territoire sauvage supprime : le zoo sera partage', 'wild' in (A.eval('SHARED') or '') and A.eval('RET') == 'ret' and A.eval('DEL') == 1)
 A.execute('MPZ.GameSync.Uninstall() MK:CancelMarketingCampaign("lion_marketing") cmgr.bSpawn = true cmgr:Advance()'); check('session finie : le jeu retrouve ses fonctions', A.globals().take() == '' and ch()[1] != '')
 check('aucune erreur', not [r for r in R if r.startswith('ERROR')], [r for r in R if r.startswith('ERROR')][:3])
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

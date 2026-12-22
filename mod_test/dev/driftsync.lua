@@ -78,7 +78,7 @@ local function ask(sWhy)
   L("the zoos differ (" .. sWhy .. "), asking the host for its zoo")
   -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
   local K = MPZ.Link
-  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff then K.Resync() end
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync() end
 end
 MPZ.Coop.H.DRIFT = function(a)
   M.nRecv = M.nRecv + 1
@@ -112,7 +112,7 @@ MPZ.Coop.H.DRIFTQ = function()
   return "DRIFTA|" .. table.concat(r, ",")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
-local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff) and true or false end
+local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
 MPZ.Coop.H.DRIFTA = function(a)
   if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0

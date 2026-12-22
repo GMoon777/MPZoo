@@ -510,6 +510,14 @@ M.ArrivalsTaken = function()
   local k = bringing()
   return k and k ~= 0 and peerName(k) or nil
 end
+-- Something this player made creates animals the game gives an identity of its own (a wild territory): nobody else can make the same
+-- ones, so this zoo is shared, as after the hub: the host sends its own, a guest hands its zoo over.
+M.ShareZoo = function(sWhy)
+  if not MPZ.bSession then return end
+  L("this zoo will be shared: " .. tostring(sWhy))
+  if M.sRole == "host" then if #M.Guests() > 0 then M.tShareAt = now() + 5 end
+  elseif M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") M.tShareAt = now() + 5 end
+end
 M.ArrivalsMine = function()
   if M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") elseif M.sRole == "host" then M.tHostBring = now() end
 end
@@ -600,6 +608,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.bPeerHello = false
   M.sLastError = nil
   M.tPeers, M.tWait = {}, nil
+  M.tShareAt = nil
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -654,6 +663,10 @@ M.Tick = function()
   if M.bBackFromHub and bStable then M.BackFromHub() end
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
+  if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
+    M.tShareAt = nil
+    if M.sRole == "host" then M.bWantSync = true else M.bHandoffPending = true end
+  end
   if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending = false
     M.sHandoff = "asked" M.tHandoffAsked = t

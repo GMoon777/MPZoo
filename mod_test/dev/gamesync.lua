@@ -76,6 +76,19 @@ M.Market = function()   -- for the tests
   return #r .. " " .. table.concat(r, " ")
 end
 
+---------------------------------------------------------------- wild territories
+-- A territory comes with its herd, whose animals get an identity in this game only: the zoo is shared once it is placed or removed.
+local tWild = {}
+for _, sFn in ipairs({ "CommitWildTerritoryPreview", "DeleteWildTerritory" }) do
+  local prev = W.wildterritory and W.wildterritory[sFn]
+  if type(prev) == "function" then
+    tWild[sFn] = prev
+    rawset(W.wildterritory, sFn, function(self, ...)
+      if MPZ.Link and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "wild territory (" .. sFn .. ")") end
+      return prev(self, ...)
+    end)
+  end
+end
 ---------------------------------------------------------------- challenges
 local CM
 do local ok, m = pcall(require, "Components.ChallengeManager") if ok and type(m) == "table" then CM = m else L("no challenge manager: " .. tostring(m)) end end
@@ -177,6 +190,7 @@ M.Uninstall = function()
   for k, p in pairs(M.tPrev) do
     if type(p) == "table" then rawset(mk, k, p.raw) else rawset(CM, k:sub(4), p) end
   end
+  for k, p in pairs(tWild) do rawset(W.wildterritory, k, p) end
   MPZ.Coop.H.MARKET, MPZ.Coop.H.CHAL = nil, nil
 end
 return "gamesync ready, marketing=" .. tostring(mk ~= nil) .. " challenges=" .. tostring(CM ~= nil)
