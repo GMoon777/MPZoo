@@ -5,6 +5,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MOCK = r'''
 local nOff = ...
 NOW, OUT, LOGS, CASH = 0, {}, {}, 1000
+NAMES, TASKS, FARE, FAREN, UNI = {}, {}, 0, 0, ""
+local VM = { __index = { GetX = function(v) return v.x end, GetY = function(v) return v.y end, GetZ = function(v) return v.z end } }
+local rawtype = type
+type = function(v) if rawtype(v) == "table" and getmetatable(v) == VM then return "vector3" end return rawtype(v) end
+package.preload["Vector3"] = function() return { new = function(_, x, y, z) return setmetatable({ x = x, y = y, z = z }, VM) end } end
+function frame(dt) NOW = NOW + dt local ok, e = coroutine.resume(TASKS[1]) if not ok then error(e) end end
 MPZ = { log = function(s) LOGS[#LOGS + 1] = s end, Coop = { H = {}, N = { send = function(s) OUT[#OUT + 1] = s return #s end } } }
 local ACTIVE, nLoan, OFFERS = {}, nOff, { SmallLoan = 500, ModerateLoan = 5000 }
 function setOffer(s, n) OFFERS[s] = n end
@@ -27,8 +33,10 @@ local staff = { JobType_AnimalFuneral = 7, JobType_AnimalTranquilisation = 8, Jo
   WithdrawalJob = function(_, e, n) assert(staff_has(e, n), "no such job") JOBS[(e == SHOP and "shop" or e == BOAR and "boar" or "WRONG " .. e) .. n] = nil end }
 function jobs() local r = {} for k in pairs(JOBS) do r[#r + 1] = k end table.sort(r) return table.concat(r, ",") end
 W = { money = money, staff = staff, animals = { EntityIDToAnimalGUID = function(_, e) assert(e == BOAR, "not an animal: the game would crash") return "guid-boar" end },
-  animalsDataHelpers = { GetAllAnimalEntities = function() return { BOAR } end }, transform = { CalculateWorldPosition = function(_, e) return vec(e - nOff) end }, facilities = { GetAllFacilityEntityIDs = function() return { SHOP } end }, habitat = {}, park = {} }
-api = { world = { GetWorldAPIs = function() return W end }, task = { Spawn = function(f) TASK = coroutine.create(f) return TASK end, YieldFrame = function() coroutine.yield() return false end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
+  animalsDataHelpers = { GetAllAnimalEntities = function() return { BOAR } end }, transform = { CalculateWorldPosition = function(_, e) return vec(e - nOff) end }, facilities = { GetAllExhibitEntityIDs = function() return { nOff + 41 } end, GetAllFacilityEntityIDs = function() return { SHOP } end }, habitat = {}, exhibits = { ExhibitAnimalEntityIDToUID = function(_, e) return e == nOff + 40 and "uid-frog" or nil end, GetAnimalsInExhibit = function(_, x) assert(x == nOff + 41) return { "uid-frog" } end,
+    SetExhibitAnimalName = function(_, e, s) FROG = s end, SetExhibitAnimalNameUsingUID = function(_, u, s) assert(u == "uid-frog", "unknown animal: the game would crash") FROG = s end }, park = { SetParkEntranceAdultTicketPrice = function(_, n) FARE = n FAREN = FAREN + 1 end } }
+staff.SetFlexiColourForStaffType = function(_, n, s, v) assert(type(v) == "vector3") UNI = n .. s .. v:GetX() end
+api = { world = { GetWorldAPIs = function() return W end }, task = { Spawn = function(f) local co = coroutine.create(f) TASKS[#TASKS + 1] = co if #TASKS == 2 then TASK = co end return co end, YieldFrame = function() coroutine.yield() return false end }, ui2 = { SetEntityName = function(e, s) NAMES[e] = s end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
 function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nDebtRemaining end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
 function id(s) for _, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.SET(a) end
@@ -85,4 +93,15 @@ check('offres differentes : l\'invite prend le montant de l\'hote', 'SmallLoan:1
 G.execute('forgetLoan("SmallLoan")'); loansync(); a = 'SmallLoan' in state()[1]; loansync(); check('pret qui manque chez l\'invite : repris au deuxieme message, pas avant', not a and 'SmallLoan:10:4950' in state()[1], state())
 H.execute('forgetLoan("SmallLoan")'); G.execute('CASH = 0'); loansync(); a = 'SmallLoan' in state()[1]; r = loansync(); check('pret fini chez l\'hote : clos chez l\'invite meme sans argent', a and 'SmallLoan' not in state()[1] and r == ['OK|LOANS'], (state(), r))
 check('ces corrections ne repartent pas vers l\'hote', G.globals().take() == '')
+# sliders, names, colours
+for i in range(120): H.execute('W.park:SetParkEntranceAdultTicketPrice(%d) frame(0.02)' % i)
+m = [x for x in H.globals().take().splitlines() if 'Ticket' in x]; [G.globals().recv(x) for x in m]; H.execute('frame(0.4)'); m2 = [x for x in H.globals().take().splitlines() if 'Ticket' in x]; [G.globals().recv(x) for x in m2]
+check('curseur glisse pendant 2,4 s : une dizaine de messages, et la derniere valeur', 5 <= len(m + m2) <= 12 and G.eval('FARE') == 119, (len(m), m2, G.eval('FARE')))
+for i in range(5): H.execute('frame(1) W.park:SetParkEntranceAdultTicketPrice(%d)' % (200 + i)); pump()
+check('la fonction n\'est pas coupee ensuite', G.eval('FARE') == 204)
+G.execute('api.ui2.SetEntityName(SHOP, "Chez | Léo")'); r = pump(); check('batiment renomme par l\'invite', H.eval('NAMES[SHOP]') == 'Chez / Léo' and r[0].startswith('OK'), (H.eval('NAMES[SHOP]'), r))
+G.execute('api.ui2.SetEntityName(BOAR, "x")'); check('nom d\'un objet sans place : pas envoye, sans erreur', G.globals().take() == '')
+H.execute('W.exhibits:SetExhibitAnimalName(%d, "Kermit")' % 140); r = pump(); check('animal de vivarium renomme', G.eval('FROG') == 'Kermit' and r[0].startswith('OK'), r)
+r = G.globals().recv('SET|exhibits|SetExhibitAnimalNameUsingUID|-|suid-dead~sx'); check('... inconnu ici : refuse sans appeler le jeu', r.startswith('REFUSED'), r)
+H.execute('W.staff:SetFlexiColourForStaffType(2, "Shirt", require("Vector3"):new(0.5, 0, 1))'); pump(); check('couleur d\'uniforme', G.eval('UNI') == '2Shirt0.5', G.eval('UNI'))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

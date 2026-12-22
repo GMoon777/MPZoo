@@ -4,9 +4,10 @@
 --   "e" = entity id of a facility, habitat, exhibit... (sent as the place where it stands, see toPeer below),
 --   "a" = animal entity (sent as its GUID), "-" = no target (whole zoo),
 --   "j" = subject of a staff call (vet for an animal, mechanic for a building...): the job type, its second argument, says which,
+--   "u" = an exhibit animal's entity: sent as a call of the same function ending in UsingUID, with its UID,
 --   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
 -- The other arguments are sent as they are (numbers, booleans, strings, flat tables of those).
--- A function that the game itself calls in a loop would flood the link: it is switched off after 30 sends in 5 s.
+-- A function that the game itself calls in a loop would flood the link: it is switched off after 600 calls in 5 s.
 if MPZ.SetSync and MPZ.SetSync.Uninstall then pcall(MPZ.SetSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
@@ -15,16 +16,22 @@ MPZ.SetSync = M
 local bApply = false
 local function L(s) MPZ.log("SET " .. tostring(s)) end
 local tCalls = {
-  facilities = { SetOpen = "e", SetShopItemPrice = "e", SetShopItemSold = "e", SetShopInventorySync = "e", SetShopRadioDisabled = "e" },
+  facilities = { SetOpen = "e", SetShopItemPrice = "e", SetShopItemSold = "e", SetShopInventorySync = "e", SetShopRadioDisabled = "e",
+    AddSouvenirShopDisplayCheckboxSelectedItem = "e", RemoveSouvenirShopDisplayCheckboxSelectedItem = "e", SetSouvenirShopDisplaySelectedCategory = "e",
+    SetShopItemExtraUsed = "e" },
   habitat = { SetThermostatTemperature = "e", SetThermostatEnabled = "e", SetFoodGrade = "e", SetupHabitatSpeciesFoodGrade = "e",
     SetSpeciesContraceptiveSetting = "e", CallKeeperToInspectHabitat = "e", CallKeeperToRefillHabitat = "e", CallVetToHabitat = "e",
-    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e" },
+    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e" },
   weather = { SetModifierTargetTemperature = "e", SetModifierRadius = "e", SetModifierEnabled = "e" },
   park = { SetWaterTemperatureRegulatorTemperature = "e", SetWaterTemperatureRegulatorRadius = "e", SetUtilityActive = "e",
     SetSpawnPointOpen = "e", SetSalinity = "e", SetPondFilterTargetTemperature = "e", SetParkOpenForGuests = "-",
-    SetParkEntranceChildTicketPrice = "-", SetParkEntranceAdultTicketPrice = "-" },
+    SetParkEntranceChildTicketPrice = "-", SetParkEntranceAdultTicketPrice = "-",
+    SetOpeningProp = "-", SetClosingProp = "-" },
   exhibits = { SetExhibitTargetTemperature = "e", SetExhibitTargetHumidity = "e", SetExhibitSalinity = "e", SetExhibitIsOpen = "e",
-    SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e" },
+    SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e",
+    ResetWaterCustomisationColour = "e", SetShouldSyncWalls = "e", TeleportExhibitAnimal = "e", SetExhibitAnimalNameUsingUID = "-", SetExhibitAnimalName = "u", SetExhibitAnimalUsingContraceptive = "u",
+    SetExhibitAnimalUsingContraceptiveUsingUID = "-" },
+  parkzone = { SetParkZoneName_PlayerOverride = "-", SetParkZoneIcon = "-", SetZoneSpatialBounds = "-", SetParkZoneInteractableToPlayer = "-" },
   education = { SetSpeakerRadius = "e", SetEducationSourceSpecies = "e", SetEducationSourceContentTypeIndex = "e" },
   animals = { SetName = "a", SetUsingContraceptive = "a", RequestCancelTransport = "a", SetOverpopulationLimit = "-",
     SetOverpopulationAutomationEnabled = "-", SetOverpopulationRemovalPriority = "-", SetOverpopulationProcessingRule = "-",
@@ -32,7 +39,8 @@ local tCalls = {
   habitatboundary = { SetRoofStatus = "e" },
   attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "e", CloseRide = "e", SetTicketPrice = "e" },
-  staff = { RequestJob = "j", WithdrawalJob = "j" },
+  staff = { RequestJob = "j", WithdrawalJob = "j", SetFlexiColourForStaffType = "-", ResetFlexiColourForStaffType = "-",
+    SetApplyStaffTypeFlexiColoursToNewStaff = "-" },
   money = { TakeLoanOffer = "-", RepayLoan = "l", CompletePaidLoan = "l", SetLoanRepaymentAmount = "l" },
 }
 local function encScalar(v)
@@ -41,6 +49,7 @@ local function encScalar(v)
   if ty == "boolean" then return v and "b1" or "b0" end
   if ty == "string" then return "s" .. v:gsub("[|~;=]", "/") end
   if ty == "nil" then return "z" end
+  if ty == "vector3" then return "v" .. string.format("%.6g,%.6g,%.6g", v:GetX(), v:GetY(), v:GetZ()) end
   return nil
 end
 local function enc(v)
@@ -59,6 +68,7 @@ local function decScalar(s)
   if c == "n" then return tonumber(r) end
   if c == "b" then return r == "1" end
   if c == "s" then return r end
+  if c == "v" then local x, y, z = r:match("^([^,]+),([^,]+),([^,]+)$") return x and require("Vector3"):new(tonumber(x), tonumber(y), tonumber(z)) or nil end
   return nil
 end
 local function dec(s)
@@ -140,11 +150,30 @@ local function jobTarget(x, n)
   if animalJob(n) then local g = A:EntityIDToAnimalGUID(x) return g and "g" .. tostring(g) end
   local k = toPeer(x) return k and "p" .. k
 end
+-- A slider calls its function many times a second: the first value goes at once, then the latest one every 0.3 s.
+local tSoon = {}   -- api|function|target -> { t = when it was last sent, s = the value that waits }
+local function sendNow(s) M.nSent = M.nSent + 1 L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
+local function sendSoon(s, sFn)
+  local sKey = sFn:sub(1, 3) == "Set" and s:match("^(SET|[^|]*|[^|]*|[^|]*)|")
+  if not sKey then sendNow(s) return end
+  -- the arguments before the last one say which item is set: only calls about the same one replace each other
+  sKey = sKey .. "|" .. (s:sub(#sKey + 2):match("^(.*)~[^~]*$") or "")
+  local t, x = api.time.GetTotalTimeUnscaled(), tSoon[sKey]
+  if x and t - x.t < 0.3 then x.s = s else tSoon[sKey] = { t = t } sendNow(s) end
+end
+M.Flush = function(bAll)
+  local t = api.time.GetTotalTimeUnscaled()
+  for k, x in pairs(tSoon) do
+    if x.s and (bAll or t - x.t >= 0.3) then local s = x.s x.s, x.t = nil, t sendNow(s)
+    elseif t - x.t > 5 then tSoon[k] = nil end
+  end
+end
 local function flood(sName)
   local t, r = api.time.GetTotalTime(), M.tRate[sName]
   if not r or t - r.t0 > 5 then M.tRate[sName] = { t0 = t, n = 1 } return false end
   r.n = r.n + 1
-  if r.n > 30 then M.tOff[sName] = true L("SWITCHED OFF " .. sName .. ": called in a loop by the game") return true end
+  if r.n > 600 then   -- no hand does that: the game itself calls it at every frame
+    M.tOff[sName] = true L("SWITCHED OFF " .. sName .. ": called in a loop by the game") return true end
   return false
 end
 for sApi, t in pairs(tCalls) do
@@ -163,7 +192,7 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             for i = i0, n do
@@ -171,14 +200,14 @@ for sApi, t in pairs(tCalls) do
               if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
               a[#a + 1] = s
             end
+            if sKind == "u" then return "SET|" .. sApi .. "|" .. sFn .. "UsingUID|-|" .. enc(sTarget) .. "~" .. table.concat(a, "~") end
             return "SET|" .. sApi .. "|" .. sFn .. "|" .. tostring(sTarget) .. "|" .. table.concat(a, "~")
           end, select("#", ...), ...)
           if ok then sMsg = r else L("record error " .. sName .. " " .. tostring(r)) end
         end
         local tR = table.pack(prev(self, ...))
         if sMsg then
-          M.nSent = M.nSent + 1
-          L("send " .. sMsg .. " -> " .. tostring(MPZ.Coop.N.send(sMsg)))
+          sendSoon(sMsg, sFn)
         end
         return table.unpack(tR, 1, tR.n)
       end)
@@ -188,6 +217,14 @@ end
 MPZ.Coop.H.SET = function(a)
   M.nRecv = M.nRecv + 1
   local sApi, sFn, sTarget = tostring(a[2]), tostring(a[3]), a[4]
+  if sApi == "ui2" and sFn == "SetEntityName" and M.fnName then
+    local e, s = fromPeer(sTarget), dec(a[5] or "")
+    if not e or type(s) ~= "string" then return "REFUSED|SET|" .. sFn .. "|no object at " .. tostring(sTarget) end
+    bApply = true
+    local ok, r = pcall(M.fnName, e, s:sub(1, 200))
+    bApply = false
+    return (ok and "OK" or "ERROR") .. "|SET|" .. sFn .. "|" .. tostring(ok and sTarget or r)
+  end
   local sKind = tCalls[sApi] and tCalls[sApi][sFn]
   local prev = M.tPrev[sApi .. ":" .. sFn]
   if not sKind or not prev then return "REFUSED|SET|" .. sFn .. "|not allowed" end
@@ -223,6 +260,14 @@ MPZ.Coop.H.SET = function(a)
     n = 1 t[1] = x
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" then   -- an animal that is no longer here must not reach the game
+    local sUid, bHere = t[sFn == "TeleportExhibitAnimal" and 2 or 1], false
+    for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
+      for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if tostring(g) == tostring(sUid) then bHere = true end end
+    end
+    if not bHere then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sUid) end
+  end
+  if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
   -- two players who take the same loan at once: it was taken here already
   if sFn == "TakeLoanOffer" and loanId(t[1]) then return "REFUSED|SET|" .. sFn .. "|already running" end
   bApply = true
@@ -278,6 +323,26 @@ M.LoansFrame = function()
 end
 MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
 local nGen = MPZ.nSetGen
+-- names given by a player: habitats, shops, exhibits, buildings (staff, animals and tours have their own functions)
+local fnName = api.ui2 and api.ui2.SetEntityName
+if fnName then
+  M.fnName = fnName
+  M.fnNameSeen = function(e, s, ...)
+    if not bApply and type(s) == "string" and type(e) == "number" and not (MPZ.TourSync and MPZ.TourSync.tUid[e]) then
+      local ok, k = pcall(toPeer, e)
+      if ok and k then sendNow("SET|ui2|SetEntityName|" .. k .. "|" .. enc(s)) end
+    end
+    return fnName(e, s, ...)
+  end
+  rawset(api.ui2, "SetEntityName", M.fnNameSeen)
+end
+MPZ.tTasks = MPZ.tTasks or {}
+MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+  while MPZ.nSetGen == nGen do
+    M.Flush()
+    if api.task.YieldFrame() then return end
+  end
+end)
 if not MPZ.sCoopPeer and W.money and W.money.GetLoanOffersList then
   MPZ.tTasks = MPZ.tTasks or {}
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -299,6 +364,7 @@ M.State = function()
   return string.format("setsync sent=%d recv=%d notsent=%d off=%s", M.nSent, M.nRecv, M.nNotSent, table.concat(off, ","))
 end
 M.Uninstall = function()
+  if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
   MPZ.Coop.H.LOANS = nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end

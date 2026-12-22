@@ -37,10 +37,10 @@ end
 local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
     RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
-    ClaimBoxing = "e" },
+    ClaimBoxing = "e", ReleaseBoxing = "e", BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e" },
   exhibits = { AttemptToSendToTradeCentre = "g", ReleaseAnimalIntoWild = "g" },
 }
-local tWatch = { animals = { "BoxAnimal", "UnboxAnimal", "RemoveAnimal" }, exhibits = { "TeleportExhibitAnimal" } }
+local tWatch = { animals = { "RemoveAnimal" }, exhibits = {} }
 local function wrap(sApi, sFn, fnAfter, bBefore)
   local o = tApi[sApi]
   local prev = o and o[sFn]
