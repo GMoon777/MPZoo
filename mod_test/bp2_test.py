@@ -29,12 +29,17 @@ def run(pc, path, x, z):
     s0 = (syncs(1), syncs(2))
     before = state(pc, x, z)
     chk(both(x, z, 'before: the same in both games', 2))
-    lua(pc, "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=0.6,fz=0.8} return dofile('%st_bp2.lua')" % (path, x, z, D), 4)
-    r = ''
-    for _ in range(60):
-        time.sleep(2); r = val(pc, "tostring(MPZ.sBp)")
-        if r.startswith(('PLACED', 'REFUSED', 'ERROR')): break
-    print('     PC%d: %s' % (pc, r))
+    # (the place may be taken: the zoo's save can hold what an earlier test left there. Seen on 23/12/2026: bObstructed)
+    x0, z0, r = float(x), float(z), ''
+    for dx, dz in ((0, 0), (0, -80), (-80, 0), (-80, -80), (0, 80), (80, 0)):
+        x, z = '%g' % (x0 + dx), '%g' % (z0 + dz)
+        s0 = (syncs(1), syncs(2)); before = state(pc, x, z)
+        lua(pc, "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=0.6,fz=0.8} return dofile('%st_bp2.lua')" % (path, x, z, D), 4)
+        for _ in range(60):
+            time.sleep(2); r = val(pc, "tostring(MPZ.sBp)")
+            if r.startswith(('PLACED', 'REFUSED', 'ERROR')): break
+        print('     PC%d at %s %s: %s' % (pc, x, z, r))
+        if 'bObstructed' not in r: break
     ok = r.startswith('PLACED'); print('%s placed by PC%d as the tool does' % ('PASS' if ok else 'FAIL', pc)); chk(ok)
     if not ok: return n
     after = state(pc, x, z)
@@ -47,6 +52,7 @@ def run(pc, path, x, z):
     chk(both(x, z, 'redo from PC%d: the same in both games' % pc))
     s1 = (syncs(1), syncs(2))
     ok = s0 == s1; print('%s the zoo was not sent again (%s -> %s)' % ('PASS' if ok else 'FAIL', s0, s1)); chk(ok)
+    lua(pc, "api.undo.Undo() return 1", 3); time.sleep(8)   # nothing is left in the zoo
     return n
 if __name__ == '__main__':
     a = sys.argv[1:]

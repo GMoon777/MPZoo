@@ -11,19 +11,24 @@ MPZ.hBp = api.task.Spawn(function()
   local co = coroutine.create(function()
     local function wait(f) while not f() do coroutine.yield() end end
     local function done(wt) wait(function() return api.undo.IsOperationComplete(wt) end) end
+    S("step: load")
     local bLoad, nTry = W.worldserialisation:LoadBlueprintFromFile(T.sPath), 0
     while not bLoad and nTry < 300 do coroutine.yield() nTry = nTry + 1 bLoad = W.worldserialisation:LoadBlueprintFromFile(T.sPath) end
     if not bLoad then S("ERROR load") return end
+    S("step: hierarchy")
     local clh = ed:CreateUndoOperationsHierarchy()
     clh:SetPerformTerrainModificationsModifyVolumes(false)
     if T.nVar ~= 2 then gt:SetTerrainEditOpCollisionFlags(clh:GetTerrainEditOperation(), true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false) end
+    S("step: wait ready")
     wait(function() return clh:IsLoadedBlueprintReadyForEditing() end)
     local nLakes = clh:GetLoadedBlueprintLakeCount()
+    S("step: composite")
     local comp = clh:CreateCompositeObject({})
     clh:AddBlueprintToCompositeObject(comp)
     local bGate = comp:ContainsHabitatBoundary() and comp.CompositeAlignmentType_HabitatGate ~= nil
     comp:DecayCompositeAlignmentType(bGate and comp.CompositeAlignmentType_HabitatGate or comp.CompositeAlignmentType_ItemAligned)
     if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
+    S("step: origin")
     comp:SetCompositeOriginToOBBCentre()
     comp:AlignCompositeRotation()
     local _, d = W.voxelterrain:RayCastAll(Vector3:new(T.x, 500, T.z), Vector3:new(0, -1, 0), 1000)
@@ -53,6 +58,7 @@ MPZ.hBp = api.task.Spawn(function()
     clh:EndVolumeModificationsBlock()
     end
     wait(function() return not api.undo.IsPreviewingChangeList() end)
+    S("step: preview")
     local cl = clh:GetFullUndoChangeList()
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do coroutine.yield() wt, pt = api.undo.PreviewChangeList(cl) end
@@ -67,6 +73,7 @@ MPZ.hBp = api.task.Spawn(function()
       clh:EndVolumeModificationsBlock()
       coroutine.yield()
     end
+    S("step: approx")
     local bApprox
     for _ = 1, 300 do
       wait(function() return not W.scenery_puppets:HasPartsRequiringUpdate() end)
@@ -76,6 +83,7 @@ MPZ.hBp = api.task.Spawn(function()
       coroutine.yield()
     end
     if T.nVar == 5 then for _ = 1, 240 do coroutine.yield() end end   -- time for the terrain edit to be prepared
+    S("step: terrain action")
     clh:BeginVolumeModificationsBlock()
     clh:SetPerformTerrainModificationsModifyVolumes(true)
     local nTog, bFlat = comp:GetFlattenTerrainToggleState(), true   -- the tool's rule (BlueprintPlacementMode.OnTryCommitCheck)
@@ -94,7 +102,9 @@ MPZ.hBp = api.task.Spawn(function()
       done(api.undo.CancelPreview(pt))
       S("REFUSED flat=" .. tostring(MPZ.sBpFlat) .. " approx=" .. tostring(bApprox) .. " can=" .. tostring(b) .. " y=" .. y .. " why=" .. tostring(r):sub(1, 200)) return
     end
+    S("step: commit")
     done(api.undo.CommitPreview(pt))
+    S("step: post ops")
     local nPost = 0
     for _, c in pairs(clh:CreateAdditionalPostOpChangelists() or {}) do
       local w2, p2 = api.undo.PreviewChangeList(c)
