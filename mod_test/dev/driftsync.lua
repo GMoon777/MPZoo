@@ -161,9 +161,8 @@ MPZ.Coop.H.DRIFTA = function(a)
     for g in (a[3] or ""):gmatch("[^,]+") do tDead[g] = true end
     for _, x in ipairs(tExtra) do
       if tDead[x[1]] then
-        -- dead in the host's zoo: it dies here too (this game's own deaths are switched off: allowed for this one call)
-        local ok, err = pcall(function() A:SetDisableDeath(false) A:KillAnimal(x[2]) end)
-        pcall(function() A:SetDisableDeath(true) end)
+        -- dead in the host's zoo: it dies here too (the call works while this game's own deaths are switched off: tried 23/12/2026)
+        local ok, err = pcall(A.KillAnimal, A, x[2])
         L("animal " .. x[1] .. " died in the host's zoo, dies here -> " .. tostring(ok) .. " " .. tostring(err or ""))
         M.nKilled = (M.nKilled or 0) + 1
       else
