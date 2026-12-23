@@ -30,7 +30,7 @@ local tCalls = {
   park = { SetWaterTemperatureRegulatorTemperature = "e", SetWaterTemperatureRegulatorRadius = "e", SetUtilityActive = "e",
     SetSpawnPointOpen = "e", SetSalinity = "e", SetPondFilterTargetTemperature = "e", SetParkOpenForGuests = "-",
     SetParkEntranceChildTicketPrice = "-", SetParkEntranceAdultTicketPrice = "-",
-    SetOpeningProp = "-", SetClosingProp = "-" },
+    SetOpeningProp = "-", SetClosingProp = "-", SetParkName = "-" },   -- (the name: typed in the zoo overview)
   exhibits = { SetExhibitTargetTemperature = "e", SetExhibitTargetHumidity = "e", SetExhibitSalinity = "e", SetExhibitIsOpen = "e",
     LockExhibitTargetTemperatureToAmbient = "e", LockExhibitTargetHumidityToAmbient = "e", SetExhibitInteriorSpecies = "e",
     SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e",

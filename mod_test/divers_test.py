@@ -46,6 +46,9 @@ if tg:
     k = tg[1] if tg[1].isdigit() else "'%s'" % tg[1]
     do(2, "W.staff:SetFlexiColourForStaffType(%s,%s,require('Vector3'):new(0.9,0.2,0.1))" % (tg[0], k)); x, y = both(UNI); check('uniforme recolore par l\'invite', x == y and x != u and '=0.9,0.2,0.1' in x, (x[:120], y[:120]))
 else: check('uniformes lisibles', False, u)
+PN = fn("return tostring(W.park:GetParkName())"); pn0 = val(1, PN)
+do(2, "W.park:SetParkName('Zoo des Deux Rives')"); x, y = both(PN); check('zoo renomme par l\'invite', x == y == 'Zoo des Deux Rives', (x, y))
+do(1, "W.park:SetParkName(%r)" % pn0); x, y = both(PN); check('nom d\'origine remis par l\'hote', x == y == pn0, (x, y))
 CONS = fn("return string.format('%.2f',W.park:GetConservationRating())"); time.sleep(6); x, y = both(CONS); check('note de conservation : celle de l\'hote', abs(float(x) - float(y)) < 0.02, (x, y))
 check('aucune erreur, aucune nouvelle synchronisation', val(2, 'MPZ.Link.nSyncs') == N0 and val(1, 'MPZ.Coop.tStats.nError') == val(2, 'MPZ.Coop.tStats.nError') == '0', (N0, val(2, 'MPZ.Link.nSyncs'), both('MPZ.Coop.tStats.nError')))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

@@ -58,6 +58,7 @@ TESTS = {
     'planthand2': T(['plant_test.py', 'hand2'], 'session', 15, what='a plant placed while the guest has one in hand (issue 1)'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
     'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
+    'habitat2':  T(['habitat2_test.py'], 'session', 10, True, what='settings of a habitat: food, contraceptives, thermostat, pinned species'),
     'ids2':      T(['ids2_test.py'], 'session', 15, what='parts moved and removed after a synchronisation of a changed zoo'),
     'exhibit2':  T(['exhibit2_test.py'], 'session', 10, what='settings of an exhibit, names of the zones'),
     'shop2':     T(['shop2_test.py'], 'menu', 18, what='prices, items and extras of a shop'),
