@@ -31,7 +31,27 @@ def group(pc, what, sec=40):
         time.sleep(2); r = val(pc, 'tostring(MPZ.sGroup)')
         if r != 'running' or not alive(pc): break
     return r
-if 'hand3' in sys.argv:
+if 'hand4' in sys.argv:
+    # the guest has a plant in hand when its zoo is loaded again (a zoo sent again reloads the guest's world); then the host places,
+    # the guest places, the guest undoes. Seen on 23/12: the guest's game stopped 3 s after such a reload (in a session of tests
+    # where scripted edits were still waiting behind the open tool, so this is the clean version of it).
+    hand(2); n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite :', lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0]); t = time.time()
+    while time.time() - t < 180:
+        time.sleep(5); a, b = both('MPZ.Link.State()')
+        if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
+    check('zoo recharge pendant que l\'invite a une plante en main', val(2, 'MPZ.Link.nSyncs') != n0 and alive(1) and alive(2), '%.0f s, apercu invite %s' % (time.time() - t, val(2, PREV) if alive(2) else 'jeu arrete'))
+    time.sleep(10); check('les jeux tiennent 10 s apres le rechargement', alive(1) and alive(2))
+    if alive(2):
+        place(1, 'Plant_Candelabra_Aloe_Medium_01', 60, -396, 10); place(2, 'Plant_Candelabra_Aloe_Large_01', 63, -396, 10)
+        a0, b0 = cnt(1), cnt(2); r = lua(2, "local ok,e=pcall(api.undo.Undo) return tostring(ok)..' '..tostring(e)", 6)[0]; time.sleep(8)
+        check('annuler par l\'invite apres le rechargement : retire chez les deux, les jeux tiennent', alive(1) and alive(2) and cnt(1) == a0 - 1 and cnt(2) == b0 - 1, '%s PC1 %d->%d PC2 %d->%d' % (r, a0, cnt(1), b0, cnt(2)))
+        hand(2); n0 = val(2, 'MPZ.Link.nSyncs'); lua(2, "MPZ.Link.Resync() return 'asked'", 4); t = time.time()
+        while time.time() - t < 180:
+            time.sleep(5); a, b = both('MPZ.Link.State()')
+            if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
+        r = lua(2, "local ok,e=pcall(api.undo.Undo) return tostring(ok)..' '..tostring(e)", 6)[0]; time.sleep(12)
+        check('second rechargement plante en main, puis annuler aussitot : les jeux tiennent', alive(1) and alive(2), r)
+elif 'hand3' in sys.argv:
     # issue 1, read again: every crash or freeze of the host came after the guest (re)joined while the host was already building.
     # The host has a plant in hand, THEN the zoo is sent again (the session restarts in the host's game), then the guest places.
     hand(1); n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite :', lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0]); t = time.time()
