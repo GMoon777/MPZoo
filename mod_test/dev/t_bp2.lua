@@ -44,12 +44,14 @@ MPZ.hBp = api.task.Spawn(function()
       ed:SetTerrainActionOnMoveObject(comp, ed.TerrainActionType_PathJoinPartFlatten, true)
       clh:EndVolumeModificationsBlock()
     end
+    if T.nVar == 7 then   -- (moved before the preview: the game then refuses the terrain edit of a blueprint that digs)
     clh:BeginVolumeModificationsBlock()
     comp:StartTransformChanges()
     comp:SetTransform(TransformQ.FromOrPos(Quaternion.FromFU(Vector3:new(T.fx or 0, 0, T.fz or 1), Vector3:new(0, 1, 0)), vPos), { bSnappingToTerrain = T.nVar ~= 3 })
     clh:SetCashPos(vPos)
     comp:EndTransformChanges()
     clh:EndVolumeModificationsBlock()
+    end
     wait(function() return not api.undo.IsPreviewingChangeList() end)
     local cl = clh:GetFullUndoChangeList()
     local wt, pt = api.undo.PreviewChangeList(cl)
@@ -73,6 +75,7 @@ MPZ.hBp = api.task.Spawn(function()
       if bApprox then break end
       coroutine.yield()
     end
+    if T.nVar == 5 then for _ = 1, 240 do coroutine.yield() end end   -- time for the terrain edit to be prepared
     clh:BeginVolumeModificationsBlock()
     clh:SetPerformTerrainModificationsModifyVolumes(true)
     local nTog, bFlat = comp:GetFlattenTerrainToggleState(), true   -- the tool's rule (BlueprintPlacementMode.OnTryCommitCheck)

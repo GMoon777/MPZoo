@@ -816,11 +816,11 @@ rawset(undo, "Undo", function(...) if not bRemote then out("UNDO") MPZ.Coop.tFen
 rawset(undo, "Redo", function(...) if not bRemote then out("REDO") MPZ.Coop.tFences = {} end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
-local function setXform(obj, a, i)
+local function setXform(obj, a, i, tCtx)
   local n = function(k) return tonumber(a[i + k]) end
   local vPos = Vector3:new(n(0), n(1), n(2))
   local q = Quaternion.FromFU(Vector3:new(n(3), n(4), n(5)), Vector3:new(n(6), n(7), n(8)))
-  obj:SetTransform(TransformQ.FromOrPos(q, vPos), {})
+  obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {})
   local s = n(9)
   if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
   return vPos
@@ -991,14 +991,22 @@ H.BLUEPRINT = function(a)
   if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
   comp:SetCompositeOriginToOBBCentre()
   comp:AlignCompositeRotation()
-  local vPos = setXform(comp, a, 3)
-  clh:SetCashPos(vPos)
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
   local cl = clh:GetFullUndoChangeList()
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  -- The object is put in its place once the preview is shown, as the game's tool does (its preview starts where the blueprint
+  -- was saved, and the tool moves it at every frame). Moved before the preview, a blueprint that digs the ground or brings
+  -- water was refused for its terrain edit (bTerrainEditFailed: tried on 23/12/2026, the same script either way).
+  clh:BeginVolumeModificationsBlock()
+  pcall(function() comp:StartTransformChanges() end)
+  local vPos = setXform(comp, a, 3, { bSnappingToTerrain = true })
+  clh:SetCashPos(vPos)
+  pcall(function() comp:EndTransformChanges() end)
+  clh:EndVolumeModificationsBlock()
+  coroutine.yield()
   local bApprox
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
