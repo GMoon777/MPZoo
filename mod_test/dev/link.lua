@@ -398,7 +398,7 @@ local function onFrame(s, k)
       M.nFileSize = tonumber(a[3])
       N.mkdir(MPZ.sGame .. "MPZoo")
       L("receiving into " .. sFileOs() .. " -> " .. tostring(N.file_recv(sFileOs())))
-    elseif a[2] == "END" and M.sState == "receiving" then M.tLoadAt = now() + 2   -- (see M.Tick: the open tool gets time to close)
+    elseif a[2] == "END" and M.sState == "receiving" then M.tLoadAt, M.tClosedAt = now() + 0.5, nil   -- (see M.Tick: the open tool gets time to close)
     elseif a[2] == "END" and M.sState == "handoff" and M.sRole == "host" then M.HandoffLoad(a) end
   elseif c == "REPORT" then
     if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
@@ -725,13 +725,20 @@ local nGen = M.nGen
 M.Tick = function()
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
-  -- the load of a zoo that was sent: two seconds after the file came, and not while an open tool still shows its preview (it was
-  -- asked to close in guestBegin; loading in the same frame left the game stuck or stopped it seconds after the load, 23/12/2026)
+  -- The load of a zoo that was sent waits for the guest's open tool to be really closed (asked in guestBegin): the game's mode is
+  -- back to "Select", no preview is shown, and three seconds went by since. A load asked with the tool open never ends, in the
+  -- game alone too (tried on 23/12/2026); asked two seconds after the tool was told to close, the game stopped after the load.
   if M.tLoadAt and t >= M.tLoadAt then
+    local okM, sMode = pcall(function()
+      return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
+    end)
     local okP, bPrev = pcall(api.undo.IsPreviewingChangeList)
-    if not (okP and bPrev) or t >= M.tLoadAt + 5 then
-      M.tLoadAt = nil
-      if M.sState == "receiving" then L("load starts (tool preview still shown: " .. tostring(okP and bPrev) .. ")") guestLoad() end
+    local bClosed = (not okM or sMode == "Select" or sMode == nil) and not (okP and bPrev)
+    if bClosed and not M.tClosedAt then M.tClosedAt = t end
+    if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + 15 then
+      L("load starts (mode " .. tostring(okM and sMode) .. ", preview " .. tostring(okP and bPrev) .. ", waited " .. string.format("%.1f", t - M.tLoadAt + 0.5) .. " s)")
+      M.tLoadAt, M.tClosedAt = nil, nil
+      if M.sState == "receiving" then guestLoad() end
     end
   end
   for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end
