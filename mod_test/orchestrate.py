@@ -57,6 +57,7 @@ TESTS = {
     'exhibit2':  T(['exhibit2_test.py'], 'session', 10, what='settings of an exhibit, names of the zones'),
     'shop2':     T(['shop2_test.py'], 'menu', 18, what='prices, items and extras of a shop'),
     'exhibit3':  T(['exhibit3_test.py'], 'menu', 30, what='animals of the exhibits: births and deaths of the host, sales, names'),
+    'memorial':  T(['memorial_test.py'], 'menu', 25, what='a dead animal known to both games, chosen for a memorial'),
     'sync30':    T(['sync30_test.py'], 'session', 90, what='the zoo sent thirty times in a row while the host builds'),
     'career2':   T(['career2_test.py'], 'menu', 25, what='the career played together: the story stays the host\'s'),
     'career3':   T(['career2_test.py', 'long'], 'menu', 40, what='a whole career level played by the host, the guest follows every stage'),
