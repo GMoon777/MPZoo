@@ -457,7 +457,10 @@ local function placedGuids()
     end
     for _, x in global.pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
       local okE, t = pcall(W.exhibits.GetAnimalsInExhibit, W.exhibits, x)
-      if okE and global.type(t) == "table" then for _, g in global.pairs(t) do set[tostring(g)] = true end end
+      if okE and global.type(t) == "table" then for _, g in global.pairs(t) do   -- (the game lists tables { nEntityID, ... })
+        if global.type(g) == "table" then local okU, u = pcall(W.exhibits.ExhibitAnimalEntityIDToUID, W.exhibits, g.nEntityID) g = okU and u or nil end
+        if g ~= nil then set[tostring(g)] = true end
+      end end
     end
   end)
   return set

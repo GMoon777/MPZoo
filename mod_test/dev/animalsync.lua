@@ -151,7 +151,7 @@ MPZ.Coop.H.ANIMAL = function(a)
   end
   if sKind == "x" then
     local bHere = false
-    for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if tostring(u) == sGuid then bHere = true end end end
+    for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if (type(u) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(u.nEntityID)) or tostring(u)) == sGuid then bHere = true end end end   -- (the game lists tables { nEntityID, ... })
     x = bHere and W.exhibits:ExhibitAnimalUIDToEntityID(x) or nil
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end

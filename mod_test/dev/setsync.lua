@@ -299,7 +299,7 @@ MPZ.Coop.H.SET = function(a)
   if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" or sKind == "x" then   -- an animal that is no longer here must not reach the game
     local sUid, bHere = t[sKind == "x" and 3 or sFn == "TeleportExhibitAnimal" and 2 or 1], false
     for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
-      for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if tostring(g) == tostring(sUid) then bHere = true end end
+      for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if (type(g) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(g.nEntityID)) or tostring(g)) == tostring(sUid) then bHere = true end end   -- (the game lists tables { nEntityID, ... })
     end
     if not bHere then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sUid) end
   end
