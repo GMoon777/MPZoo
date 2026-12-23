@@ -51,6 +51,7 @@ TESTS = {
     'report2':   T(['report2_test.py'], 'menu', 15, what='"Report a problem" in the game'),
     'tours2':    T(['tours2_test.py'], 'session', 15, what='guided tours and calls to the staff in the game'),
     'parts2':    T(['parts2_test.py'], 'session', 15, True, what='colours, texts and lights of parts in the game'),
+    'plant':     T(['plant_test.py'], 'session', 15, what='plants placed by each player (issue 1)'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
     'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
     'ids2':      T(['ids2_test.py'], 'session', 15, what='parts moved and removed after a synchronisation of a changed zoo'),
