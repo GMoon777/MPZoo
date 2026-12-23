@@ -914,7 +914,11 @@ H.BLUEPRINT = function(a)
   wait(function() return clh:IsLoadedBlueprintReadyForEditing() end)
   local comp = clh:CreateCompositeObject({})
   clh:AddBlueprintToCompositeObject(comp)
-  comp:DecayCompositeAlignmentType(comp.CompositeAlignmentType_ItemAligned)
+  -- as the game's own tool does: a blueprint that holds a habitat is turned around its gate, any other around itself. The
+  -- same transform on the other frame left a habitat facing another way in the other game (seen by hand, 23/12/2026).
+  local nAlign = comp.CompositeAlignmentType_ItemAligned
+  if comp.CompositeAlignmentType_HabitatGate and comp.ContainsHabitatBoundary and comp:ContainsHabitatBoundary() then nAlign = comp.CompositeAlignmentType_HabitatGate end
+  comp:DecayCompositeAlignmentType(nAlign)
   if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
   comp:SetCompositeOriginToOBBCentre()
   comp:AlignCompositeRotation()
@@ -1395,6 +1399,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if tReply[a[1]] then
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
+            -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
+            if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
