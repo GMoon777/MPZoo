@@ -2,14 +2,15 @@
 
 ## 0.5.2 (in progress)
 
-- **Career in co-op** (tried on two PCs on the first level; medals and a long game not tried yet): a career save can be hosted as it is, with its story. The host's
+- **Career in co-op** (tried on two PCs: twenty stages of the first level in a row; the medal at the end of a level not tried yet): a career save can be hosted as it is, with its story. The host's
   chapter, stage and objectives are everybody's; an objective that a player finishes on its own screen (look at something, open a
   panel, take a photo) counts for all. Medals, rewards and saves stay the host's: a guest's own career is never touched. In a
   career, only the host brings animals from the hub.
 - The difficulty changed in the game's options is everybody's. A conservation project ended or given up from the hub shares that
   player's zoo.
 - Animals of the exhibits: a birth or a death is the host's game's alone, and the other zoos catch up (at most every ten minutes).
-  A memorial is placed for the same dead animal in every game. (Written, not tried on two PCs yet.)
+  Fixed: the name given to an exhibit animal and its sale by one player were refused by the other games (no exhibit animal was
+  ever recognised there). A memorial is placed for the same dead animal in every game (not tried on two PCs yet).
 - More careful around loading: the mod's window is no longer handed to the game's interface while a zoo is being loaded or
   left, and after a load the mod waits for the game to be really ready before it touches the animals.
 
