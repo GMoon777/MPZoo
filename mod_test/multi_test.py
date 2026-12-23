@@ -59,7 +59,7 @@ def wait(pc, expr, want, sec, fake=None):
     return None, r
 X = '|20|2.25|-392|1|0|0|0|1|0|1'
 # 1. lobby with three players
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', ''))
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), ''))
 time.sleep(2)
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('name', 'JoueurPC2'), ('join', IP1), ('ready', '1'))
 F = Fake('Robot'); F.connect(); F.pump(6)

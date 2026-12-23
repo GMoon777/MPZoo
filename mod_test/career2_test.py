@@ -24,7 +24,7 @@ def same(name, ok, sec=40):
     t = time.time(); a, b = both(WHERE)
     while not (a == b and ok(a)) and time.time() - t < sec: time.sleep(3); a, b = both(WHERE)
     return check(name, a == b and ok(a), '%s | %s apres %.0f s' % (a, b, time.time() - t))
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', '')); time.sleep(2)
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), '')); time.sleep(2)
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('join', PC1), ('ready', '1')); time.sleep(8)
 print('   hook', lua(1, HOOK, 4)[0]); page(1, ('start',)); t = time.time(); skipped = False
 while time.time() - t < 420:

@@ -17,6 +17,12 @@ def lua1(pc, code, wait):
     return (m[-1][1].strip() if m and m[-1][0] == 'true' else ('LUA ERROR ' + m[-1][1] if m else 'NO REPLY')), out
 def val(pc, expr, wait=4): return lua(pc, 'return tostring(%s)' % expr, wait)[0]
 def both(expr): return val(1, expr), val(2, expr)
+def test_save(pc=1, name='test animaux'):
+    """the number, in the game's list, of the newest sandbox save of the test zoo: a career or another zoo saved since must not
+    be taken (seen on 23/12/2026: after a career test, "save 1" was the career and a dozen tests failed)"""
+    r = val(pc, "(function() local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD if not hud.tAvailableSaves then hud:CacheSaveData() end for i,tok in ipairs(hud.tAvailableSaves or {}) do local ok,d=pcall(function() return hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(tok,i,1) end) if ok and type(d)=='table' and tostring(d.uiParkName):lower():find('%s',1,true) and d.sGameMode=='Sandbox' then return i end end return 0 end)()" % name, 6)
+    if not r.isdigit() or r == '0': print('   (no save of the zoo "%s" found on PC%d: the first one is taken) %s' % (name, pc, r[:80])); return '1'
+    return r
 def check(name, ok, detail=''):
     RES.append((name, bool(ok), detail)); print('%-4s %-56s %s' % ('PASS' if ok else 'FAIL', name, detail), flush=True); return bool(ok)
 def alive(pc): return val(pc, "'up'", 3) == 'up'

@@ -187,7 +187,7 @@ class Games:
                 time.sleep(1)
             raise RuntimeError('PC %d does not answer' % pc)
         for pc in (1, 2): page(pc, ('log', 'orchestrator')); tlib.lua(pc, 'MPZ.N.js_push([[MPZ.open()]]) return 1', 2)
-        page(1, ('host', '1', '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
+        page(1, ('host', tlib.test_save(), '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
         t = time.time()
         while time.time() - t < 240:
             if self.shared(): rest(5); return

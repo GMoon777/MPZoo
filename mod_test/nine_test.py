@@ -20,7 +20,7 @@ class Player(threading.Thread):
                 while self.todo: self.f.send(self.todo.pop(0))
                 self.f.pump(0.1)
         except Exception as e: self.err = repr(e)
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', '')); time.sleep(2)
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), '')); time.sleep(2)
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('name', 'JoueurPC2'), ('join', IP1), ('ready', '1')); time.sleep(5)
 P = [Player(i) for i in range(1, 8)]
 for p in P: p.f.connect(); p.start(); time.sleep(0.5)
