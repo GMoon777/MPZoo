@@ -139,7 +139,11 @@ end
 MPZ.Coop.H.DRIFTQ = function()
   local r = {}
   for g in pairs(guids()) do r[#r + 1] = g end
-  return "DRIFTA|" .. table.concat(r, ",")
+  -- the host's dead animals too: a guest's game makes its own copy die (it stays in its list of dead animals, for a memorial)
+  local d = {}
+  local okD, tD = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
+  if okD and type(tD) == "table" then for _, g in pairs(tD) do d[#d + 1] = tostring(g) end end
+  return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
 local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
@@ -153,9 +157,19 @@ MPZ.Coop.H.DRIFTA = function(a)
   L("animal lists: host " .. nHost .. ", only here " .. #tExtra .. ", missing here " .. nMissing)
   if nMissing == 0 and #tExtra > 0 then
     local fRemove = (MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"]) or A.RemoveAnimal
+    local tDead = {}
+    for g in (a[3] or ""):gmatch("[^,]+") do tDead[g] = true end
     for _, x in ipairs(tExtra) do
+      if tDead[x[1]] then
+        -- dead in the host's zoo: it dies here too (this game's own deaths are switched off: allowed for this one call)
+        local ok, err = pcall(function() A:SetDisableDeath(false) A:KillAnimal(x[2]) end)
+        pcall(function() A:SetDisableDeath(true) end)
+        L("animal " .. x[1] .. " died in the host's zoo, dies here -> " .. tostring(ok) .. " " .. tostring(err or ""))
+        M.nKilled = (M.nKilled or 0) + 1
+      else
       local ok, err = pcall(fRemove, A, x[2])
       L("animal " .. x[1] .. " is no longer in the host's zoo, removed here -> " .. tostring(ok) .. " " .. tostring(err or ""))
+      end
       M.nRemoved = (M.nRemoved or 0) + 1
     end
     M.tBad.animals = 0
