@@ -560,6 +560,7 @@ local function acquire()
     sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
     sl.ptReal = nil
     tStats.nSusp = (tStats.nSusp or 0) + 1
+    L("local tool: its preview is taken away for a peer action (" .. tStats.nSusp .. ")")   -- (written before the game is called: a crash here must show in a report)
     wait(function() return api.undo.IsOperationComplete(sl.wtDone) end)
   end
   wait(function() return not tUndoPrev.IsPreviewingChangeList() end)
@@ -569,11 +570,13 @@ local function release()
   if not bSusp then return end
   local sl = tLoc
   if sl and not sl.ptReal and not sl.bDropped then
+    L("local tool: its preview is given back")
     local wt, pt = prevPreview(sl.cl)
     local n = 0
     while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
     if pt ~= nil and tLoc == sl then
       sl.ptReal = pt
+      L("local tool: preview back after " .. n .. " frame(s)")
       if sl.bCommit then
         L("commit asked during a suspension: done now")
         prevCommit(pt)

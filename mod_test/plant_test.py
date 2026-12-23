@@ -26,9 +26,10 @@ def hand(pc, name='Plant_Candelabra_Aloe_Medium_01'):
     """the game's own tool, with a plant in hand, as when the player picks it in the catalogue"""
     r = lua(pc, HAND % name, 6)[0]; time.sleep(6); print('   PC%d prend une plante en main : %s | apercu %s' % (pc, r, val(pc, PREV)), flush=True)
 x = 60
-if 'hand' in sys.argv:
+if 'hand' in sys.argv or 'hand2' in sys.argv:
     # issue 1: the game that receives has a plant in hand (its tool keeps a preview open) while the other player places
-    for me, other in ((1, 2), (2, 1)):
+    # (one direction for each run: the tool stays open in the game that holds the plant)
+    for me, other in (((2, 1),) if 'hand2' in sys.argv else ((1, 2),)):
         hand(me); s0 = val(me, PREV)
         for name in ('Plant_Candelabra_Aloe_Large_01', 'Plant_Candelabra_Aloe_Medium_01', 'Plant_Candelabra_Aloe_Medium_01', 'Tree_Palm_Banana_02'):
             if not place(other, name, x, -390, 15): break
