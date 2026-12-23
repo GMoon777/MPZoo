@@ -73,6 +73,7 @@ MPZ.hBp = api.task.Spawn(function()
       clh:EndVolumeModificationsBlock()
       coroutine.yield()
     end
+    for _ = 1, (T.nWait or 30) do coroutine.yield() end   -- (PC 2 stopped twice at the terrain action asked 1 ms after the move)
     S("step: approx")
     local bApprox
     for _ = 1, 300 do

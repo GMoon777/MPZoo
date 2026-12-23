@@ -1006,7 +1006,8 @@ H.BLUEPRINT = function(a)
   clh:SetCashPos(vPos)
   pcall(function() comp:EndTransformChanges() end)
   clh:EndVolumeModificationsBlock()
-  coroutine.yield()
+  -- (half a second before the terrain edit is asked: a test game stopped twice when it was asked in the frame of the move)
+  for _ = 1, 30 do coroutine.yield() end
   local bApprox
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
