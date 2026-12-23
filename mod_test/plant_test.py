@@ -31,6 +31,21 @@ def group(pc, what, sec=40):
         time.sleep(2); r = val(pc, 'tostring(MPZ.sGroup)')
         if r != 'running' or not alive(pc): break
     return r
+if 'hand3' in sys.argv:
+    # issue 1, read again: every crash or freeze of the host came after the guest (re)joined while the host was already building.
+    # The host has a plant in hand, THEN the zoo is sent again (the session restarts in the host's game), then the guest places.
+    hand(1); n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite :', lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0]); t = time.time()
+    while time.time() - t < 180:
+        time.sleep(5); a, b = both('MPZ.Link.State()')
+        if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
+    check('zoo renvoye pendant que l\'hote a une plante en main', val(2, 'MPZ.Link.nSyncs') != n0 and alive(1) and alive(2), '%.0f s, apercu hote %s' % (time.time() - t, val(1, PREV)))
+    x = 60
+    for name in ('Plant_Candelabra_Aloe_Large_01', 'Plant_Candelabra_Aloe_Medium_01', 'Plant_Candelabra_Aloe_Medium_01'):
+        if not place(2, name, x, -390, 20): break
+        x += 3
+    print('   apercu hote a la fin :', val(1, PREV) if alive(1) else 'jeu arrete')
+    check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS) if alive(1) and alive(2) else (alive(1), alive(2)))
+    print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(0)
 if 'group' in sys.argv:
     # issue 1, the guest's crash: the host moved 38 objects at once, twice, then the guest's game stopped (it had a plant in hand)
     hand(2); a0, b0 = cnt(1), cnt(2)

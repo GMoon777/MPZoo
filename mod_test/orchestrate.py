@@ -54,6 +54,7 @@ TESTS = {
     'plant':     T(['plant_test.py'], 'session', 15, what='plants placed by each player (issue 1)'),
     'planthand': T(['plant_test.py', 'hand'], 'session', 15, what='a plant placed while the host has one in hand (issue 1)'),
     'plantgroup': T(['plant_test.py', 'group'], 'session', 15, what='38 plants placed and moved at once while the guest has one in hand (issue 1)'),
+    'planthand3': T(['plant_test.py', 'hand3'], 'session', 15, what='the zoo sent again while the host has a plant in hand, then the guest places (issue 1)'),
     'planthand2': T(['plant_test.py', 'hand2'], 'session', 15, what='a plant placed while the guest has one in hand (issue 1)'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
     'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
