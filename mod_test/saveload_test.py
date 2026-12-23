@@ -17,7 +17,7 @@ SAVE = "local n=0 for _ in pairs(api.world.GetWorldAPIs().animalsDataHelpers:Get
 print('   ', lua(1, SAVE, 5)[0], '|', lua(2, SAVE, 5)[0]); time.sleep(45)
 check('les deux jeux tiennent apres la sauvegarde', alive(1) and alive(2))
 bash('restart.sh')
-LIST = "(function() local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD if not hud.tAvailableSaves then hud:CacheSaveData() end local d=hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(hud.tAvailableSaves[1],1,1) return tostring(d.sSaveType)..' '..tostring(d.nAnimalCount)..' animaux '..tostring(d.date):sub(1,60) end)()"
+LIST = "(function() local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD if not hud.tAvailableSaves then hud:CacheSaveData() end local d=hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(hud.tAvailableSaves[1],1,1) return tostring(d.sSaveType)..' '..tostring(d.nAnimalCount)..' animaux '..tostring(d.date):sub(1,90) end)()"
 LOAD = "local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD return tostring(select(1,pcall(hud.LoadZoo,hud,'userPark_1','Sandbox')))"
 for pc in (1, 2):
     t = time.time()
