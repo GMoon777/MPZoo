@@ -14,8 +14,10 @@
 - Fixed: a habitat animal that died in the host's zoo was only taken away in the guests' games, so it was missing from their
   list of dead animals and a memorial for it was refused there. It now dies there too.
 - Nothing is sent to the others for an action on no animal at all (an empty selection).
-- The log says when the preview of an open tool is taken away for another player's action and when it is given back
-  (asked by the reports of issue 1: a crash of the host a few seconds after the guest placed a plant, not reproduced yet).
+- **Fixed: a freeze after a player joined** (issue 1). When the zoo was sent again while the host had an object in hand, the
+  host's game no longer knew its open tool: what the other players did waited for as long as the host's tool stayed still
+  (a placement left 38 s without an answer in the report). The crash reported with it could not be reproduced; the log now
+  says when the preview of an open tool is taken away for another player's action and when it is given back.
 - More careful around loading: the mod's window is no longer handed to the game's interface while a zoo is being loaded or
   left, and after a load the mod waits for the game to be really ready before it touches the animals.
 
