@@ -19,7 +19,25 @@ def place(pc, name, x, z, hold=20):
         time.sleep(5)
         if not (alive(1) and alive(2)): ok = False
     return check('%s pose par PC%d : chez les deux, les jeux tiennent %d s' % (name.replace('Plant_Candelabra_', ''), pc, hold), ok and alive(1) and alive(2), 'PC%d %d->%d, PC%d %d->%d, en vie %s/%s' % (pc, a0, a1, other, b0, b1, alive(1), alive(2)))
+HAND = """local ok,err=pcall(function() local M=require('Editors.Scenery.ModeChangeRequestScenery') local mcr=M:new() mcr:Init()
+ mcr:StartPlacingNewOnTerrainProp('%s', nil, false) mcr:PerformModeChange() end) return tostring(ok)..' '..tostring(err)"""
+PREV = "tostring(api.undo.IsPreviewingChangeList())..' susp='..tostring(MPZ.Coop.tStats.nSusp or 0)"
+def hand(pc, name='Plant_Candelabra_Aloe_Medium_01'):
+    """the game's own tool, with a plant in hand, as when the player picks it in the catalogue"""
+    r = lua(pc, HAND % name, 6)[0]; time.sleep(6); print('   PC%d prend une plante en main : %s | apercu %s' % (pc, r, val(pc, PREV)), flush=True)
 x = 60
+if 'hand' in sys.argv:
+    # issue 1: the game that receives has a plant in hand (its tool keeps a preview open) while the other player places
+    for me, other in ((1, 2), (2, 1)):
+        hand(me); s0 = val(me, PREV)
+        for name in ('Plant_Candelabra_Aloe_Large_01', 'Plant_Candelabra_Aloe_Medium_01', 'Plant_Candelabra_Aloe_Medium_01', 'Tree_Palm_Banana_02'):
+            if not place(other, name, x, -390, 15): break
+            x += 3
+        print('   PC%d apercu avant/apres : %s / %s' % (me, s0, val(me, PREV) if alive(me) else 'jeu arrete'), flush=True)
+        if not (alive(1) and alive(2)): break
+        lua(me, "pcall(function() local w=api.world.GetScript(api.world.GetActive()) local h=w:GetHUD() end) return 1", 3)
+    check('une plante en main chez celui qui recoit : les jeux tiennent', alive(1) and alive(2), (alive(1), alive(2)))
+    print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(0 if alive(1) and alive(2) else 1)
 for pc, name, hold in ((2, 'Plant_Candelabra_Aloe_Large_01', 60), (2, 'Plant_Candelabra_Aloe_Medium_01', 15), (2, 'Plant_Candelabra_Aloe_Medium_01', 15), (2, 'Plant_Candelabra_Aloe_Medium_01', 15),
                        (2, 'Plant_Candelabra_Aloe_Medium_01', 15), (2, 'Plant_Candelabra_Aloe_Medium_01', 60), (2, 'Tree_Palm_Banana_02', 30),
                        (1, 'Plant_Candelabra_Aloe_Large_01', 60), (1, 'Plant_Candelabra_Aloe_Medium_01', 30)):
