@@ -36,9 +36,17 @@ local function partsNoOrder(Y)
   end
   return n .. "/" .. sum
 end
+-- the dead animals of this game, by GUID. A game may keep a dead animal among its animals for a while (seen in a guest's
+-- game, 23/12/2026): the lists below are those of the living ones.
+local function deadSet()
+  local d = {}
+  local ok, t = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
+  if ok and type(t) == "table" then for _, g in pairs(t) do d[tostring(g)] = true end end
+  return d
+end
 local function animals()
-  local r = {}
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(A:EntityIDToAnimalGUID(id)) end
+  local r, d = {}, deadSet()
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(A:EntityIDToAnimalGUID(id)) if not d[g] then r[#r + 1] = g end end
   table.sort(r)
   return #r .. "/" .. hash(table.concat(r, ","))
 end
@@ -132,8 +140,8 @@ MPZ.Coop.H.DRIFT = function(a)
   return "OK|DRIFT"
 end
 local function guids()
-  local t = {}
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do t[tostring(A:EntityIDToAnimalGUID(id))] = id end
+  local t, d = {}, deadSet()
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(A:EntityIDToAnimalGUID(id)) if not d[g] then t[g] = id end end
   return t
 end
 MPZ.Coop.H.DRIFTQ = function()
@@ -141,8 +149,7 @@ MPZ.Coop.H.DRIFTQ = function()
   for g in pairs(guids()) do r[#r + 1] = g end
   -- the host's dead animals too: a guest's game makes its own copy die (it stays in its list of dead animals, for a memorial)
   local d = {}
-  local okD, tD = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
-  if okD and type(tD) == "table" then for _, g in pairs(tD) do d[#d + 1] = tostring(g) end end
+  for g in pairs(deadSet()) do d[#d + 1] = g end
   return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
