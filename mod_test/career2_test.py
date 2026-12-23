@@ -53,6 +53,7 @@ same('etape terminee chez l\'hote : l\'invite passe a la suivante', lambda s: s.
 w3 = val(1, WHERE)
 lua(2, ENV + "sn:_CompleteObjectives(false) return 1", 5); time.sleep(8)
 same('etape terminee par l\'invite : l\'hote passe a la suivante', lambda s: s.split('|')[:2] != w3.split('|')[:2], 60)
+MEDAL = fn("(function() local st=sn.scenarioNarrative:GetStage(sn.nCurrentChapterIndex, sn.nCurrentStageIndex) for _,k in ipairs({'tEndEvents','tStartEvents'}) do for _,e in ipairs(st[k] or {}) do if type(e)=='table' and (e.sMedalToUnlock or (e.tData and e.tData.sMedalToUnlock)) then return 'medal' end end end return 'false' end)()")
 if LONG:
     # the whole level: the host's game ends every stage, one after the other; the guest must follow each time, up to the end
     n, late, t0 = 0, 0, time.time(); seen = []
@@ -60,6 +61,8 @@ if LONG:
         w = val(1, WHERE); st = val(1, fn("tostring(sn.bEnabled)..' '..tostring(sn.bCurrentStageStarted)"))
         if not w.split('|')[0].isdigit() or st.startswith('false'): break
         if 'true true' not in st: time.sleep(4); continue          # (the stage's opening events still run)
+        # a medal writes the player's profile, the Steam statistics and the publisher's records: never earned by a test
+        if val(1, MEDAL) != 'false': print('   arret avant la medaille, etape', w); break
         lua(1, ENV + "sn:_CompleteObjectives(false) return 1", 5); n += 1; t = time.time(); time.sleep(4)
         while time.time() - t < 90:
             a, b = both(WHERE)
