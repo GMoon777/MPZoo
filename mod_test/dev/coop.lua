@@ -539,10 +539,23 @@ rawset(undo, "CancelPreview", function(pt, ...)
   sl.bDropped = true
   return sl.wtDone   -- already cancelled by the suspension
 end)
+-- A tool left open across a restart of the session (the zoo is sent again when a guest joins: the host's game keeps its zoo
+-- and its open tool) still holds a preview this session never saw being made: a peer's action waited for as long as the tool
+-- stayed still (reports of issue 1, 23/12/2026: a placement left without answer for 38 s). The tool asks about its preview at
+-- every frame: its token is learnt then. Its change list is not known, so that preview is not given back after a peer's
+-- action: the tool makes a new one as soon as it moves. (Keeping the change list from the session before was tried and left
+-- a part previewed for ever in the host's game.)
+local function learn(pt)
+  tLoc = { ptReal = pt, ptTool = pt }   -- (no change list: release() does not give this one back)
+  tAlias[pt] = tLoc
+  L("local tool: a preview opened before this session is now known")
+  return tLoc
+end
 for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons" }) do
   rawset(undo, k, function(pt, ...)
     if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Handing and MPZ.Link.Handing() then return false end
     local sl = not bRemote and tAlias[pt]
+    if not sl and not bRemote and pt ~= nil and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
     if not sl then return tUndoPrev[k](pt, ...) end
     if not sl.ptReal then return nil end   -- suspended: "not known yet"
     return tUndoPrev[k](sl.ptReal, ...)
@@ -555,20 +568,27 @@ end)
 -- called by a peer-action handler before it previews: takes the preview away from the local tool
 local function acquire()
   bSusp = true
-  local sl = tLoc
-  if sl and sl.ptReal then
-    sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
-    sl.ptReal = nil
-    tStats.nSusp = (tStats.nSusp or 0) + 1
-    L("local tool: its preview is taken away for a peer action (" .. tStats.nSusp .. ")")   -- (written before the game is called: a crash here must show in a report)
-    wait(function() return api.undo.IsOperationComplete(sl.wtDone) end)
-  end
-  wait(function() return not tUndoPrev.IsPreviewingChangeList() end)
+  repeat
+    local sl = tLoc
+    if sl and sl.ptReal then
+      tStats.nSusp = (tStats.nSusp or 0) + 1
+      L("local tool: its preview is taken away for a peer action (" .. tStats.nSusp .. ")")   -- (written before the game is called: a crash here must show in a report)
+      sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
+      sl.ptReal = nil
+      wait(function() return api.undo.IsOperationComplete(sl.wtDone) end)
+    end
+    local bBusy = tUndoPrev.IsPreviewingChangeList()
+    if bBusy then coroutine.yield() end   -- (a preview nobody told this session about: learnt when its tool asks about it)
+  until not bBusy
 end
 -- called when the handler is over: gives the local tool its preview back
 local function release()
   if not bSusp then return end
   local sl = tLoc
+  if sl and not sl.ptReal and not sl.bDropped and not sl.cl then
+    sl.bDropped = true
+    L("local tool: its preview is not given back (opened before this session): the tool makes a new one when it moves")
+  end
   if sl and not sl.ptReal and not sl.bDropped then
     L("local tool: its preview is given back")
     local wt, pt = prevPreview(sl.cl)
@@ -586,31 +606,6 @@ local function release()
     else L("could not restore the local preview") end
   end
   bSusp = false
-end
--- A tool left open across a restart of the session (the zoo is sent again when a guest joins: the host's game keeps its zoo
--- and its open tool) still holds its preview. Without this, the new session knew nothing of it: a peer's action waited for
--- as long as the tool stayed still (seen in the reports of issue 1, 23/12/2026: a placement left without answer for 38 s).
-do
-  local k = MPZ.tCoopKeep
-  MPZ.tCoopKeep = nil
-  if k and k.ptTool and not k.bDropped and k.sWorld == tostring(api.world.GetActive()) and api.time.GetTotalTimeUnscaled() - (k.nAt or 0) < 10
-    and (k.ptReal == nil or tUndoPrev.IsPreviewingChangeList()) then
-    tLoc = k
-    tAlias[k.ptTool] = k
-    L("local tool: its preview is kept from the session before (suspended=" .. tostring(k.ptReal == nil) .. ")")
-    if not k.ptReal then   -- taken away when the session stopped: given back now
-      bSusp = true
-      MPZ.tTasks = MPZ.tTasks or {}
-      MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-        local co = coroutine.create(release)
-        while coroutine.status(co) ~= "dead" do
-          local ok, err = coroutine.resume(co)
-          if not ok then L("local tool: preview not given back: " .. tostring(err)) bSusp = false break end
-          if api.task.YieldFrame() or bStop then return end
-        end
-      end)
-    end
-  end
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 uncovered = function(sWhy)
@@ -1455,7 +1450,6 @@ end)
 MPZ.Coop.Forget = function(k) tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
 MPZ.Coop.Uninstall = function()
   bStop = true
-  if tLoc and not tLoc.bDropped then tLoc.sWorld, tLoc.nAt = tostring(api.world.GetActive()), api.time.GetTotalTimeUnscaled() MPZ.tCoopKeep = tLoc end
   if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
   rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
