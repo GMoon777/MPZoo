@@ -73,6 +73,28 @@ local sMark = "MPZ_COOP_HOOK"
 -- (seen by hand, 23/12/2026).
 local tPost = setmetatable({}, { __mode = "k" })
 C.post = function(t) if not bRemote and type(t) == "table" then for _, c in pairs(t) do tPost[c] = true end end end
+-- What a blueprint leaves besides its parts, around its place: the ground on a grid of 49 points and the number of lakes. The
+-- game that applied a peer's blueprint says it in its answer and the game that placed it compares: when they differ (or when
+-- the other game could not place it), its zoo is shared. A blueprint that came out the same costs nobody a load.
+local tBpSent
+local function lakeCount() local n = 0 pcall(function() for _ in pairs(api.world.GetWorldAPIs().gameterrain:GetAllLakes() or {}) do n = n + 1 end end) return n end
+local function bpGround(x, z)
+  local t, vt = {}, api.world.GetWorldAPIs().voxelterrain
+  for i = -3, 3 do for j = -3, 3 do
+    local ok, id, d = pcall(vt.RayCastAll, vt, Vector3:new(x + i * 6, 500, z + j * 6), Vector3:new(0, -1, 0), 1000)
+    t[#t + 1] = ok and id and string.format("%.1f", 500 - (tonumber(tostring(d)) or 0)) or "?"
+  end end
+  return table.concat(t, " ")
+end
+local function bpSame(sMine, sTheirs)
+  local a, b = {}, {}
+  for x in sMine:gmatch("%S+") do a[#a + 1] = x end
+  for x in sTheirs:gmatch("%S+") do b[#b + 1] = x end
+  if #a ~= #b then return false, "sizes" end
+  local nBad = 0
+  for i = 1, #a do local u, v = tonumber(a[i]), tonumber(b[i]) if (u == nil) ~= (v == nil) or (u and math.abs(u - v) > 0.35) then nBad = nBad + 1 end end
+  return nBad == 0, nBad .. " of " .. #a .. " points"
+end
 C.chunk = function(self, comp, id, bClone)
   local rec = tHier[self]
   if rec and not bRemote then
@@ -738,6 +760,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
           if n == ed.FlattenTerrain_Unlocked then sFlat = api.gamevolatileconfig.GetShouldFlattenTerrain() and "1" or "0"
           elseif n == ed.FlattenTerrain_LockedNeverFlatten then sFlat = "0" end
         end)
+        pcall(function() local p = rec.tBlueprint.obj:GetPosition() tBpSent = { x = p:GetX(), z = p:GetZ(), nLakes = lakeCount() } end)
         out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat)
         local before, prevAfter = snapshot(), fnAfterCommit
         fnAfterCommit = function()
@@ -950,6 +973,7 @@ end
 H.BLUEPRINT = function(a)
   if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
   local tBefore = snapshot()
+  local nLakes0 = lakeCount()
   local clh = newHier()
   clh:SetPerformTerrainModificationsModifyVolumes(false)
   -- as the game's tool sets its hierarchy up (SingleFeatureUndoablePlacementModeBase.PreviewAddNew): without it the ground, its
@@ -1000,7 +1024,8 @@ H.BLUEPRINT = function(a)
   postOps(clh)
   api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
   local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[#r + 1] = id .. "~" .. sName end end
-  return "OK|BLUEPRINT|" .. table.concat(r, ",")
+  for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
+  return "OK|BLUEPRINT|" .. table.concat(r, ",") .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(tonumber(a[3]) or 0, tonumber(a[5]) or 0)
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
@@ -1448,6 +1473,17 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
+            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
+              local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
+              MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+                for _ = 1, 30 do if api.task.YieldFrame() or bStop then return end end
+                local okS, bSame, sWhy = pcall(bpSame, bpGround(sent.x, sent.z), sTheirs or "")
+                local nMine = lakeCount() - sent.nLakes
+                L("blueprint compared with the other game: ground " .. tostring(okS and bSame) .. " (" .. tostring(sWhy) .. "), lakes " .. nMine .. " here, " .. tostring(sLakes) .. " there")
+                if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game") end
+              end)
+            end
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
