@@ -526,7 +526,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
   if bRemote then return prevPreview(cl, ...) end
   if bSusp then return nil, nil end   -- same answer as when the undo system is busy: the game tries again next frame
   local wt, pt = prevPreview(cl, ...)
-  if pt ~= nil then tLoc = { cl = cl, ptReal = pt } tAlias[pt] = tLoc end
+  if pt ~= nil then tLoc = { cl = cl, ptReal = pt, ptTool = pt } tAlias[pt] = tLoc end
   return afterPreview(cl, wt, pt)
 end)
 rawset(undo, "CancelPreview", function(pt, ...)
@@ -586,6 +586,31 @@ local function release()
     else L("could not restore the local preview") end
   end
   bSusp = false
+end
+-- A tool left open across a restart of the session (the zoo is sent again when a guest joins: the host's game keeps its zoo
+-- and its open tool) still holds its preview. Without this, the new session knew nothing of it: a peer's action waited for
+-- as long as the tool stayed still (seen in the reports of issue 1, 23/12/2026: a placement left without answer for 38 s).
+do
+  local k = MPZ.tCoopKeep
+  MPZ.tCoopKeep = nil
+  if k and k.ptTool and not k.bDropped and k.sWorld == tostring(api.world.GetActive()) and api.time.GetTotalTimeUnscaled() - (k.nAt or 0) < 10
+    and (k.ptReal == nil or tUndoPrev.IsPreviewingChangeList()) then
+    tLoc = k
+    tAlias[k.ptTool] = k
+    L("local tool: its preview is kept from the session before (suspended=" .. tostring(k.ptReal == nil) .. ")")
+    if not k.ptReal then   -- taken away when the session stopped: given back now
+      bSusp = true
+      MPZ.tTasks = MPZ.tTasks or {}
+      MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+        local co = coroutine.create(release)
+        while coroutine.status(co) ~= "dead" do
+          local ok, err = coroutine.resume(co)
+          if not ok then L("local tool: preview not given back: " .. tostring(err)) bSusp = false break end
+          if api.task.YieldFrame() or bStop then return end
+        end
+      end)
+    end
+  end
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 uncovered = function(sWhy)
@@ -1430,6 +1455,7 @@ end)
 MPZ.Coop.Forget = function(k) tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
 MPZ.Coop.Uninstall = function()
   bStop = true
+  if tLoc and not tLoc.bDropped then tLoc.sWorld, tLoc.nAt = tostring(api.world.GetActive()), api.time.GetTotalTimeUnscaled() MPZ.tCoopKeep = tLoc end
   if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
   rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
