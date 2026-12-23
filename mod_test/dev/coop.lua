@@ -731,7 +731,14 @@ rawset(undo, "CommitPreview", function(pt, ...)
           .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder))
       end
       if rec.tBlueprint then
-        out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj))
+        -- with the terrain the blueprint brings, or not: the tool's own rule (BlueprintPlacementMode.OnTryCommitCheck)
+        local sFlat = "1"
+        pcall(function()
+          local n = rec.tBlueprint.obj:GetFlattenTerrainToggleState()
+          if n == ed.FlattenTerrain_Unlocked then sFlat = api.gamevolatileconfig.GetShouldFlattenTerrain() and "1" or "0"
+          elseif n == ed.FlattenTerrain_LockedNeverFlatten then sFlat = "0" end
+        end)
+        out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat)
         local before, prevAfter = snapshot(), fnAfterCommit
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
@@ -945,6 +952,10 @@ H.BLUEPRINT = function(a)
   local tBefore = snapshot()
   local clh = newHier()
   clh:SetPerformTerrainModificationsModifyVolumes(false)
+  -- as the game's tool sets its hierarchy up (SingleFeatureUndoablePlacementModeBase.PreviewAddNew): without it the ground, its
+  -- paint and the water of a blueprint were not made in the other game (seen by hand, 23/12/2026; the zoo sent again hid it)
+  local okC, errC = pcall(function() gt:SetTerrainEditOpCollisionFlags(clh:GetTerrainEditOperation(), true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false) end)
+  if not okC then L("blueprint: terrain flags -> " .. tostring(errC)) end
   wait(function() return clh:IsLoadedBlueprintReadyForEditing() end)
   local comp = clh:CreateCompositeObject({})
   clh:AddBlueprintToCompositeObject(comp)
@@ -974,6 +985,8 @@ H.BLUEPRINT = function(a)
   end
   clh:BeginVolumeModificationsBlock()
   clh:SetPerformTerrainModificationsModifyVolumes(true)
+  local okT, errT = pcall(function() ed:SetTerrainActionOnMoveObject(comp, a[13] ~= "0" and ed.TerrainActionType_PathJoinPartFlatten or ed.TerrainActionType_None, true) end)
+  L("blueprint: terrain action (" .. tostring(a[13]) .. ") -> " .. tostring(okT) .. " " .. tostring(errT or ""))
   clh:EndVolumeModificationsBlock()
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
