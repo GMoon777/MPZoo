@@ -25,6 +25,25 @@ PREV = "tostring(api.undo.IsPreviewingChangeList())..' susp='..tostring(MPZ.Coop
 def hand(pc, name='Plant_Candelabra_Aloe_Medium_01'):
     """the game's own tool, with a plant in hand, as when the player picks it in the catalogue"""
     r = lua(pc, HAND % name, 6)[0]; time.sleep(6); print('   PC%d prend une plante en main : %s | apercu %s' % (pc, r, val(pc, PREV)), flush=True)
+def group(pc, what, sec=40):
+    lua(pc, "MPZ.tGroup={%s} return dofile('%st_group.lua')" % (what, D), 5); t = time.time(); r = 'running'
+    while time.time() - t < sec:
+        time.sleep(2); r = val(pc, 'tostring(MPZ.sGroup)')
+        if r != 'running' or not alive(pc): break
+    return r
+if 'group' in sys.argv:
+    # issue 1, the guest's crash: the host moved 38 objects at once, twice, then the guest's game stopped (it had a plant in hand)
+    hand(2); a0, b0 = cnt(1), cnt(2)
+    r = group(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',n=38,x=60,y=2.25,z=-400"); time.sleep(8); a1, b1 = cnt(1), cnt(2)
+    check('38 plantes posees d\'un coup par l\'hote : chez les deux', r == 'done 38' and a1 == a0 + 38 and b1 == b0 + 38, (r, a0, a1, b0, b1))
+    for i in range(1, 4):
+        r = group(1, "sOp='MOVE',x=60,y=2.25,z=-400,dz=%d" % (i * 3)); time.sleep(20)
+        check('38 plantes deplacees d\'un coup (%d) : les jeux tiennent 20 s' % i, r == 'done 38' and alive(1) and alive(2), (r, alive(1), alive(2)))
+        if not (alive(1) and alive(2)): break
+    if alive(1) and alive(2):
+        a, b = both(PARTS); check('memes pieces a la fin', a == b, (a, b)); print('   apercu de l\'invite', val(2, PREV))
+    check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS) if alive(1) and alive(2) else (alive(1), alive(2)))
+    print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(0)
 x = 60
 if 'hand' in sys.argv or 'hand2' in sys.argv:
     # issue 1: the game that receives has a plant in hand (its tool keeps a preview open) while the other player places
