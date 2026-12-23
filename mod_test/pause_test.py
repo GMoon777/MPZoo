@@ -10,7 +10,7 @@ def pumpw(F, sec):
         try: F.pump(1)
         except (ConnectionError, OSError): time.sleep(1)
 # lobby: host, PC 2, and a slow third player
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', '')); time.sleep(2)
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', __import__('tlib').test_save(), '')); time.sleep(2)
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('name', 'JoueurPC2'), ('join', IP1), ('ready', '1'))
 F = Fake('Lent'); F.hold = True; F.connect(); F.pump(8)
 page(1, ('start',))

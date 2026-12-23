@@ -16,7 +16,7 @@ def start(code='Career_Zoo_01_01', sec=420):
     """True when both games share that zoo"""
     a, b = both('MPZ.Link.State()')
     if 'session=true' in a and 'session=true' in b: return True
-    lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', '')); time.sleep(2)
+    lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), '')); time.sleep(2)
     lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('join', PC1), ('ready', '1')); time.sleep(8)
     print('   hook', lua(1, HOOK % code, 4)[0]); page(1, ('start',)); t = time.time()
     while time.time() - t < sec:

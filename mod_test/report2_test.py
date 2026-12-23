@@ -22,7 +22,7 @@ def ready(read, sec):
         F.pump(1); r = read('players.txt')
         if 'id|' in r: return r
     return ''
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', '')); time.sleep(2)
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), '')); time.sleep(2)
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('name', 'JoueurPC2'), ('join', IP1), ('ready', '1'))
 F = Fake2('Robot'); F.connect(); F.pump(6)
 page(1, ('chat', 'phrase privee du salon')); F.pump(2)

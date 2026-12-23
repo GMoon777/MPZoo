@@ -15,7 +15,7 @@ def wait(pc, expr, want, sec):
         if want in r: return time.time() - t, r
         time.sleep(3)
     return None, r
-lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', '1', ''))
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), ''))
 sid = val(1, "MPZ.Lobby.SteamId()"); check('hote : code Steam connu', len(sid) >= 15, len(sid))
 lua(2, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(2, ('join', __import__('lanconf').PC1 if LAN else 'steam:' + sid))
 dt, r = wait(2, "MPZ.Lobby.sPhase", 'lobbyGuest', 60); check('invite : dans le salon ' + WAY, dt is not None, ('%.0f s' % dt) if dt else r)
