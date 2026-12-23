@@ -311,6 +311,10 @@ M.GameMode = function()
 end
 local function guestBegin()
   L("resync begins")
+  -- An object left in hand (an open tool of the game) kept the load from ever ending in the guest's game, which then stopped at
+  -- the first thing it was asked (seen three times on 23/12/2026): the tool is put down before anything else.
+  local okT, errT = pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
+  L("open tool put down before the load -> " .. tostring(okT) .. (okT and "" or (" " .. tostring(errT))))
   M.tShareAt, M.bHandoffPending, M.sHandoff, M.tHandoffRetry, M.tArrivalWait = nil, false, nil, nil, nil   -- this zoo is about to be replaced
   M.bHold = true
   M.tBuf = {}

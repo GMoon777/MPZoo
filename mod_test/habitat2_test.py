@@ -49,4 +49,4 @@ for pc, b in ((2, 'true'), (1, 'false')):
     check('espece epinglee=%s par le PC %d : envoyee, appliquee sans erreur chez l\'autre' % (b, pc), s1 == s0 + 1 and r1 == r0 + 1 and e1 == e0, (s0, s1, r0, r1, e0, e1))
 check('aucune erreur, aucune nouvelle synchronisation, les jeux tiennent', val(2, 'MPZ.Link.nSyncs') == N0 and val(1, 'MPZ.Coop.tStats.nError') == '0' and val(2, 'MPZ.Coop.tStats.nError') == '0' and alive(1) and alive(2),
       (val(2, 'MPZ.Link.nSyncs'), N0, val(1, 'MPZ.Coop.tStats.nError'), val(2, 'MPZ.Coop.tStats.nError')))
-done()
+print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
