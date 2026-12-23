@@ -87,6 +87,15 @@ local function compute(Y)
   t.nTime = api.time.GetTotalTimeUnscaled()
   return t
 end
+-- What changed the parts here since the session began: the actions this game sent (and, on the host, those it applied for a
+-- guest), and the times its own summary of the parts was found changed. Two comparisons 10 s apart that show the same two
+-- summaries do not tell that nothing happened in between: place, undo, redo, undo at one action every 5 s gave the same
+-- difference three times in a row while the zoos agreed after each action, and the guest loaded the zoo again for nothing
+-- (tests of 23/12/2026).
+local function activity()
+  local s = MPZ.Coop.tStats or {}
+  return (M.nChg or 0) + (s.nSent or 0) + (MPZ.sCoopPeer and 0 or (s.nRecv or 0))   -- (a guest's count of received messages moves all the time)
+end
 M.Read = function() local t = M.tMine if not t then return "nothing yet" end return t.parts .. "|" .. t.animals .. "|" .. t.staff .. "|" .. t.zones .. "|" .. tostring(t.exhibits or "-") end
 M.State = function()
   return string.format("drift sent=%d recv=%d diff=%d asked=%d auto=%s bad=%d/%d/%d/%d last=%s mine=%s", M.nSent, M.nRecv, M.nDiff, M.nAsked, tostring(M.bAuto),
@@ -112,8 +121,12 @@ MPZ.Coop.H.DRIFT = function(a)
   local mine = M.tMine
   if not mine then return "OK|DRIFT" end
   local tHost, tWhy = { parts = a[2], animals = a[3], staff = a[4], zones = a[5] or "-", exhibits = a[6] or "-" }, {}
+  local sActHost, nActMine = a[7], activity()   -- (a host of an older version sends none: as before)
+  local bQuiet = sActHost == M.sSeenActHost and nActMine == M.nSeenActMine
+  M.sSeenActHost, M.nSeenActMine = sActHost, nActMine
   for _, k in ipairs({ "parts", "animals", "staff", "zones", "exhibits" }) do
     local bStill = tHost[k] == M.tSeenHost[k] and mine[k] == M.tSeenMine[k]   -- neither side changed since the last comparison
+    if k == "parts" and not bQuiet then bStill = false end                    -- ... nor in between
     M.tSeenHost[k], M.tSeenMine[k] = tHost[k], mine[k]
     if tHost[k] ~= mine[k] and tHost[k] ~= "?" and mine[k] ~= "?" and tHost[k] ~= "-" and mine[k] ~= "-" then
       M.tBad[k] = bStill and ((M.tBad[k] or 0) + 1) or 1
@@ -276,11 +289,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if t >= tNext and not MPZ.bFrozen then
       local ok, r = pcall(compute, Y)
       if MPZ.nDriftGen ~= nGen then return end
-      if ok and r then M.tMine = r elseif not ok then M.sErr = tostring(r) end
+      if ok and r then
+        if M.tMine and M.tMine.parts ~= r.parts then M.nChg = (M.nChg or 0) + 1 end
+        M.tMine = r
+      elseif not ok then M.sErr = tostring(r) end
       tNext = api.time.GetTotalTimeUnscaled() + 5
       if not MPZ.sCoopPeer and M.tMine and t >= tSend and not (MPZ.Link and MPZ.Link.bHostSyncing) then
         tSend = t + 10
-        MPZ.Coop.N.send("DRIFT|" .. M.Read())
+        MPZ.Coop.N.send("DRIFT|" .. M.Read() .. "|" .. activity())
         M.nSent = M.nSent + 1
       end
     end

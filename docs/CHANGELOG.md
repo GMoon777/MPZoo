@@ -7,6 +7,9 @@
   tool is now put down before the load, which waits for it to be closed. Not over: in the same test, a second reload with an
   object in hand still stopped the guest's game after the load (three times out of three). The host's crash of issue 1 is still
   not reproduced.
+- **Fixed: a guest loading the zoo again for nothing** (written without the game, to be tried). The watch that compares the two
+  zoos took an object placed, undone, placed again every few seconds for a lasting difference: it now counts a difference only
+  when nobody did anything in between.
 - The name of the zoo, typed in the zoo overview, is everybody's.
 - Settings of a habitat tried on two PCs, both ways: food grade, contraceptives of a species, thermostat, pinned species.
 
