@@ -16,9 +16,9 @@
   ways, with four habitat blueprints and with the game's own tool). The terrain edit of a blueprint is now made as the game's
   tool makes it. After a blueprint the two games compare the ground and the water it left: the zoo is sent again only when
   they differ, or when the other game could not place it.
-- **Fixed: a habitat blueprint facing another way in the other game** (seen by hand; written without the game, to be tried).
+- **Fixed: a habitat blueprint facing another way in the other game** (seen by hand, then confirmed by hand).
 - An undo the other game cannot do (it loaded the zoo again since) now ends with the zoo being shared, instead of leaving the
-  two zoos different (seen by hand; to be tried).
+  two zoos different (confirmed by hand).
 - The name of the zoo, typed in the zoo overview, is everybody's.
 - Settings of a habitat tried on two PCs, both ways: food grade, contraceptives of a species, thermostat, pinned species.
 
