@@ -1,10 +1,11 @@
 """Two PCs: the career played together. The host starts the first career level (the call the game's own globe makes), the guest
 receives it; then the story (chapter, stage, objectives) must stay the host's in both games.
-  python career2_test.py   (both games at the main menu, as the orchestrator leaves them for a 'menu' test)"""
+  python career2_test.py [long]   (long: the host then plays the whole level, stage after stage; both games at the main menu, as the orchestrator leaves them for a 'menu' test)"""
 import time, sys
 from tlib import *
 from lanconf import PC1
-CODE = sys.argv[1] if len(sys.argv) > 1 else 'Career_Zoo_01_01'
+LONG = 'long' in sys.argv; A = [x for x in sys.argv[1:] if x != 'long']
+CODE = A[0] if A else 'Career_Zoo_01_01'
 def page(pc, *m):
     for _ in range(4):
         if lua(pc, "MPZ.N.js_push([[%s]]) return 1" % ' '.join("window.__mpzOut.push('%s');" % '\\u001f'.join(x) for x in m), 3)[0] == '1': return
@@ -52,6 +53,26 @@ same('etape terminee chez l\'hote : l\'invite passe a la suivante', lambda s: s.
 w3 = val(1, WHERE)
 lua(2, ENV + "sn:_CompleteObjectives(false) return 1", 5); time.sleep(8)
 same('etape terminee par l\'invite : l\'hote passe a la suivante', lambda s: s.split('|')[:2] != w3.split('|')[:2], 60)
+if LONG:
+    # the whole level: the host's game ends every stage, one after the other; the guest must follow each time, up to the end
+    n, late, t0 = 0, 0, time.time(); seen = []
+    while n < 80 and time.time() - t0 < 1500:
+        w = val(1, WHERE); st = val(1, fn("tostring(sn.bEnabled)..' '..tostring(sn.bCurrentStageStarted)"))
+        if not w.split('|')[0].isdigit() or st.startswith('false'): break
+        if 'true true' not in st: time.sleep(4); continue          # (the stage's opening events still run)
+        lua(1, ENV + "sn:_CompleteObjectives(false) return 1", 5); n += 1; t = time.time(); time.sleep(4)
+        while time.time() - t < 90:
+            a, b = both(WHERE)
+            if a == b and a.split('|')[:2] != w.split('|')[:2]: break
+            if not alive(1) or not alive(2): break
+            time.sleep(3)
+        a, b = both(WHERE); seen.append(a.split('|')[:2])
+        if a != b: late += 1; print('   etape %d : hote %s invite %s' % (n, a, b))
+        if not alive(1) or not alive(2): break
+    print('   %d etapes jouees en %.0f s, derniere %s, recit hote/invite %s' % (n, time.time() - t0, seen[-1:] , both(fn("tostring(sn.bEnabled)"))))
+    check('le niveau entier : l\'invite suit chaque etape de l\'hote', n > 3 and late == 0 and alive(1) and alive(2), '%d etapes, %d en retard' % (n, late))
+    time.sleep(15); a, b = both(WHERE); check('meme point du recit a la fin', a == b, (a, b))
+    print('   ', both('MPZ.Career.State()'))
 a, b = both("(function() local m=api.world.GetWorldAPIs().money return string.format('%.0f', m:GetCash()) end)()"); check('meme argent', a == b, (a, b))
 same_parts('memes pieces')
 check('l\'invite laisse les recompenses a l\'hote', 'guest=true' in val(2, 'MPZ.Career.State()') and 'guest=false' in val(1, 'MPZ.Career.State()'), both('MPZ.Career.State()'))

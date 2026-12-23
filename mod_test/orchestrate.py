@@ -59,6 +59,7 @@ TESTS = {
     'exhibit3':  T(['exhibit3_test.py'], 'menu', 30, what='animals of the exhibits: births and deaths of the host, sales, names'),
     'sync30':    T(['sync30_test.py'], 'session', 90, what='the zoo sent thirty times in a row while the host builds'),
     'career2':   T(['career2_test.py'], 'menu', 25, what='the career played together: the story stays the host\'s'),
+    'career3':   T(['career2_test.py', 'long'], 'menu', 40, what='a whole career level played by the host, the guest follows every stage'),
     'escape2':   T(['escape2_test.py'], 'session', 20, True, what='wear of the barriers, animals that get out'),
     'escape3':  T(['escape3_test.py'], 'session', 25, what='which animals got out or were caught, one by one'),
     'difficulty2': T(['difficulty2_test.py'], 'session', 8, True, what='the difficulty set by one player'),
