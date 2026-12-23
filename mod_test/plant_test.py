@@ -31,6 +31,14 @@ def group(pc, what, sec=40):
         time.sleep(2); r = val(pc, 'tostring(MPZ.sGroup)')
         if r != 'running' or not alive(pc): break
     return r
+def UNDO():
+    """as the game does it: never while the undo system is busy, never with nothing to undo (a call made 3 s after a load, with
+    nothing to undo, stopped the guest's game on 23/12: the game's own screens cannot make that call)"""
+    for i in range(10):
+        r = lua(2, "if api.undo.IsBusy() then return 'busy' end if not api.undo.CanUndo() then return 'nothing to undo' end local ok,e=pcall(api.undo.Undo) return tostring(ok)", 6)[0]
+        if r != 'busy': return r
+        time.sleep(2)
+    return r
 if 'hand4' in sys.argv:
     # the guest has a plant in hand when its zoo is loaded again (a zoo sent again reloads the guest's world); then the host places,
     # the guest places, the guest undoes. Seen on 23/12: the guest's game stopped 3 s after such a reload (in a session of tests
@@ -43,14 +51,14 @@ if 'hand4' in sys.argv:
     time.sleep(10); check('les jeux tiennent 10 s apres le rechargement', alive(1) and alive(2))
     if alive(2):
         place(1, 'Plant_Candelabra_Aloe_Medium_01', 60, -396, 10); place(2, 'Plant_Candelabra_Aloe_Large_01', 63, -396, 10)
-        a0, b0 = cnt(1), cnt(2); r = lua(2, "local ok,e=pcall(api.undo.Undo) return tostring(ok)..' '..tostring(e)", 6)[0]; time.sleep(8)
+        a0, b0 = cnt(1), cnt(2); r = UNDO(); time.sleep(8)
         check('annuler par l\'invite apres le rechargement : retire chez les deux, les jeux tiennent', alive(1) and alive(2) and cnt(1) == a0 - 1 and cnt(2) == b0 - 1, '%s PC1 %d->%d PC2 %d->%d' % (r, a0, cnt(1), b0, cnt(2)))
         hand(2); n0 = val(2, 'MPZ.Link.nSyncs'); lua(2, "MPZ.Link.Resync() return 'asked'", 4); t = time.time()
         while time.time() - t < 180:
             time.sleep(5); a, b = both('MPZ.Link.State()')
             if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
-        r = lua(2, "local ok,e=pcall(api.undo.Undo) return tostring(ok)..' '..tostring(e)", 6)[0]; time.sleep(12)
-        check('second rechargement plante en main, puis annuler aussitot : les jeux tiennent', alive(1) and alive(2), r)
+        time.sleep(10); ok = place(2, 'Plant_Candelabra_Aloe_Medium_01', 66, -396, 10); r = UNDO(); time.sleep(10)
+        check('second rechargement plante en main, pose puis annuler : les jeux tiennent', ok and alive(1) and alive(2) and cnt(1) == cnt(2), '%s %d/%d' % (r, cnt(1), cnt(2)))
 elif 'hand3' in sys.argv:
     # issue 1, read again: every crash or freeze of the host came after the guest (re)joined while the host was already building.
     # The host has a plant in hand, THEN the zoo is sent again (the session restarts in the host's game), then the guest places.
