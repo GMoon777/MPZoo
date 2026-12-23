@@ -73,7 +73,19 @@ if LONG:
     check('le niveau entier : l\'invite suit chaque etape de l\'hote', n > 3 and late == 0 and alive(1) and alive(2), '%d etapes, %d en retard' % (n, late))
     time.sleep(15); a, b = both(WHERE); check('meme point du recit a la fin', a == b, (a, b))
     print('   ', both('MPZ.Career.State()'))
-a, b = both("(function() local m=api.world.GetWorldAPIs().money return string.format('%.0f', m:GetCash()) end)()"); check('meme argent', a == b, (a, b))
+CASH = "(function() local m=api.world.GetWorldAPIs().money return string.format('%.0f', m:GetCash()) end)()"
+def cash_follows(tries=6):
+    """The zoo earns and spends all the time and the guest copies the host's cash once a second: the guest's
+    cash must lie between two readings of the host's, give or take what the host's moved meanwhile."""
+    r = None
+    for _ in range(tries):
+        try: h1 = float(val(1, CASH)); g = float(val(2, CASH)); h2 = float(val(1, CASH))
+        except ValueError: time.sleep(2); continue
+        m = max(2000, 2 * abs(h2 - h1)); r = (h1, g, h2)
+        if min(h1, h2) - m <= g <= max(h1, h2) + m: return True, r
+        time.sleep(2)
+    return False, r
+ok_, r = cash_follows(); check('meme argent (l\'invite suit celui de l\'hote)', ok_, r)
 same_parts('memes pieces')
 check('l\'invite laisse les recompenses a l\'hote', 'guest=true' in val(2, 'MPZ.Career.State()') and 'guest=false' in val(1, 'MPZ.Career.State()'), both('MPZ.Career.State()'))
 check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS))
