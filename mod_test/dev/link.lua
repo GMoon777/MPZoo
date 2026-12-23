@@ -319,6 +319,7 @@ local function guestBegin()
   M.bHold = true
   M.tBuf = {}
   M.sState = "receiving"
+  M.tLoadAt = nil
   M.StopSession("resync")
 end
 local function guestLoad()
@@ -397,7 +398,7 @@ local function onFrame(s, k)
       M.nFileSize = tonumber(a[3])
       N.mkdir(MPZ.sGame .. "MPZoo")
       L("receiving into " .. sFileOs() .. " -> " .. tostring(N.file_recv(sFileOs())))
-    elseif a[2] == "END" and M.sState == "receiving" then guestLoad()
+    elseif a[2] == "END" and M.sState == "receiving" then M.tLoadAt = now() + 2   -- (see M.Tick: the open tool gets time to close)
     elseif a[2] == "END" and M.sState == "handoff" and M.sRole == "host" then M.HandoffLoad(a) end
   elseif c == "REPORT" then
     if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
@@ -724,6 +725,15 @@ local nGen = M.nGen
 M.Tick = function()
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
+  -- the load of a zoo that was sent: two seconds after the file came, and not while an open tool still shows its preview (it was
+  -- asked to close in guestBegin; loading in the same frame left the game stuck or stopped it seconds after the load, 23/12/2026)
+  if M.tLoadAt and t >= M.tLoadAt then
+    local okP, bPrev = pcall(api.undo.IsPreviewingChangeList)
+    if not (okP and bPrev) or t >= M.tLoadAt + 5 then
+      M.tLoadAt = nil
+      if M.sState == "receiving" then L("load starts (tool preview still shown: " .. tostring(okP and bPrev) .. ")") guestLoad() end
+    end
+  end
   for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end
   if MPZ.nTicks % 120 == 0 then M.WatchQuit() M.WatchArrivals() end
   -- 0. the hub: the session pauses (its modules work on the zoo's world); back in the zoo, the host sends its zoo again (what

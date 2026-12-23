@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3 (2026-12-23) - an object in hand when the zoo is loaded again
+
+- **Fixed: a guest's game stuck in loading, then stopped** (tried on two PCs). When the zoo was sent again while the guest had an
+  object in hand (an open tool of the game), the load never ended in the guest's game, which stopped at the next thing it did. The
+  tool is now put down before the load. May be the guest's crash of issue 1; the host's crash of that issue is still not reproduced.
+- The name of the zoo, typed in the zoo overview, is everybody's.
+- Settings of a habitat tried on two PCs, both ways: food grade, contraceptives of a species, thermostat, pinned species.
+
 ## 0.5.2 (2026-12-23) - career in co-op
 
 - **Career in co-op** (tried on two PCs: twenty stages of the first level in a row; the medal at the end of a level not tried yet): a career save can be hosted as it is, with its story. The host's
