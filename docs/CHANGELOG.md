@@ -10,6 +10,8 @@
 - **Fixed: a guest loading the zoo again for nothing** (written without the game, to be tried). The watch that compares the two
   zoos took an object placed, undone, placed again every few seconds for a lasting difference: it now counts a difference only
   when nobody did anything in between.
+- **Fixed: every habitat blueprint placed made the other players load the zoo again.** The game adds changes of its own after
+  such a placement; each game now makes them itself, and they are no longer taken for a change that cannot be described.
 - **Fixed: a habitat blueprint facing another way in the other game** (seen by hand; written without the game, to be tried).
 - An undo the other game cannot do (it loaded the zoo again since) now ends with the zoo being shared, instead of leaving the
   two zoos different (seen by hand; to be tried).

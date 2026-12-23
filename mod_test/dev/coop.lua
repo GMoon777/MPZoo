@@ -67,6 +67,12 @@ end
 MPZ.tCoopCb = MPZ.tCoopCb or {}
 local C = MPZ.tCoopCb
 local sMark = "MPZ_COOP_HOOK"
+-- After a placement the game's tool asks its hierarchy for more change lists (CreateAdditionalPostOpChangelists: a habitat
+-- blueprint has some) and commits each one. The other games make their own after applying the placement (postOps below), so
+-- these are not "a change no message describes": every habitat blueprint placed ended with the whole zoo sent again
+-- (seen by hand, 23/12/2026).
+local tPost = setmetatable({}, { __mode = "k" })
+C.post = function(t) if not bRemote and type(t) == "table" then for _, c in pairs(t) do tPost[c] = true end end end
 C.chunk = function(self, comp, id, bClone)
   local rec = tHier[self]
   if rec and not bRemote then
@@ -117,6 +123,14 @@ local function patch(h)
     rawset(mt, "AddPartsToCompositeObject", function(self, comp, tObjs, ...)
       if C.members then local ok, err = pcall(C.members, self, comp, tObjs) if not ok then L("members record error " .. tostring(err)) end end
       return fAdd(self, comp, tObjs, ...)
+    end)
+  end
+  local fPost = rawget(mt, "CreateAdditionalPostOpChangelists")
+  if type(fPost) == "function" then
+    rawset(mt, "CreateAdditionalPostOpChangelists", function(self, ...)
+      local t = fPost(self, ...)
+      if C.post then pcall(C.post, t) end
+      return t
     end)
   end
   local fRem = rawget(mt, "RemoveVolume")
@@ -513,6 +527,7 @@ local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo
 local function afterPreview(cl, wt, pt, ...)
   local rec = tOwner[cl] if rec and pt ~= nil then tOwner[pt] = rec end
   local ter = tTer[cl] if ter and pt ~= nil then tTer[pt] = ter end
+  if tPost[cl] and pt ~= nil then tPost[pt] = true end
   return wt, pt, ...
 end
 -- The game allows one preview at a time, and an open tool keeps its preview for as long as it is open.
@@ -635,7 +650,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
       local rec = tOwner[pt]
-      if not rec then L("commit of unknown change list") return end
+      if not rec then L(tPost[pt] and "commit of what the game adds after a placement (the other games make their own)" or "commit of unknown change list") return end
       for _, op in ipairs(rec.tTerOps) do out("TERRAIN|" .. tostring(rec.sTerFlags) .. "|" .. op) end
       if #rec.tTerOps > 0 then return end
       if rec.bcl then
@@ -739,7 +754,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     local sWhy = sUncovered
     sUncovered = nil
     if not sWhy and (tStats.nLost or 0) > nLost0 then sWhy = "a part of it could not be sent" end
-    if not sWhy and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
+    if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
     if sWhy then uncovered(sWhy) end
@@ -780,6 +795,24 @@ local function setXform(obj, a, i)
   if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
   return vPos
 end
+-- what the game's own tool does after its commit (SingleFeatureUndoablePlacementModeBase._CommitPreview)
+local function postOps(clh)
+  local ok, t = pcall(function() return clh:CreateAdditionalPostOpChangelists() end)
+  if not ok or type(t) ~= "table" then return end
+  for _, cl in pairs(t) do
+    local wt, pt = prevPreview(cl)
+    local n = 0
+    while (wt == nil or pt == nil) and n < 300 do coroutine.yield() n = n + 1 wt, pt = prevPreview(cl) end
+    if pt ~= nil then
+      wait(function() return api.undo.IsOperationComplete(wt) end)
+      local b, k = api.undo.CanCommitPreview(pt), 0
+      while b == nil and k < 300 do coroutine.yield() k = k + 1 b = api.undo.CanCommitPreview(pt) end
+      if b then wt = prevCommit(pt) else wt = api.undo.CancelPreview(pt) end
+      wait(function() return api.undo.IsOperationComplete(wt) end)
+      L("what the game adds after a placement -> " .. tostring(b))
+    else L("what the game adds after a placement: no preview") end
+  end
+end
 local function commit(clh, vPos)
   if vPos then clh:SetCashPos(vPos) end
   acquire()
@@ -796,6 +829,7 @@ local function commit(clh, vPos)
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  postOps(clh)
   api.undo.Checkpoint({})
   return true
 end
@@ -950,6 +984,7 @@ H.BLUEPRINT = function(a)
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  postOps(clh)
   api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
   local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[#r + 1] = id .. "~" .. sName end end
   return "OK|BLUEPRINT|" .. table.concat(r, ",")
