@@ -29,19 +29,29 @@ end
 MPZ.Coop.H.SIM = function(a)
   if MPZ.bNoSimApply then return "OK|SIM" end   -- this game's zoo is being handed to the host: its own money stays
   M.nFrames = M.nFrames + 1
-  local e = tonumber(a[2]) - clock()   -- > 0: this game is behind the host
-  M.nErr = e
-  if M.nFrames > 5 and math.abs(e) > M.nMaxErr then M.nMaxErr = math.abs(e) end
-  -- below 15 frames a second the game itself slows down (it caps its time step): what this PC lacks is learnt little by little and
-  -- given back all the time, or its clock would stay about 2 s behind. Nothing is learnt while the game is paused.
-  local nHost = tonumber(a[2])
-  local nStep = M.nHostLast and math.max(0, math.min(4, nHost - M.nHostLast)) or 0
-  M.nHostLast = nHost
-  if nStep > 0 and math.abs(e) < 4 and math.abs(e) > M.nDead then M.nSlow = math.max(-0.2, math.min(2, M.nSlow + e * M.nLearn * nStep)) end
+  -- A clock that waited behind other actions before it was read (coop.lua says so) is older than it looks: compared with
+  -- this game's clock of now, it made the simulation nearly stop, then run to catch up. It sets no speed: the simulation
+  -- goes at its ordinary speed (with what this PC lacks, learnt below) until a clock read as it arrives says more.
+  local bLate = M.bLate
+  M.bLate = nil
   local k = 1
-  if math.abs(e) > M.nDead then k = 1 + math.max(-M.nMaxRate, math.min(M.nMaxRate, e * M.nGain)) end
-  -- far away (just after loading the host's zoo, which kept running meanwhile): catch up at up to 4x, or nearly stop
-  if math.abs(e) > 2 then k = 1 + math.max(-0.9, math.min(3, e * 0.5)) end
+  if bLate then
+    M.nLate = (M.nLate or 0) + 1
+    M.nHostLast = nil
+  else
+    local e = tonumber(a[2]) - clock()   -- > 0: this game is behind the host
+    M.nErr = e
+    if M.nFrames > 5 and math.abs(e) > M.nMaxErr then M.nMaxErr = math.abs(e) end
+    -- below 15 frames a second the game itself slows down (it caps its time step): what this PC lacks is learnt little by little and
+    -- given back all the time, or its clock would stay about 2 s behind. Nothing is learnt while the game is paused.
+    local nHost = tonumber(a[2])
+    local nStep = M.nHostLast and math.max(0, math.min(4, nHost - M.nHostLast)) or 0
+    M.nHostLast = nHost
+    if nStep > 0 and math.abs(e) < 4 and math.abs(e) > M.nDead then M.nSlow = math.max(-0.2, math.min(2, M.nSlow + e * M.nLearn * nStep)) end
+    if math.abs(e) > M.nDead then k = 1 + math.max(-M.nMaxRate, math.min(M.nMaxRate, e * M.nGain)) end
+    -- far away (just after loading the host's zoo, which kept running meanwhile): catch up at up to 4x, or nearly stop
+    if math.abs(e) > 2 then k = 1 + math.max(-0.9, math.min(3, e * 0.5)) end
+  end
   k = math.max(0.1, math.min(4, k + M.nSlow))
   if not M.ts then M.ts = api.time.AcquireTimeScaler() end
   if k ~= M.nRate then api.time.SetTimeScaler(M.ts, k) M.nRate = k end

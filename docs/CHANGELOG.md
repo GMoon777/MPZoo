@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.6 - paths edited or moved without a reload
+
+- **New: editing a path that exists no longer reloads the zoo of the others**, for four gestures of the path tools: an edge
+  moved, an edge cut and pulled out, the end of a path extended, a stretch erased with the brush. The handles of a path do
+  not have the same numbers in every game: each game finds its own under the same ray or brush, and does the same. Tried on
+  two PCs, from the host and from the guest: the same paths after each gesture, with undo and redo. Still sent as a whole
+  zoo: the rounding of corners (no test could make one), the paint brush, the pool tools.
+- **New: path chunks moved, turned or copied with a selection no longer reload the zoo of the others**, alone or together
+  with scenery. The chunks and the objects of one selection travel in one message and the other games make one change of
+  both: it is made whole or refused whole, and one undo takes back both in every game. Tried on two PCs from the host and
+  from the guest: moved, turned a quarter, copied, dropped where it stood, moved with three plants; undo and redo.
+- **A ride moved with a selection now sends the whole zoo.** Before, the rest of the selection was sent and the ride stayed
+  where it was in the other games. (A ride placed or moved alone, and a colour given to a selection, are left as they were.)
+- **A safety net for both**: a few frames after such a change, the game that made it sends what its paths and the ground
+  under them look like around the place; a game where they came out otherwise says so, and the zoo is shared as before
+  (tried on two PCs: two games made different on purpose, the next change is noticed and the zoo is sent).
+- **Fixed: while another player held the terrain brush, the simulation of a guest slowed down, then ran faster to catch
+  up** (seen by hand). The host's clock was compared with the guest's when it was read, sometimes seconds after it arrived
+  behind the edits still to apply. A clock that waited now sets no speed (it still brings the money and the weather); the
+  simulation keeps its ordinary speed until a clock read in time says more. In our test (a stroke of 80 edits) the guest's
+  speed stayed between 0.96 and 1.01 and its clock within 0.2 s of the host's; before, 0.60 to 1.22 and up to 1.9 s.
+  The edits themselves are still applied later than they were made (4.6 s after the last one in that test).
+
 ## 0.5.5 - the ground under what the others build
 
 - **Fixed: a path laid over ground that is not flat left the ground as it was in the other games** (tried on two PCs: a

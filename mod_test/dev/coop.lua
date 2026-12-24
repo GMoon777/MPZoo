@@ -110,6 +110,7 @@ C.chunk = function(self, comp, id, bClone)
         L("composite Destroy hook -> " .. type(d))
         if type(d) == "function" then rawset(cm, "Destroy", function(c, ...) if C.destroyed then C.destroyed(c) end return d(c, ...) end) end
       end
+      if C.chunkBase and type(cm) == "table" then C.chunkBase(comp, cm) end
     end)
     if not ok then L("chunk record error " .. tostring(err)) end
   end
@@ -350,6 +351,207 @@ do
 end
 wrapVol("SetStampInfoOnMoveObject", function(mo, a, b, c) local o = tSpline[mo] if o then o.sStamp = f9(a) .. "," .. f9(b) .. "," .. f9(c) end end)
 wrapVol("ClearSplineControlPoint", function(mo) local sp = tSpline[mo] if sp then sp.tCps[#sp.tCps] = nil end end)
+-- The tools that change a path that exists (move a corner or an edge, cut an edge, extend, round a corner, erase with the
+-- brush) take hold of "control handles": numbers that hold the path's own number, which is not the same in every game. The
+-- tool finds them under the cursor's ray (VolumeSelectMode) or under its brush (VolumeBrushMode): that ray, or those brush
+-- positions, are what the others are told, and each game finds its own handles there. Until 0.5.5 every such change ended
+-- with the whole zoo sent again.
+-- (one table for all of it: a Lua chunk holds 200 local names at most, and this file is close to that)
+local HD = { tKinds = {}, nCommits = 0 }   -- (one table for what the path editing needs: this file is near Lua's 200 local variables)
+-- Path chunks moved or copied with a selection (MultiFeatureMoveMode: AddVolumeChunkToCompositeObject). The chunks do not move
+-- before the commit and the place of the composite says little: the tool puts its origin at the centre of what it holds,
+-- which is not the same in a game that only redoes the chunks. What goes to the others is the MOVEMENT: a composite that was
+-- never touched stands at the origin, unturned (probed 24/12/2026), so the movement given as its transform moves its chunks
+-- the same way. The movement is what the composite did since its first chunk, the calls that only move its origin left out.
+do
+  local tBase = setmetatable({}, weakK)   -- composite -> { R, t: the movement so far, b: its frame at the last change of origin }
+  local function frame(o)
+    local p, q = o:GetPosition(), o:GetQuaternion()
+    local f, u = q:GetF(), q:GetU()
+    local F, U = { f:GetX(), f:GetY(), f:GetZ() }, { u:GetX(), u:GetY(), u:GetZ() }
+    return { p = { p:GetX(), p:GetY(), p:GetZ() }, U = U, F = F, S = { U[2] * F[3] - U[3] * F[2], U[3] * F[1] - U[1] * F[3], U[1] * F[2] - U[2] * F[1] } }
+  end
+  local function between(a, b)   -- the movement x -> R x + t that takes frame a to frame b
+    local R, t = {}, {}
+    for i = 1, 3 do R[i] = {} for j = 1, 3 do R[i][j] = b.S[i] * a.S[j] + b.U[i] * a.U[j] + b.F[i] * a.F[j] end end
+    for i = 1, 3 do t[i] = b.p[i] - (R[i][1] * a.p[1] + R[i][2] * a.p[2] + R[i][3] * a.p[3]) end
+    return R, t
+  end
+  local function moved(comp)
+    local x = tBase[comp]
+    if not x or x.bLost then return nil end
+    local R2, t2 = between(x.b, frame(comp))
+    local R, t = {}, {}
+    for i = 1, 3 do
+      R[i] = {}
+      for j = 1, 3 do R[i][j] = R2[i][1] * x.R[1][j] + R2[i][2] * x.R[2][j] + R2[i][3] * x.R[3][j] end
+      t[i] = R2[i][1] * x.t[1] + R2[i][2] * x.t[2] + R2[i][3] * x.t[3] + t2[i]
+    end
+    return R, t
+  end
+  -- a call that moves the origin of the composite and not what it holds: the movement so far is kept, the frame read again
+  C.pivot = function(comp, fn, ...)
+    local x = tBase[comp]
+    if not x then return fn(comp, ...) end
+    local ok, R, t = pcall(moved, comp)
+    local r = table.pack(fn(comp, ...))
+    local okB, b = pcall(frame, comp)
+    if ok and R and okB then x.R, x.t, x.b = R, t, b else x.bLost = true end
+    return table.unpack(r, 1, r.n)
+  end
+  local bNoPivot
+  C.chunkBase = function(comp, cm)
+    if tBase[comp] then return end
+    tBase[comp] = { R = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, t = { 0, 0, 0 }, b = frame(comp) }
+    for _, k in ipairs({ "SetCompositeOriginToOBBCentre", "AlignCompositeRotation", "DecayCompositeAlignmentType", "RequestCompositeAlignmentType" }) do
+      if not rawget(cm, sMark .. k) then
+        local f = rawget(cm, k)
+        if type(f) == "function" then
+          rawset(cm, sMark .. k, true)
+          rawset(cm, k, function(c, ...) if C.pivot then return C.pivot(c, f, ...) end return f(c, ...) end)
+        else bNoPivot = true L("composite: no method " .. k .. ", path chunks moved are not described") end
+      end
+    end
+  end
+  -- CHUNKS|place of each chunk;...|copy|movement (10 fields, as a transform)|terrain action|"+" when parts of the same
+  -- selection follow.  Also returns the places to look at afterwards. nil and why when the others could not redo it.
+  HD.chunkMsg = function(tM)
+    if bNoPivot then return nil, "the origin of a composite cannot be followed" end
+    if #tM > 300 then return nil, "more than 300 chunks" end
+    local comp, bClone = tM[1].comp, tM[1].bClone and true or false
+    for _, c in ipairs(tM) do if c.comp ~= comp or (c.bClone and true or false) ~= bClone then return nil, "several groups" end end
+    local R, t = moved(comp)
+    if not R then return nil, "movement unknown" end
+    local okS, nS = pcall(function() return comp:GetScale() end)
+    if okS and type(nS) == "number" and math.abs(nS - 1) > 0.0001 then return nil, "scaled" end
+    local okM, nM = pcall(function() return comp:GetMirrorMask() end)
+    if okM and nM ~= nil and nM ~= 0 then return nil, "mirrored" end
+    for i = 1, 3 do if t[i] ~= t[i] or math.abs(t[i]) > 1e5 then return nil, "movement out of range" end end
+    -- (read from places kept as short floats: a move of 7 m came out as 7.00003; to the tenth of a millimetre)
+    for i = 1, 3 do t[i] = math.floor(t[i] * 1e4 + 0.5) / 1e4 end
+    local sX = table.concat({ f9(t[1]), f9(t[2]), f9(t[3]), f9(R[1][3]), f9(R[2][3]), f9(R[3][3]), f9(R[1][2]), f9(R[2][2]), f9(R[3][2]), "1" }, "|")
+    local tP, tPts = {}, {}
+    for i, c in ipairs(tM) do tP[i] = c.sPos end
+    for i = 1, #tM, math.max(1, (#tM + 5) // 6) do
+      local x, y, z = tM[i].sPos:match("^([^,]+),([^,]+),([^,]+)$")
+      x, y, z = tonumber(x), tonumber(y), tonumber(z)
+      if not bClone then tPts[#tPts + 1] = tM[i].sPos end
+      tPts[#tPts + 1] = f9(R[1][1] * x + R[1][2] * y + R[1][3] * z + t[1]) .. "," .. f9(R[2][1] * x + R[2][2] * y + R[2][3] * z + t[2]) .. "," .. f9(R[3][1] * x + R[3][2] * y + R[3][3] * z + t[3])
+    end
+    local nT = MPZ.tCoopTerAct[comp]
+    -- (the tool that gives a colour to a selection builds the same composite and moves nothing)
+    local bStill = not bClone and t[1] == 0 and t[2] == 0 and t[3] == 0 and R[1][1] > 0.999999 and R[2][2] > 0.999999 and R[3][3] > 0.999999
+    return "CHUNKS|" .. table.concat(tP, ";") .. "|" .. (bClone and "1" or "0") .. "|" .. sX .. "|" .. tostring(nT ~= nil and nT or ""), table.concat(tPts, ";"), bStill
+  end
+  -- a movement read from a message: a forward and an up of length one, square to each other, and no scale
+  HD.rigid = function(a, i, bScaled)
+    local n = function(k) return tonumber(a[i + k]) end
+    for k = 0, 9 do local x = n(k) if not x or x ~= x or math.abs(x) > 1e5 then return false end end
+    local ff, uu, fu = n(3) ^ 2 + n(4) ^ 2 + n(5) ^ 2, n(6) ^ 2 + n(7) ^ 2 + n(8) ^ 2, n(3) * n(6) + n(4) * n(7) + n(5) * n(8)
+    return math.abs(ff - 1) < 0.002 and math.abs(uu - 1) < 0.002 and math.abs(fu) < 0.002 and (n(9) == 1 or bScaled and n(9) > 0.01 and n(9) < 100) and true or false
+  end
+end
+-- A ride moved with a selection (flatrides:MoveFlatRide, api.track.MoveTrack): nothing describes it yet. The commit says so,
+-- and the whole zoo goes: before, the rest of the selection was sent and the ride stayed where it was in the other games.
+HD.tRide = {}
+for _, x in ipairs({ { api.world.GetWorldAPIs().flatrides, "MoveFlatRide", 2 }, { api.track, "MoveTrack", 1 } }) do
+  local o, k, nH = x[1], x[2], x[3]
+  local okF, prev = pcall(function() return o[k] end)
+  if okF and type(prev) == "function" then
+    local okS = pcall(rawset, o, k, function(...)
+      local h = (select(nH, ...))
+      local rec = h ~= nil and tHier[h]
+      -- (where the composite stands now: the same tool call gives a colour to a selection, and moves nothing then)
+      if rec and not bRemote and not rec.tRideAt then
+        local comp = (select(nH + 1, ...))
+        local okX, sAt = pcall(function() return HD.xform(comp) end)
+        rec.tRideAt = { comp, okX and sAt or "?" }
+      end
+      return prev(...)
+    end)
+    if okS then HD.tRide[#HD.tRide + 1] = { o, k, prev } end
+  end
+end
+-- tKinds: the kinds the others can redo. Not the paint brush (it applies the tool's whole style), and not yet the rounding of
+-- corners (no test could make one: until one does, the whole zoo goes, as before).
+for _, k in ipairs({ "SurfaceAndSplitEdge", "SurfaceAndMoveEdge", "Expand", "DeletePaths" }) do
+  local n = vol["ControlHandlesType_" .. k]
+  if math.type(n) == "integer" then HD.tKinds[n] = k end
+end
+do
+  local tHandKinds = HD.tKinds
+  local tFinds = {}                           -- the last few searches under a ray: { s = their text, t = { handle = true }, n }
+  local tBrushOf = setmetatable({}, weakK)    -- selection of a brush -> the brush positions that added handles to it
+  local prevFind = vol.FindAndDrawControlHandles
+  if type(prevFind) == "function" then
+    tVolPrev.FindAndDrawControlHandles = prevFind
+    rawset(vol, "FindAndDrawControlHandles", function(self, nType, nFlags, vS, vD, ...)
+      local tH, vHit = prevFind(self, nType, nFlags, vS, vD, ...)
+      if not bRemote and type(tH) == "table" and next(tH) ~= nil then pcall(function()
+        local t, n = {}, 0
+        for _, h in pairs(tH) do t[h] = true n = n + 1 end
+        table.insert(tFinds, 1, { s = tostring(nType) .. "~" .. tostring(nFlags) .. "~" .. v3(vS) .. "~" .. v3(vD) .. "~" .. (vHit ~= nil and v3(vHit) or "z"), t = t, n = n, nType = nType })
+        tFinds[5] = nil
+      end) end
+      return tH, vHit
+    end)
+  end
+  local prevAppend = vol.AppendBrushHandles
+  if type(prevAppend) == "function" then
+    tVolPrev.AppendBrushHandles = prevAppend
+    rawset(vol, "AppendBrushHandles", function(self, nType, nFlags, vPos, nR, nH, tSel, ...)
+      if bRemote or type(tSel) ~= "table" then return prevAppend(self, nType, nFlags, vPos, nR, nH, tSel, ...) end
+      local n0 = 0 for _ in pairs(tSel) do n0 = n0 + 1 end
+      local r = table.pack(prevAppend(self, nType, nFlags, vPos, nR, nH, tSel, ...))
+      pcall(function()
+        local n1 = 0 for _ in pairs(tSel) do n1 = n1 + 1 end
+        if n1 > n0 then
+          local b = tBrushOf[tSel] if not b then b = { nType = nType } tBrushOf[tSel] = b end
+          if b.nType ~= nType then b.bMixed = true end
+          b[#b + 1] = tostring(nType) .. "~" .. tostring(nFlags) .. "~" .. v3(vPos) .. "~" .. f9(nR) .. "~" .. f9(nH)
+        end
+      end)
+      return table.unpack(r, 1, r.n)
+    end)
+  end
+  local prevHand = vol.CreateMoveObjectsForControlHandles
+  if type(prevHand) == "function" then
+    tVolPrev.CreateMoveObjectsForControlHandles = prevHand
+    rawset(vol, "CreateMoveObjectsForControlHandles", function(self, comp, hier, tSel, ...)
+      local r = table.pack(prevHand(self, comp, hier, tSel, ...))
+      if not bRemote then pcall(function()
+        local rec = tHier[hier]
+        if not rec or type(tSel) ~= "table" then return end
+        local n = 0 for _ in pairs(tSel) do n = n + 1 end
+        local sDesc, b = false, tBrushOf[tSel]
+        if b then
+          if #b <= 120 and not b.bMixed and tHandKinds[b.nType] then sDesc = "B" .. n .. "^" .. table.concat(b, "^") end
+        else
+          for _, f in ipairs(tFinds) do
+            if f.n == n and tHandKinds[f.nType] then
+              local bAll = true
+              for h in pairs(tSel) do if not f.t[h] then bAll = false break end end
+              if bAll then sDesc = "F" .. n .. "^" .. f.s break end
+            end
+          end
+        end
+        rec.tHandles = { comp = comp, sDesc = sDesc }
+      end) end
+      return table.unpack(r, 1, r.n)
+    end)
+  end
+end
+-- The settings of the path tool that the game reads when handles are changed (how far a corner is rounded, what wins where
+-- two paths meet...): the others use the sender's for that change, then get their own back.
+HD.tVC = { "Priority", "RightAngledJoints", "SharpCorners", "RoundingRadius", "GroundedRequest", "HideFoundation", "AddTunnel", "Depth", "UseWorkingPlane", "WorkingPlaneHeight" }
+HD.vcText = function()
+  local t = {}
+  for _, k in ipairs(HD.tVC) do
+    local ok, v = pcall(function() return vol["GetVC" .. k](vol) end)
+    if ok and (type(v) == "boolean" or type(v) == "number") then t[#t + 1] = k .. "=" .. enc(v) end
+  end
+  return table.concat(t, ";")
+end
 -- terrain brushes: gameterrain:Add...ToChangeList(changeList, ...) on a terrain hierarchy's change list
 local gt = api.world.GetWorldAPIs().gameterrain
 local tTer = setmetatable({}, weakK)      -- change list / preview token -> { sFlags, tOps }
@@ -588,6 +790,7 @@ local function xform(o)
   return table.concat({ f9(p:GetX()), f9(p:GetY()), f9(p:GetZ()), f9(f:GetX()), f9(f:GetY()), f9(f:GetZ()),
     f9(u:GetX()), f9(u:GetY()), f9(u:GetZ()), f9(o.GetScale and o:GetScale() or 1) }, "|")
 end
+HD.xform = xform
 -- Part ids differ between the games for parts built after loading: tPeerIdOf[slot][my id] = that peer's id. A guest has one
 -- peer, its host (slot 1); the host one table per guest.
 local tPeerIdOf = {}
@@ -887,6 +1090,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if not bRemote then
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
     MPZ.bInCommit = true
+    HD.nCommits = HD.nCommits + 1
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
       local rec = tOwner[pt]
@@ -904,6 +1108,23 @@ rawset(undo, "CommitPreview", function(pt, ...)
       if rec.tStamp then
         local st = rec.tStamp
         out("STAMP|" .. st.sKind .. "|" .. st.sPkg .. "|" .. st.sArgs .. "|" .. sLastTerFlags .. "|" .. xform(st.mo))
+        return
+      end
+      if rec.tHandles then
+        local h = rec.tHandles
+        -- (what the others cannot redo is not sent: nothing known in this commit, and the whole zoo goes instead, as before)
+        local sX, okP, sPts
+        if h.sDesc and #rec.tOutlines == 0 and #rec.tSplines == 0 then
+          sX = xform(h.comp)
+          -- once it is done here, what the paths look like around it is sent too: a game where they came out otherwise says so.
+          -- Without a place to look at, nothing is sent at all.
+          okP, sPts = pcall(HD.handPts, h.sDesc, sX)
+        end
+        if okP and sPts then
+          out("HANDLES|" .. h.sDesc .. "|" .. HD.vcText() .. "|" .. sX .. "|" .. tostring(terAct(h.comp)))
+          L("commit of path handles " .. h.sDesc:sub(1, 120) .. ", checked around " .. tostring(sPts))
+          fnAfterCommit = HD.printLater(sPts)
+        else L("commit of path handles the others cannot find again") end
         return
       end
       if rec.bcl then
@@ -941,6 +1162,23 @@ rawset(undo, "CommitPreview", function(pt, ...)
         if not ok then L("barrier send error " .. tostring(err)) end
       end
       L("commit objs=" .. #rec.tObjs .. " del=" .. #rec.tDel .. " splines=" .. #rec.tSplines .. " bp=" .. tostring(rec.tBlueprint ~= nil))
+      -- a ride in a selection that was moved (a ride alone, or a colour given to a selection, are left as they were)
+      if rec.tRideAt and (#rec.tObjs > 0 or #rec.tChunks > 0) then
+        local okR, sNow = pcall(xform, rec.tRideAt[1])
+        if not okR or sNow ~= rec.tRideAt[2] then rec.bRide = true end
+      end
+      if rec.bRide then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a ride moved with the selection") end
+      -- path chunks moved or copied with a selection: described here, sent below with the parts of the same selection
+      local sChunkMsg, sChunkPts, bChunkStill
+      if #rec.tChunks > 0 and not rec.bRide then
+        local tM = {}
+        for _, c in ipairs(rec.tChunks) do if not tDestroyed[c.comp] then tM[#tM + 1] = c end end
+        if #tM > 0 then
+          local okD, sMsg, sPts, bStill = pcall(HD.chunkMsg, tM)
+          if okD and sMsg and sPts ~= "" and not fnAfterCommit then sChunkMsg, sChunkPts, bChunkStill = sMsg, sPts, bStill
+          else L("path chunks moved, not described: " .. tostring(okD and sPts or sMsg)) end
+        end
+      end
       for i = #rec.tObjs, 1, -1 do
         local p = rec.tObjs[i]
         if p.bClone then
@@ -952,7 +1190,34 @@ rawset(undo, "CommitPreview", function(pt, ...)
           tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a new part without a name") table.remove(rec.tObjs, i)
         end
       end
-      if #rec.tObjs > 1 then   -- together, so that one undo takes them all back there as here
+      -- The chunks and the parts of one selection go in one message: the other games make one change of both, which
+      -- is refused whole or made whole, and one undo takes back both there as here.
+      local bMixed = false
+      if sChunkMsg then
+        local t, bAll = {}, true
+        for _, p in ipairs(rec.tObjs) do
+          local id = p.obj:GetPlacementPartID()
+          if p.sKind ~= "PLACE" and not known(id) then bAll = false break end
+          local s = p.sKind == "PLACE" and "PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) or "MOVE|\3" .. tostring(id) .. "\4"
+          local nT = tTerAct[p.obj]
+          if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
+          t[#t + 1] = (s .. "|" .. xform(p.obj) .. partText(p) .. (nT ~= nil and ("|T" .. tostring(nT)) or "")):gsub("|", "\29")
+        end
+        if not bAll then L("path chunks moved with a part the others do not know: not described")
+        elseif bChunkStill then
+          -- nothing moved (a colour given to a selection): the parts go as ever, the paths are only looked at
+          rec.bChunksSent = true
+          fnAfterCommit = HD.printLater(sChunkPts)
+        else
+          rec.bChunksSent, bMixed = true, #t > 0
+          if bMixed then MPZ.sLastParts = table.concat(t, "\30") end   -- (tests read it)
+          out(sChunkMsg .. "|" .. table.concat(t, "\30"))
+          L("commit of path chunk(s) moved" .. (bMixed and (" with " .. #t .. " part(s)") or "") .. ", checked around " .. tostring(sChunkPts))
+          fnAfterCommit = HD.printLater(sChunkPts)
+        end
+      end
+      if bMixed then   -- (sent above)
+      elseif #rec.tObjs > 1 then   -- together, so that one undo takes them all back there as here
         local t = {}
         for _, p in ipairs(rec.tObjs) do
           local id = p.obj:GetPlacementPartID()
@@ -961,7 +1226,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
           if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
           t[#t + 1] = (s .. "|" .. xform(p.obj) .. partText(p) .. (nT ~= nil and ("|T" .. tostring(nT)) or "")):gsub("|", "\29")
         end
-        out("PARTS|" .. table.concat(t, "\30"))
+        MPZ.sLastParts = table.concat(t, "\30")   -- (tests read it)
+        out("PARTS|" .. MPZ.sLastParts)
       else for _, p in ipairs(rec.tObjs) do
         local id = p.obj:GetPlacementPartID()
         -- What the tool asked the ground to do under the part (flatten it or leave it: the player's "flatten terrain" option)
@@ -977,7 +1243,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local t, nMoved = {}, 0
         for _, c in ipairs(rec.tChunks) do if tDestroyed[c.comp] then t[#t + 1] = c.sPos else nMoved = nMoved + 1 end end
         if #t > 0 then out("DELCHUNK|" .. table.concat(t, ";")) end
-        if nMoved > 0 then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of " .. nMoved .. " path chunk(s)") end
+        if nMoved > 0 and not rec.bChunksSent then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of " .. nMoved .. " path chunk(s)") end
       end
       for _, sHit in ipairs(rec.tVolDel) do out("DELVOL|" .. sHit) end
       for _, o in ipairs(rec.tOutlines) do
@@ -1367,7 +1633,7 @@ local function commitVol(clh, tCheckpoint)
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
-  api.undo.Checkpoint(tCheckpoint or {})
+  if tCheckpoint ~= false then api.undo.Checkpoint(tCheckpoint or {}) end   -- (false: the next message is part of the same step)
   return true
 end
 -- A hierarchy for a path, set up as the game's path tools set theirs (VolumeEditHelper.BeginPreview): the ground may be
@@ -1449,6 +1715,74 @@ H.DELCHUNK = function(a)
   local ok, why = commitVol(clh, {})
   return (ok and "OK" or "REFUSED") .. "|DELCHUNK|" .. #ids .. "|" .. tostring(why)
 end
+-- CHUNKS|place of each chunk;...|copy|movement (10 fields)|terrain action|"+" when parts of the same selection follow:
+-- path chunks moved or copied with a selection. This game finds its own chunks at the same places, gives them to a composite
+-- of its own, which stands at the origin, and gives that composite the movement.
+H.CHUNKS = function(a)
+  if not a[13] then return "REFUSED|CHUNKS|not understood" end
+  if not HD.rigid(a, 4) then return "REFUSED|CHUNKS|movement" end
+  local nAct
+  if a[14] and a[14] ~= "" then
+    nAct = math.tointeger(tonumber(a[14]))
+    if not nAct or nAct < 0 or nAct > 32 then return "REFUSED|CHUNKS|terrain action" end
+  end
+  local ids, seen, n = {}, {}, 0
+  for sPos in tostring(a[2]):gmatch("[^;]+") do
+    n = n + 1
+    if n > 300 then return "REFUSED|CHUNKS|too many" end
+    local id, d = chunkAt(HD.pt(sPos))
+    if not id or d > 0.3 then return "REFUSED|CHUNKS|no chunk at " .. sPos:sub(1, 40) .. " (nearest " .. tostring(d) .. ")" end
+    if not seen[id] then seen[id] = true ids[#ids + 1] = id end
+  end
+  if #ids == 0 then return "REFUSED|CHUNKS|nothing" end
+  -- the parts of the same selection (as in PARTS): all of them known here, or nothing is done
+  local tP, tMap = {}, {}
+  if a[15] and a[15] ~= "" then
+    for sItem in (a[15] .. "\30"):gmatch("(.-)\30") do
+      local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
+      if b[1] == "PLACE" and #b >= 13 and partName(b[3]) then tP[#tP + 1] = { a = b, n = 4 }
+      elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) then tP[#tP + 1] = { a = b, n = 3 }
+      else return "REFUSED|CHUNKS|a part of the selection is unknown here" end
+      if #tP > 2000 then return "REFUSED|CHUNKS|too many parts" end
+    end
+  end
+  acquire()   -- (the tool this player holds is put aside before anything is built)
+  -- (the hierarchy of the tool that moves a selection: SingleFeatureUndoablePlacementModeBase.PreviewMove)
+  local clh = newHier()
+  clh:SetPerformTerrainModificationsModifyVolumes(false)
+  pcall(function() tGtPrev.SetTerrainEditOpCollisionFlags(gt, clh:GetTerrainEditOperation(), true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false) end)
+  if #tP > 0 then
+    local tok = api.entity.CreateRequestCompletionToken()
+    for _, x in ipairs(tP) do
+      if x.n == 4 then x.c = clh:CreateNewPart(x.a[3], tok) else x.c = clh:EditExistingPart(tonumber(x.a[2]), 0, tok) end
+    end
+    wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+    local vPos
+    for _, x in ipairs(tP) do
+      local obj = clh:StartEditingPart_Scenery(x.c)
+      partGround(obj, x.a)
+      vPos = setXform(obj, x.a, x.n)
+      if x.a[x.n + 11] and MPZ.PartSet then MPZ.PartSet.Apply(obj, x.a[x.n + 10], x.a[x.n + 11]) end
+      if x.n == 4 then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
+    end
+    if vPos then clh:SetCashPos(vPos) end
+  end
+  local comp = clh:CreateCompositeObject({})
+  clh:BeginVolumeModificationsBlock()
+  for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, a[3] == "1", false) end
+  if nAct then volTerrain(comp, nAct) end
+  setXform(comp, a, 4)
+  clh:EndVolumeModificationsBlock()
+  local ok, why = commitVol(clh, #tP == 0 and {})
+  if not ok then return "REFUSED|CHUNKS|" .. #ids .. "|" .. tostring(why) end
+  if #tP == 0 then return "OK|CHUNKS|" .. #ids end
+  postOps(clh)
+  api.undo.Checkpoint({})
+  -- (answered as PARTS: the sender learns from it the numbers the new parts have here)
+  local r = {}
+  for i, m in ipairs(tMap) do if m[1] then idsOf(nFrom)[m[2]] = m[1] end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
+  return "OK|PARTS|" .. table.concat(r, ",")
+end
 -- DELVOL|x,y,z  point of the path the sender removed whole (right click with a path tool)
 H.DELVOL = function(a)
   local v = pv(a[2])
@@ -1481,8 +1815,193 @@ H.OUTLINE = function(a)
   local ok, why = commitVol(clh, {})
   return (ok and "OK" or "REFUSED") .. "|OUTLINE|" .. tostring(why)
 end
--- TERRAIN|collisionflags|function|args
 local function idle0() return not api.undo.IsBusy() and not api.undo.IsPreviewingChangeList() end
+do
+local tHandKinds, tHandVC = HD.tKinds, HD.tVC
+-- What the paths look like around a few points ("x,y,z;x,y,z"): on a grid of vertical rays around each, the height of the path
+-- that is hit and the name of its covering. Text: one item per ray, "." or "height!number of the name", then "#" and the names.
+-- a point another game wrote: three numbers a zoo can hold, or an error
+HD.pt = function(s)
+  local x, y, z = tostring(s):match("^([^,]+),([^,]+),([^,]+)$")
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  if not (x and y and z) or x ~= x or y ~= y or z ~= z or math.abs(x) > 1e5 or math.abs(y) > 1e5 or math.abs(z) > 1e5 then error("not a point: " .. tostring(s):sub(1, 40), 0) end
+  return Vector3:new(x, y, z)
+end
+-- what stands on a grid of 7 x 7 vertical rays around each point (14 points at most): the path (its height and its covering)
+-- and the ground under it, which a change of path may have flattened, filled or dug
+local function volSample(sPts)
+  local t, nPts = {}, 0
+  local vt = api.world.GetWorldAPIs().voxelterrain
+  for sP in tostring(sPts):gmatch("[^;]+") do
+    nPts = nPts + 1
+    if nPts > 14 then error("too many points", 0) end
+    local v = HD.pt(sP)
+    for i = -3, 3 do for j = -3, 3 do
+      local x, z = v:GetX() + i * 0.9 + 0.07, v:GetZ() + j * 0.9 + 0.07
+      local c = {}
+      local okR, nD, nV = pcall(tVolPrev.Raycast, vol, Vector3:new(x, v:GetY() + 6, z), Vector3:new(0, -1, 0))
+      if okR and nD and nV then
+        local okN, sN = pcall(function() return tostring(vol:GetVolumeOutlineRenderName(nV)) end)
+        c.y, c.s = v:GetY() + 6 - nD, okN and sN or "?"
+      end
+      local okG, id, d = pcall(function() return vt:RayCastAll(Vector3:new(x, v:GetY() + 200, z), Vector3:new(0, -1, 0), 1000) end)
+      if okG and id then c.g = v:GetY() + 200 - (tonumber(tostring(d)) or 0) end
+      t[#t + 1] = c
+    end end
+  end
+  return t
+end
+-- one item for each ray: "." or "<height of the path>!<number of its covering>", then "@<height of the ground>"
+HD.volPrint = function(sPts)
+  local t, r, tNo, tNames = volSample(sPts), {}, {}, {}
+  for i, x in ipairs(t) do
+    if x.y then
+      local sN = x.s:gsub("[|#, @]", "_")
+      if not tNo[sN] then tNames[#tNames + 1] = sN tNo[sN] = #tNames end
+      r[i] = string.format("%.2f!%d", x.y, tNo[sN])
+    else r[i] = "." end
+    if x.g then r[i] = r[i] .. string.format("@%.2f", x.g) end
+  end
+  return table.concat(r, " ") .. "#" .. table.concat(tNames, ",")
+end
+-- what to do after a commit whose result the others are to compare with theirs: a few frames later (the game has rebuilt
+-- its paths), the picture of this game goes to them. No picture, no certainty: the zoo is shared.
+HD.printLater = function(sPts)
+  return function()
+    MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      -- (a commit asked while an action of another player was being applied is really made when that action ends)
+      local n = 0
+      while (MPZ.Coop.bBusy or api.undo.IsBusy() or MPZ.bFrozen) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
+      for _ = 1, 4 do if api.task.YieldFrame() or bStop then return end end
+      -- (in the planet hub the zoo is in the background, and the ground that would be read is the hub's)
+      if MPZ.bFrozen then uncovered("a path changed just before this player left for the hub") return end
+      local okV, sV = pcall(HD.volPrint, sPts)
+      if okV then out("HPRINT|" .. sPts .. "|" .. sV)
+      else L("paths not described: " .. tostring(sV)) uncovered("a path this game could not describe to the others") end
+    end)
+  end
+end
+-- the points around which a change of handles is checked: where the ray hit and where that went, or along the brush
+HD.handPts = function(sDesc, sX)
+  local sKind, sRest = sDesc:match("^([FB])%d+%^(.*)$")
+  local t = {}
+  if sKind == "F" then
+    local sHit = sRest:match("^[^~]*~[^~]*~[^~]*~[^~]*~([^~]+)$")
+    if not sHit or sHit == "z" then return nil end
+    t[1] = sHit
+    local x, y, z = sX:match("^([^|]+)|([^|]+)|([^|]+)")
+    local v, d = HD.pt(sHit), Vector3:new(tonumber(x), tonumber(y), tonumber(z))   -- (the composite starts at the origin: its place is how far it went)
+    if d:Length() > 0.5 then t[2] = v3(v + d) end
+  else
+    local all = {}
+    for sCall in sRest:gmatch("[^%^]+") do all[#all + 1] = sCall:match("^[^~]*~[^~]*~([^~]+)~") end
+    local nStep = math.max(1, (#all - 1) // 5)
+    for i = 1, #all, nStep do if #t < 6 then t[#t + 1] = all[i] end end
+  end
+  return #t > 0 and table.concat(t, ";") or nil
+end
+MPZ.Coop.VolPrint, MPZ.Coop.HandPts = HD.volPrint, HD.handPts
+local function handlesDo(a, sKind, nWant, sRest)
+  local tSel, n = {}, 0
+  local function int(s, lo, hi) local x = math.tointeger(tonumber(s)) return x and x >= lo and x <= hi and x or nil end
+  if sKind == "F" then
+    local sT, sF, sS, sD = sRest:match("^([^~]*)~([^~]*)~([^~]*)~([^~]*)~")
+    local nType, nFlags = int(sT, 0, 64), int(sF, 0, 15)
+    if not nType or not nFlags or not tHandKinds[nType] then return "REFUSED|HANDLES|not a kind this game redoes" end
+    local vS, vD = HD.pt(sS), HD.pt(sD)   -- (read before anything is locked: a text that is no point stops here)
+    if vD:Length() < 0.001 then return "REFUSED|HANDLES|a ray without a direction" end
+    local shape = vol:CreateDrawingShape()
+    local dr = vol:AllocDrawingID(shape)
+    vol:LockUpdateDrawing(shape) vol:EraseDrawing(shape, dr) vol:BeginDrawing(shape, dr)
+    local okF, tH = pcall(tVolPrev.FindAndDrawControlHandles, vol, nType, nFlags, vS, vD, shape)
+    vol:EndDrawing(shape, dr) vol:UnlockUpdateDrawing(shape)
+    vol:EraseDrawing(shape, dr) vol:DestroyDrawingShape(shape)
+    if not okF then error(tH, 0) end
+    for _, h in pairs(type(tH) == "table" and tH or {}) do tSel[h] = true end
+  else
+    local k = 0
+    for sCall in sRest:gmatch("[^%^]+") do
+      local sT, sF, sP, sR, sH = sCall:match("^([^~]*)~([^~]*)~([^~]*)~([^~]*)~([^~]*)$")
+      local nType, nFlags, nR, nH = int(sT, 0, 64), int(sF, 0, 15), tonumber(sR), tonumber(sH)
+      k = k + 1
+      if not nType or not nFlags or not tHandKinds[nType] or not nR or not nH or nR < 0 or nR > 64 or nH < 0 or nH > 64 or k > 120 then return "REFUSED|HANDLES|not a kind this game redoes" end
+      tVolPrev.AppendBrushHandles(vol, nType, nFlags, HD.pt(sP), nR, nH, tSel)
+    end
+  end
+  for _ in pairs(tSel) do n = n + 1 end
+  if n ~= nWant or n == 0 then return "REFUSED|HANDLES|" .. n .. " handle(s) here, " .. tostring(nWant) .. " there" end
+  local clh = volHier()
+  local comp = clh:CreateCompositeObject({})
+  tVolPrev.CreateMoveObjectsForControlHandles(vol, comp, clh, tSel)
+  volTerrain(comp, a[14])
+  local sX = table.concat(a, "|", 4, 13)
+  if xform(comp) ~= sX then
+    setXform(comp, a, 4)
+    volTerrain(comp, a[14])
+  end
+  clh:EndVolumeModificationsBlock()
+  local ok, why = commitVol(clh, {})
+  return (ok and "OK" or "REFUSED") .. "|HANDLES|" .. tostring(why)
+end
+-- HANDLES|F<n>^type~flags~ray start~ray direction~hit, or B<n>^type~flags~place~radius~height^...|settings|transform of the
+-- composite (10 fields)|terrain action: a path that exists, changed with one of the path editing tools
+H.HANDLES = function(a)
+  local sKind, sN, sRest = tostring(a[2]):match("^([FB])(%d+)%^(.*)$")
+  if not sKind or not a[14] then return "REFUSED|HANDLES|not understood" end
+  -- (what the ground is asked to do, and the movement: numbers the game's tools can give)
+  local nAct = a[14] == "nil" and 0 or math.tointeger(tonumber(a[14]))
+  if not nAct or nAct < 0 or nAct > 32 then return "REFUSED|HANDLES|terrain action" end
+  if not HD.rigid(a, 4, true) then return "REFUSED|HANDLES|movement" end
+  acquire() wait(idle0)
+  -- the sender's settings for this change (yes or no, or a number a slider of the tool can give); each one is given back
+  -- afterwards unless the player here changed it meanwhile. One that cannot be set: the change is not made here.
+  local tBack, sBad = {}, nil
+  for k, sV in tostring(a[3]):gmatch("([%a]+)=([^;]*)") do
+    for _, kOk in ipairs(tHandVC) do if k == kOk and not sBad then
+      local okS, err = pcall(function()
+        if not sV:match("^b[01]$") and not sV:match("^[ni]%-?%d[%d%.]*$") and not sV:match("^[ni]%-?%d[%d%.]*e[%+%-]?%d+$") then error("value", 0) end
+        local new, old = dec(sV), vol["GetVC" .. k](vol)
+        if type(new) ~= type(old) or (type(new) == "number" and (new ~= new or math.abs(new) > 1000)) then error("value", 0) end
+        if new ~= old then vol["SetVC" .. k](vol, new) tBack[k] = { old = old, new = new } end
+      end)
+      if not okS then sBad = k .. ": " .. tostring(err) end
+    end end
+  end
+  local ok, r = true, nil
+  if not sBad then ok, r = pcall(handlesDo, a, sKind, tonumber(sN), sRest) end
+  for k, x in pairs(tBack) do pcall(function() if vol["GetVC" .. k](vol) == x.new then vol["SetVC" .. k](vol, x.old) end end) end
+  if sBad then return "REFUSED|HANDLES|setting " .. sBad:sub(1, 60) end
+  if not ok then error(r, 0) end
+  return r
+end
+-- HPRINT|points|what the sender's paths look like around them, once its change was made: compared with this game's
+H.HPRINT = function(a)
+  local sItems, sNames = tostring(a[3]):match("^(.-)#(.*)$")
+  if not sItems or #tostring(a[2]) > 1000 then return "REFUSED|HPRINT|not understood" end
+  -- (the tool this player holds is put aside first, as for every action: waiting for it to end would stop everything behind)
+  acquire() wait(idle0)
+  for _ = 1, 4 do coroutine.yield() end
+  local tNames = {} for s in sNames:gmatch("[^,]+") do tNames[#tNames + 1] = s end
+  local mine, i, nBad, nAll = volSample(a[2]), 0, 0, 0
+  for sItem in sItems:gmatch("%S+") do
+    i = i + 1
+    local m = mine[i] or {}
+    local sP, sG = sItem:match("^([^@]*)@?(.*)$")
+    local sY, sNo = sP:match("^([^!]+)!(%d+)$")
+    nAll = nAll + 1
+    local bBad
+    if sP == "." then bBad = m.y ~= nil
+    else bBad = not m.y or not sY or math.abs(m.y - (tonumber(sY) or 1e9)) > 0.15 or (m.s:gsub("[|#, @]", "_")) ~= tNames[tonumber(sNo)] end
+    if not bBad and sG ~= "" and m.g and math.abs(m.g - (tonumber(sG) or 1e9)) > 0.25 then bBad = true end
+    if bBad then nBad = nBad + 1 end
+  end
+  if i ~= #mine then return "REFUSED|HPRINT|" .. i .. " points there, " .. #mine .. " here" end
+  -- (a ray that falls on the very edge of a path may hit in one game and miss in the other)
+  if nBad > math.max(2, nAll // 25) then return "REFUSED|HPRINT|" .. nBad .. " of " .. nAll .. " points differ" end
+  return "OK|HPRINT|" .. nBad .. " of " .. nAll
+end
+end
+-- TERRAIN|collisionflags|function|args
 -- the lake of this game whose filling point is the one another game gives
 local function lakeNear(s)
   if not s or s == "?" then return nil end
@@ -1925,7 +2444,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
@@ -1974,10 +2493,18 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local co, coFrom, coA
   local bAsked = false
   local sAnim, kAnim   -- the newest animal positions that arrived: the older ones are out of date
+  -- The host's clock arrives every second, and it is compared with this game's clock at the moment it is READ. Behind a row
+  -- of actions still to apply (a brush stroke of the terrain tool is dozens of edits, each one several frames), it was read
+  -- seconds after it was sent: the guest believed it was ahead, nearly stopped its simulation, then ran at up to four times
+  -- the speed to catch up (seen by hand, 24/12/2026). A clock sets the speed only when it is read as it arrives: nothing was
+  -- waiting at the reading before it, and no action of several frames ran since. One that waited still brings the money and
+  -- the weather, and puts the simulation back to its ordinary speed until a clock read in time says more (simsync.lua).
+  local bFresh = false
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
     if MPZ.nTicks % 60 == 0 then lateFlush() end
+    if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
     -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
     -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
     for _ = 1, 60 do
@@ -1991,7 +2518,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if bLink then MPZ.Link.Seen(n) end
           if n >= 0 then s = readFrame(n) k = N.from() end
           if s and s:sub(1, 5) == "ANIM|" and not tLinkCmd.ANIM then sAnim, kAnim = s, k s = false   -- applied once nothing else waits
+          elseif s and s:sub(1, 4) == "SIM|" and not bFresh and not MPZ.bSimInOrder and MPZ.SimSync then   -- (bSimInOrder: tests only, as before)
+            MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1
           elseif not s and sAnim then s, k = sAnim, kAnim sAnim = nil end
+          if n < 0 then bFresh = true end
         end
         bGot = s ~= nil
         if s and tLinkCmd[s:match("^[^|]*")] then
@@ -2021,6 +2551,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             end
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
+            if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
@@ -2089,6 +2621,7 @@ MPZ.Coop.Uninstall = function()
   rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "Checkpoint", prevCheckpoint)
   if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
+  for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
   MPZ.bCoop = nil
 end
 MPZ.Coop.tInject = tInject

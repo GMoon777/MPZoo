@@ -69,6 +69,12 @@ TESTS = {
     'stamp2':    T(['stamp_test.py', '2', '100', '-420'], 'session', 8, what='terrain stamps of the guest: a shape and a relief, undo, redo'),
     'fac1':      T(['fac_test.py', '1', '330', '-250'], 'session', 8, what='a building placed by the host on a slope, flatten option on then off: the ground the same in both games, undo, redo'),
     'fac2':      T(['fac_test.py', '2', '100', '-290'], 'session', 8, what='the same building placed by the guest'),
+    'hand1':     T(['hand_test.py', '1', '180', '-330'], 'session', 12, what='a path of the host changed with the path editing tools: edge moved, cut, extended, erased; undo, redo; the safety net'),
+    'hand2':     T(['hand_test.py', '2', '180', '-375'], 'session', 12, what='the same changes made by the guest'),
+    'mmove1':    T(['mmove_test.py', '1', '120', '-330'], 'session', 12, what='path chunks of the host moved, turned, copied with a selection, alone and with plants; undo, redo'),
+    'mmove2':    T(['mmove_test.py', '2', '120', '-375'], 'session', 12, what='the same selection moved by the guest'),
+    'lag1':      T(['lag_test.py', '1', '250', '-330'], 'session', 8, what='a long brush stroke of the host: how far behind the guest is, what its simulation does meanwhile'),
+    'lag2':      T(['lag_test.py', '2', '250', '-330'], 'session', 8, what='a long brush stroke of the guest: how far behind the host is'),
     'bp2a':      T(['bp2_test.py', '1', 'HAB_Afri_SemiAqua_M', '-420', '-420'], 'session', 8, what='a habitat blueprint with water placed by the host: ground, water, undo, no load'),
     'bp2b':      T(['bp2_test.py', '2', 'HAB_Cust_Afri_Hoofstock', '-420', '-250'], 'session', 8, what='a habitat blueprint that digs placed by the guest: ground, water, undo, no load'),
     'ids2':      T(['ids2_test.py'], 'session', 15, what='parts moved and removed after a synchronisation of a changed zoo'),
@@ -98,8 +104,9 @@ TESTS = {
 SUITES = {
     'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam'],
+    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2'],
+    'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
 }
