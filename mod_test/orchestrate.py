@@ -299,7 +299,8 @@ def go(st, G=None, tests=TESTS):
                 if c: ok, detail = False, detail + '; crash on PC ' + ', '.join(sorted({str(pc) for pc, _ in c}))
                 if not ok and t['needs'] != 'own': G.keep_logs(st['folder'], name)
             if t['needs'] == 'own': G.close(); G.restore()
-            before = t['needs'] if ok else None
+            # (the plant tests leave a plant in a player's hand: chained after one, parts2 failed and a game stopped, 24/12/2026)
+            before = t['needs'] if ok and not name.startswith('plant') else None
             st['results'][name] = dict(ok=bool(ok), detail=detail, fails=fails, minutes=(time.time() - t0) / 60); save(st)
             say('%s: %s (%s)' % (name, 'PASSED' if ok else 'FAILED', detail))
             if not ok and st['stop_on_fail']: break
