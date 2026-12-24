@@ -654,12 +654,55 @@ do
       end)
     end
   end
-  -- a lake cut in two or joined to another by a brush: the game rebuilds its lakes in several steps no message describes
+  -- A lake cut in two where it is pinched, or joined to its neighbour (the marks of the terrain tool:
+  -- TerrainEditMode.AsyncCloseLakePinchPoint / AsyncOpenLakeJoin): the game takes the lakes away, digs or closes, and makes
+  -- the new lakes, in one change. What it was asked is remembered with the lakes named by where they are filled; the commit
+  -- sends it (LAKEOP) when it is exactly that, and the whole zoo otherwise, as before.
+  HD.tLakeCl, HD.tLakePrev = setmetatable({}, { __mode = "k" }), {}
+  for _, k in ipairs({ "CreateLakeSplitHighLevelChangeList", "CreateLakeJoinHighLevelChangeList", "CreateLakeRemoveHighLevelChangeList" }) do
+    local okF, prevK = pcall(function() return gt[k] end)
+    if okF and type(prevK) == "function" then
+      HD.tLakePrev[k] = prevK
+      rawset(gt, k, function(self, ...)
+        local r = table.pack(prevK(self, ...))
+        local cl, n1, n2 = r[1], ...
+        if cl ~= nil and not bRemote then
+          pcall(function()
+            if k == "CreateLakeRemoveHighLevelChangeList" then
+              -- (the lakes taken away first: one, or a list; the commit asks that they are those cut or joined, no other)
+              local t = {}
+              for _, id in pairs(type(n1) == "table" and n1 or { n1 }) do t[#t + 1] = lakeAt(id) end
+              table.sort(t)
+              HD.tLakeCl[cl] = "R|" .. table.concat(t, ";")
+            else
+              HD.tLakeCl[cl] = (k == "CreateLakeSplitHighLevelChangeList" and "S" or "J") .. "|" .. lakeAt(n1) .. "|" .. (n2 ~= nil and lakeAt(n2) or "")
+            end
+          end)
+        end
+        return table.unpack(r, 1, r.n)
+      end)
+    end
+  end
   for _, k in ipairs({ "AddLakeGenericOperationToInitialCompositeOperation", "AddLakeGenericOperationToLastCompositeOperation" }) do
     local okF, prevK = pcall(function() return gt[k] end)
     if okF and type(prevK) == "function" then
       tGtPrev[k] = prevK
-      rawset(gt, k, function(...) if not bRemote then sUncoveredLake = "a lake cut in two or joined to another" end return prevK(...) end)
+      rawset(gt, k, function(self, ...)
+        if not bRemote then
+          sUncoveredLake = "a lake cut in two or joined to another"
+          local h, cl = ...
+          local rec = h ~= nil and tHier[h]
+          if rec then
+            -- (what the tool does, and nothing else, is sent: the lakes taken away first, the cut or the join last, once each)
+            local sCl = cl ~= nil and HD.tLakeCl[cl] or "?"
+            rec.nLakeGen = (rec.nLakeGen or 0) + 1
+            if k == "AddLakeGenericOperationToInitialCompositeOperation" and sCl:sub(1, 2) == "R|" and not rec.sLakeRem then rec.sLakeRem = sCl:sub(3)
+            elseif k == "AddLakeGenericOperationToLastCompositeOperation" and (sCl:sub(1, 2) == "S|" or sCl:sub(1, 2) == "J|") and not rec.sLakeOp then rec.sLakeOp = sCl
+            else rec.bLakeOdd = true end
+          end
+        end
+        return prevK(self, ...)
+      end)
     end
   end
 end
@@ -1101,6 +1144,18 @@ rawset(undo, "CommitPreview", function(pt, ...)
       if not rec then L(tPost[pt] and "commit of what the game adds after a placement (the other games make their own)" or "commit of unknown change list") return end
       -- (a brush that shapes and paints in one edit: the others make one edit of it too, "+" says that more follows)
       -- (nothing of an edit the others cannot make as it was made: the whole zoo goes instead, see sWhy below)
+      -- (bTerOpen: a brush stroke whose step for undo is not marked yet would make one step with the cut here, two in the
+      -- other games: the zoo goes instead)
+      if rec.sLakeOp and #rec.tTerOps == 1 and not rec.sTerBad and not fnAfterCommit and not bTerOpen and not rec.sLakeOp:find("?", 1, true)
+        and rec.nLakeGen == 2 and not rec.bLakeOdd and HD.lakeRemOk(rec.sLakeOp, rec.sLakeRem)
+        and (rec.tTerOps[1]:find("^AddCloseLakePinchPointToChangeList|") or rec.tTerOps[1]:find("^AddOpenLakeJoinToChangeList|")) then
+        sUncoveredLake = nil
+        MPZ.sLastLakeOp = "LAKEOP|" .. tostring(rec.sTerFlags) .. "|" .. rec.sLakeOp .. "|" .. rec.tTerOps[1]   -- (tests read it)
+        out(MPZ.sLastLakeOp)
+        L("commit of a lake cut or joined: " .. rec.sLakeOp)
+        fnAfterCommit = HD.lakesLater()
+        return
+      end
       if #rec.tTerOps > 0 and (sUncoveredLake or rec.sTerBad) then sUncoveredLake = sUncoveredLake or rec.sTerBad return end
       for i, op in ipairs(rec.tTerOps) do out("TERRAIN|" .. tostring(rec.sTerFlags) .. "|" .. op .. (i < #rec.tTerOps and "|+" or "|")) end
       if #rec.tTerOps > 0 then bTerOpen = true end
@@ -1866,6 +1921,42 @@ HD.volPrint = function(sPts)
 end
 -- what to do after a commit whose result the others are to compare with theirs: a few frames later (the game has rebuilt
 -- its paths), the picture of this game goes to them. No picture, no certainty: the zoo is shared.
+-- The lakes of this game: where each is filled from and its level, sorted. Sent a few frames after a lake was cut or
+-- joined: a game whose lakes came out otherwise says so, and the zoo is shared.
+HD.lakes = function()
+  local r = {}
+  for _, id in pairs(gt:GetAllLakes() or {}) do
+    local v = gt:GetLakeFillPoint(id)
+    local okL, nL = pcall(gt.GetLakeSurfaceLevel, gt, id)
+    local function d(x) return math.floor(x * 10 + 0.5) / 10 end   -- (never "-0.0")
+    r[#r + 1] = string.format("%.1f,%.1f,%.1f,%.1f", d(v:GetX()), d(v:GetY()), d(v:GetZ()), d(okL and tonumber(nL) or 0))
+    if #r > 400 then error("more than 400 lakes") end
+  end
+  table.sort(r)
+  return table.concat(r, ";")
+end
+-- the lakes taken away first are those cut or joined ("S|a|" with "a", "J|a|b" with "a;b" sorted)
+HD.lakeRemOk = function(sOp, sRem)
+  local sK, s1, s2 = tostring(sOp):match("^(%a)|([^|]*)|([^|]*)$")
+  if not sK or not sRem then return false end
+  if sK == "S" then return s2 == "" and sRem == s1 end
+  local t = { s1, s2 }
+  table.sort(t)
+  return sRem == t[1] .. ";" .. t[2]
+end
+HD.lakesLater = function()
+  return function()
+    MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      local n = 0
+      while (MPZ.Coop.bBusy or api.undo.IsBusy() or MPZ.bFrozen) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
+      for _ = 1, 4 do if api.task.YieldFrame() or bStop then return end end
+      if MPZ.bFrozen then uncovered("a lake changed just before this player left for the hub") return end
+      local okV, sV = pcall(HD.lakes)
+      if okV then out("LPRINT|" .. sV)
+      else L("lakes not described: " .. tostring(sV)) uncovered("lakes this game could not describe to the others") end
+    end)
+  end
+end
 HD.printLater = function(sPts)
   return function()
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -2186,6 +2277,98 @@ H.STAMP = function(a)
   end
   return r
 end
+-- LAKEOP|flags of the edit|S or J|where the lake is filled|where the other is|brush|its arguments|...
+-- (a lake is named by where it is filled: within a metre here, or nothing is done)
+HD.lakeExact = function(s)
+  if not s or s == "" or s == "?" then return nil end
+  local v = HD.pt(s)
+  local best, nBest
+  for _, id in pairs(gt:GetAllLakes() or {}) do
+    local ok, q = pcall(gt.GetLakeFillPoint, gt, id)
+    if ok and q then
+      local d = (q:GetX() - v:GetX()) ^ 2 + (q:GetY() - v:GetY()) ^ 2 + (q:GetZ() - v:GetZ()) ^ 2
+      if not nBest or d < nBest then best, nBest = id, d end
+    end
+  end
+  return nBest and nBest < 1 and best or nil
+end
+H.LAKEOP = function(a)
+  local bSplit, sName = a[3] == "S", a[6]
+  if not ((bSplit and sName == "AddCloseLakePinchPointToChangeList") or (a[3] == "J" and sName == "AddOpenLakeJoinToChangeList")) then return "REFUSED|LAKEOP|not understood" end
+  local fnOp = HD.tLakePrev[bSplit and "CreateLakeSplitHighLevelChangeList" or "CreateLakeJoinHighLevelChangeList"]
+  local fnFirst, fnLast = tGtPrev.AddLakeGenericOperationToInitialCompositeOperation, tGtPrev.AddLakeGenericOperationToLastCompositeOperation
+  if not fnOp or not fnFirst or not fnLast or not tGtPrev[sName] or a[8] ~= "h" then return "REFUSED|LAKEOP|not in this game" end
+  -- (points and flags only: nothing else is made from this message)
+  if tostring(a[7]):find("[^v%d%.,~%-e+]") or tostring(a[2]):find("[^binz%d~%-l%.e+]") then return "REFUSED|LAKEOP|arguments" end
+  local p, np = decList(tostring(a[7]))
+  if np ~= (bSplit and 1 or 2) then return "REFUSED|LAKEOP|arguments" end
+  for i = 1, np do
+    if type(p[i]) ~= "vector3" then return "REFUSED|LAKEOP|arguments" end
+    for _, x in ipairs({ p[i]:GetX(), p[i]:GetY(), p[i]:GetZ() }) do if x ~= x or math.abs(x) > 1e5 then return "REFUSED|LAKEOP|arguments" end end
+  end
+  local f, nf
+  if a[2] ~= "" and a[2] ~= "nil" then
+    f, nf = decList(a[2])
+    if nf > 12 then return "REFUSED|LAKEOP|flags" end
+    for i = 1, nf do if type(f[i]) ~= "boolean" and type(f[i]) ~= "number" then return "REFUSED|LAKEOP|flags" end end
+  end
+  acquire() wait(idle0) strokeEnd()
+  local st = {}
+  local okD, r = pcall(HD.lakeOpDo, a, st, bSplit, fnOp, fnFirst, fnLast, sName, p, np, f, nf)
+  if not okD then   -- nothing is left open: a preview that stays would stop everything that comes after
+    if st.pt then pcall(function() local wt = tUndoPrev.CancelPreview(st.pt) wait(function() return api.undo.IsOperationComplete(wt) end) end) end
+    error(r, 0)
+  end
+  return r
+end
+HD.lakeOpDo = function(a, st, bSplit, fnOp, fnFirst, fnLast, sName, p, np, f, nf)
+  -- (looked for once nothing else is being made here)
+  local n1 = HD.lakeExact(a[4])
+  local n2 = not bSplit and HD.lakeExact(a[5]) or nil
+  if not n1 or (not bSplit and (not n2 or n2 == n1)) then return "REFUSED|LAKEOP|no lake at " .. tostring(a[4]):sub(1, 40) .. (bSplit and "" or (" or " .. tostring(a[5]):sub(1, 40))) end
+  local rem = gt:CreateLakeRemoveHighLevelChangeList(bSplit and n1 or { n1, n2 })
+  local op
+  if bSplit then op = fnOp(gt, n1) else op = fnOp(gt, n1, n2) end
+  if rem == nil or op == nil then return "REFUSED|LAKEOP|no change list" end
+  local h = prevCreateTer(ed)
+  local teo = h:GetTerrainEditOperation()
+  gt:SetTerrainEditOpGridRenderingEnabled(teo, false)
+  if f then tGtPrev.SetTerrainEditOpCollisionFlags(gt, teo, table.unpack(f, 1, nf)) end
+  fnFirst(gt, h, rem)
+  tGtPrev[sName](gt, h, table.unpack(p, 1, np))
+  fnLast(gt, h, op)
+  local cl = h:GetFullUndoChangeList()
+  local wt, pt = prevPreview(cl)
+  local n = 0
+  while (wt == nil or pt == nil) and n < 600 do coroutine.yield() n = n + 1 wt, pt = prevPreview(cl) end
+  if pt == nil then return "REFUSED|LAKEOP|no preview" end
+  st.pt = pt
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  local b = api.undo.CanCommitPreview(pt)
+  n = 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+  if not b then
+    st.pt = nil
+    wt = api.undo.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return "REFUSED|LAKEOP|" .. tostring(b)
+  end
+  st.pt = nil
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  api.undo.Checkpoint({ sMode = "TerrainEditMode" })
+  return "OK|LAKEOP"
+end
+-- LPRINT|the lakes of the sender (HD.lakes)
+H.LPRINT = function(a)
+  if #tostring(a[2]) > 20000 then return "REFUSED|LPRINT|too long" end
+  acquire() wait(idle0)
+  for _ = 1, 4 do coroutine.yield() end
+  wait(idle0)
+  local sMine = HD.lakes()
+  if sMine == tostring(a[2] or "") then return "OK|LPRINT" end
+  return "REFUSED|LPRINT|the lakes are not the same here"
+end
 -- LAKE|add|arguments of PreviewLakeAddition|auto paint      LAKE|del|filling point of each lake;...
 -- LAKE|mod|what changes|filling point of each lake;...
 H.LAKE = function(a)
@@ -2444,7 +2627,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
@@ -2552,6 +2735,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
+            if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
@@ -2622,6 +2807,7 @@ MPZ.Coop.Uninstall = function()
   if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
+  for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end
   MPZ.bCoop = nil
 end
 MPZ.Coop.tInject = tInject

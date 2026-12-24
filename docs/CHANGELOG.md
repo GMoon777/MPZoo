@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.7 - lakes cut or joined without a reload
+
+- **New: joining two lakes, or cutting a lake in two, no longer reloads the zoo of the others.** These are the two marks the
+  terrain tool shows: between two lakes whose banks are within 4 m, and where a lake was narrowed with the brush that shrinks
+  it. The other games find the lakes by where they are filled, make the same change, then compare their list of lakes with
+  the sender's: any difference, or a refusal, sends the whole zoo as before. Tried on two PCs with a scripted player, from
+  the host and from the guest: the same lakes and the same ground after the join, after the brush that narrows the lake and
+  after the cut, each with undo and redo, and the zoo never sent again. Not tried: the mark clicked by hand in the game's own
+  tool; three players; a player who has the terrain tool open on that very lake when another cuts or joins it.
+- A cut or a join asked while a brush stroke is not finished yet still sends the whole zoo (the steps for undo would not be
+  the same in every game).
+
 ## 0.5.6 - paths edited or moved without a reload
 
 - **New: editing a path that exists no longer reloads the zoo of the others**, for four gestures of the path tools: an edge
