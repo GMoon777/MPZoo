@@ -14,40 +14,62 @@ MPZ.hPath = api.task.Spawn(function()
     local vStart, vEnd = Vector3:new(T.x0, ground(T.x0, T.z0), T.z0), Vector3:new(T.x1, ground(T.x1, T.z1), T.z1)
     local fl, d, o = D(a[4]), D(a[5]), a[6] ~= "nil" and D(a[6]) or nil
     while api.undo.IsPreviewingChangeList() do coroutine.yield() end
+    local function M(x) MPZ.log("PATH2 step: " .. x) end   -- (written before each call: a game that stops shows where)
+    M("hierarchy")
     local clh = ed:CreateUndoOperationsHierarchy()
     clh:BeginVolumeModificationsBlock()
     clh:SetPerformTerrainModificationsModifyVolumes(false)
     gt:SetTerrainEditOpCollisionFlags(clh:GetTerrainEditOperation(), true, false, false, true, true, gt.CheckLakesMode_Off, false)
     gt:SetTerrainEditOpGridRenderingEnabled(clh:GetTerrainEditOperation(), false)
+    M("spline")
     local mo = vol:CreateMoveObjectForVolumeSpline(clh, TransformQ.FromOrPos(Quaternion.Identity, vStart), fl[1], fl[2], fl[3], fl[4])
     clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
     vol:SetSplinePathData(mo, d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8])
     if o then vol:SetSplineBuildingOptions(mo, o[1], o[2], o[3], o[4], o[5], o[6]) end
+    -- (the tool tells the ground what to do when it makes the path, before its first preview: VolumeSplineMode, 24/12/2026 a game
+    -- stopped here once when the ground was first told after that preview)
+    M("path data set, terrain action " .. tostring(T.nAct))
+    ed:SetTerrainActionOnMoveObject(mo, T.nAct or vol:GetVCTerrainAction())
+    -- The end is put where the player would click before the preview starts, and nothing moves once it is shown. The tool
+    -- moves the end at every frame, from the game's own edit mode; done from a task as here, with a tunnel or a fill, the game
+    -- stopped in 8 tries of 18 while it worked out the ground of the preview, the mod's hooks removed or not (24/12/2026).
+    mo:SetTransform(mo:GetTransform():WithPos(vEnd), {})
+    ed:SetTerrainActionOnMoveObject(mo, T.nAct or vol:GetVCTerrainAction())
+    clh:SetCashPos(vEnd)
+    M("end of block")
     clh:EndVolumeModificationsBlock()
+    M("preview")
     local cl = clh:GetFullUndoChangeList()
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do coroutine.yield() wt, pt = api.undo.PreviewChangeList(cl) end
+    M("preview asked")
     while not api.undo.IsOperationComplete(wt) do coroutine.yield() end
-    -- as the tool does at every frame: the end follows the cursor, then the ground is told what to do
-    local bApprox
-    for _ = 1, 40 do
-      mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, vEnd), {})
-      ed:SetTerrainActionOnMoveObject(mo, T.nAct or vol:GetVCTerrainAction())
-      clh:SetCashPos(vEnd)
+    M("preview shown")
+    -- while the tool is held (VolumeEditHelper's fnUpdateCanCommit): the game is asked whether the path can be laid, and its
+    -- answer, once there, is given back to the hierarchy
+    local b
+    for i = 1, 40 do
+      b = api.undo.CanCommitPreview(pt)
+      if b ~= nil then clh:SetCanCommitResultModifyVolumes(b) end
       coroutine.yield()
-      bApprox = api.undo.CanCommitPreviewApprox(pt)
-      if bApprox ~= nil then clh:SetCanCommitResultModifyVolumes(bApprox) end
     end
+    -- the click (VolumeEditHelper.TryCommitPreview)
+    M("terrain modifications on")
+    clh:BeginVolumeModificationsBlock()
     clh:SetPerformTerrainModificationsModifyVolumes(true)
-    local b, n = api.undo.CanCommitPreview(pt), 0
-    while b ~= true and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+    clh:EndVolumeModificationsBlock()
+    local n = 0
+    b = api.undo.CanCommitPreview(pt)
+    while b == nil and n < 600 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
     if b ~= nil then clh:SetCanCommitResultModifyVolumes(b) end
     if b ~= true then
       local okR, r = pcall(function() local t = {} for k, v in pairs(api.undo.GetCommitFailReasons(pt)) do if v then t[#t + 1] = tostring(k) .. "=" .. tostring(v) end end return table.concat(t, ",") end)
+      clh:SetPerformTerrainModificationsModifyVolumes(false)
       wt = api.undo.CancelPreview(pt)
       while not api.undo.IsOperationComplete(wt) do coroutine.yield() end
-      S("REFUSED approx=" .. tostring(bApprox) .. " can=" .. tostring(b) .. " why=" .. tostring(r):sub(1, 160)) return
+      S("REFUSED can=" .. tostring(b) .. " why=" .. tostring(r):sub(1, 160)) return
     end
+    M("commit")
     wt = api.undo.CommitPreview(pt)
     while not api.undo.IsOperationComplete(wt) do coroutine.yield() end
     api.undo.Checkpoint({ sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })

@@ -40,6 +40,7 @@ class Fake:
             if not getattr(self, 'hold', False): self.send('RESYNC|DONE'); self.send('IDS|SAME')
         elif c == 'PLACE': self.next_id += 1; self.ids[int(a[1])] = self.next_id; self.send('OK|PLACE|%s|%d' % (a[1], self.next_id))
         elif c in ('MOVE', 'DELETE'): self.send('OK|%s|%s' % (c, a[1]))
+        elif c in ('TERRAIN', 'CKPT', 'LAKE', 'STAMP'): self.send('OK|' + c)
         elif c in ('SIM', 'ANIM', 'RATING', 'DRIFT', 'IDMAP'): self.send('OK|' + c)
         elif c == 'OK' and a[1] == 'PLACE': self.host_id = int(a[3])
     def last(self, prefix):
@@ -95,6 +96,25 @@ same_parts('pose du PC 2 : pieces identiques')
 act(2, "sOp='DELETE'"); F.pump(8)
 check('suppression du PC 2 : relayee au troisieme joueur', (F.last('DELETE|') or '') != '', F.last('DELETE|'))
 same_parts('suppression du PC 2 : pieces identiques')
+# 4b. PC 2 shapes the ground, fills the hollow with water and places a terrain stamp: all of it goes on to the third player
+from water_test import ground
+def frun(var, script, table, sec=90):
+    """a fake player's script in the game of PC 2, the third player kept alive meanwhile"""
+    lua(2, "%s return dofile('%s%s')" % (table, D, script), 4)
+    r = ''
+    for _ in range(sec // 2):
+        F.pump(2); r = val(2, 'tostring(MPZ.%s)' % var)
+        if r != 'running': break
+    return r
+def fstroke(x, z, n): return frun('sStroke', 't_stroke.lua', "MPZ.tStroke={x=%s,y=%s,z=%s,n=%d,nStep=1.5,nRadius=7,nStrength=-0.7}" % (x, ground(2, x, z), z, n))
+r = fstroke(330, -420, 8); F.pump(6); print('     PC2: ' + r, flush=True)
+check('coup de pinceau du PC 2 : relaye au troisieme joueur', r == 'DONE 8' and (F.last('TERRAIN|') or '') != '', r[:40] + ' / ' + (F.last('TERRAIN|') or '')[:60])
+check('coup de pinceau du PC 2 : sa fin relayee au troisieme joueur', F.last('CKPT') is not None, str(F.last('CKPT')))
+for _ in range(2): fstroke(333, -420, 6); F.pump(3)
+r = frun('sWater', 't_water.lua', "MPZ.tWater={sDo='add',x=335,y=%s,z=-420}" % ground(2, 335, -420)); F.pump(8); print('     PC2: ' + r, flush=True)
+check('eau du PC 2 : relayee au troisieme joueur', r.startswith('DONE') and (F.last('LAKE|add') or '') != '', r[:40] + ' / ' + (F.last('LAKE|') or '')[:60])
+r = frun('sStamp', 't_stamp.lua', "MPZ.tStamp={sKind='shape',sId='cube',x=250,y=%s,z=-420}" % ground(2, 250, -420)); F.pump(8); print('     PC2: ' + r, flush=True)
+check('tampon du PC 2 : relaye au troisieme joueur', r == 'DONE' and (F.last('STAMP|') or '') != '', r[:40] + ' / ' + (F.last('STAMP|') or '')[:60])
 # 5. the host builds: both guests get it
 act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); F.pump(8)
 same_parts('pose de l\'hote : PC 2'); check('pose de l\'hote : troisieme joueur', 'FAC_Guest_Toilet' in (F.last('PLACE|') or ''))

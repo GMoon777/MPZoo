@@ -8,6 +8,31 @@
   other games set their edit up as the path tool does. The same is sent with paths drawn as shapes (not tried).
 - **Fixed: a white grid left over the ground of a blueprint placed by another player** (seen by hand). The preview grid of a
   terrain edit is turned off for everything the mod builds, as the game's tools do.
+- **New: the water tool no longer reloads the zoo of the others.** Filling a hollow with water, emptying a lake and changing
+  the colours of a lake from its panel are now sent to the other games, which do the same. Tried on two PCs, from the host
+  and from the guest: the same lakes after each; the colours undone; the emptying undone and redone. Not tried: the undo of
+  a filling, two players using the water tool at the same moment.
+- **New: terrain stamps no longer reload the zoo of the others** (shapes and reliefs; tried on two PCs both ways, the ground
+  the same at every point measured, with undo and redo).
+- **Fixed: a building placed on a slope with the "flatten terrain" option off left the ground slightly different in the other
+  games**, which flattened as if the option were on (tried on two PCs with a keeper hut: 3 of 123 points differed, by up to
+  0.54 m; none now, option on or off, from the host and from the guest, with undo and redo). What the scenery tool asks the
+  ground to do now goes with every part placed or moved. Not tried: several buildings placed at once (blueprints already said it).
+- **Fixed: painting the ground was not sent**, alone or with a brush that shapes and paints at once. The paint itself cannot
+  be read back by a script: what was checked is that the other game makes the same edits, not the colours. A terrain tool
+  opened before the mod started has loaded its paint where the mod could not see it: the zoo is sent again for its strokes
+  until the tool is opened again (read in the code, not tried).
+- **Fixed: one undo took more of a brush stroke away for its author than for the others.** The game marks a step for undo
+  now and then along a stroke and when the button is released; the others marked one after every small edit. They now mark
+  theirs when the author's game marks its own (tried: 8 edits and one step, one undo, one redo).
+- **Fixed: a brush used in or next to water** named the lake by a number that is not the same in every game; the lake is now
+  found by its place (tried with one of these brushes, in a lake, from each PC).
+- With three players, a brush stroke, a filling and a stamp of a guest are passed on by the host to the other guest (tried
+  with a scripted third player: the messages reach it; its ground cannot be looked at).
+- Read in the code, not tried: a lake cut in two or joined to another by a brush still goes by the whole zoo; the ground or
+  the water another game could not change is no longer kept silent, the zoo is sent again.
+- What the entries above say about before (water and stamps by the whole zoo, paint not sent, steps for undo) is read in
+  the mod's code, not measured; what is measured is the result now.
 - Fences built by another player are set up as the fence tool sets them up (preview mode, water kept aside while a fence
   cuts it): read in the game's scripts, no difference seen before.
 

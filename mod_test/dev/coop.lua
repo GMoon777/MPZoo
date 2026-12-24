@@ -23,7 +23,8 @@ local bRemote = false   -- true while a peer action is being applied (so it is n
 local weakK = { __mode = "k" }
 local tHier, tOwner = setmetatable({}, weakK), setmetatable({}, weakK)
 local tWant = { CreateNewPart = true, CloneExistingPart = true, EditExistingPart = true, DestroyExistingPart = true,
-  EditExistingParts = true, CloneExistingParts = true, DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true, StartEditingPart_Group = true }
+  EditExistingParts = true, CloneExistingParts = true, DestroyExistingParts = true, StartEditingPart_Scenery = true, StartEditingParts_Scenery = true, GetFullUndoChangeList = true, AddBlueprintToCompositeObject = true, GetOngoingPartEdit_Scenery = true, StartEditingPart_Group = true, GetTerrainEditOperation = true }
+local tOpOf = setmetatable({}, weakK)   -- terrain edit operation of a hierarchy -> its record (the paint brushes are given that)
 local sLastBlueprint
 local function started(rec, p, obj)   -- a part's edit object, for its place and its settings (partset.lua)
   p.obj = obj rec.tObjs[#rec.tObjs + 1] = p
@@ -32,6 +33,7 @@ local function started(rec, p, obj)   -- a part's edit object, for its place and
 end
 local function onCall(rec, name, a1, r1)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
+  elseif name == "GetTerrainEditOperation" then if r1 ~= nil then tOpOf[r1] = rec end
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
     rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1), nFrom = a1 }
@@ -114,6 +116,7 @@ C.chunk = function(self, comp, id, bClone)
 end
 C.destroyed = function(c) tDestroyed[c] = true end
 C.members = function(self, comp, tObjs)
+  if tHier[self] and not bRemote then tHier[self].comp = comp end   -- (the tool tells the group, not each part, what the ground is to do)
   if tHier[self] and not bRemote and MPZ.PartSet then MPZ.PartSet.Hook(comp) MPZ.PartSet.Joined(comp, tObjs) end
 end
 C.remVol = function(self, id)
@@ -145,6 +148,14 @@ local function patch(h)
     rawset(mt, "AddPartsToCompositeObject", function(self, comp, tObjs, ...)
       if C.members then local ok, err = pcall(C.members, self, comp, tObjs) if not ok then L("members record error " .. tostring(err)) end end
       return fAdd(self, comp, tObjs, ...)
+    end)
+  end
+  local fStamp = rawget(mt, "CreateTerrainShapeStamp")
+  if type(fStamp) == "function" then
+    rawset(mt, "CreateTerrainShapeStamp", function(self, ...)
+      local mo = fStamp(self, ...)
+      if C.stamp then pcall(C.stamp, self, mo, table.pack(...)) end
+      return mo
     end)
   end
   local fPost = rawget(mt, "CreateAdditionalPostOpChangelists")
@@ -189,19 +200,27 @@ rawset(ed, "CreateUndoOperationsHierarchy", function(self, ...)
   return h
 end)
 -- value <-> text for flat tables and scalars (no '|', ';', ',' or '=' expected in game identifiers)
+-- (kept across a restart of the session: the terrain tool loads its packages once, when it opens)
+MPZ.tCoopPkg = MPZ.tCoopPkg or setmetatable({}, weakK)
+local tPkg = MPZ.tCoopPkg   -- a package the terrain tool loaded (auto paint, 3D noise) -> how it was made
 local function enc(v)
+  if v ~= nil and tPkg[v] then return "p" .. tPkg[v] end
   local t = type(v)
   if t == "string" then return "s" .. v elseif t == "boolean" then return v and "b1" or "b0"
   elseif t == "number" then return (math.type(v) == "integer" and "i" or "n") .. f9(v) elseif t == "nil" then return "z"
   elseif t == "vector3" then return "v" .. f9(v:GetX()) .. "," .. f9(v:GetY()) .. "," .. f9(v:GetZ())
+  elseif t == "vector2" then return "w" .. f9(v:GetX()) .. "," .. f9(v:GetY())
   elseif t == "table" then
     local r = {} for k, x in pairs(v) do r[#r + 1] = tostring(k) .. "=" .. enc(x) end
     table.sort(r) return "t" .. table.concat(r, ";")
   end
   return "u" .. tostring(v)
 end
+local pkgFor
 local function dec(s)
   local c, r = s:sub(1, 1), s:sub(2)
+  if c == "p" then return pkgFor(r) end
+  if c == "w" then local x, y = r:match("([^,]+),([^,]+)") return require("Vector2"):new(tonumber(x), tonumber(y)) end
   if c == "s" then return r elseif c == "b" then return r == "1" elseif c == "i" then return math.tointeger(tonumber(r)) or tonumber(r)
   elseif c == "v" then local x, y, z = r:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z))
   elseif c == "n" then return tonumber(r) elseif c == "t" then
@@ -217,7 +236,8 @@ local tVolPrev = {}
 -- What a tool asks the ground to do under the object it holds (editors:SetTerrainActionOnMoveObject): flatten it, fill it up
 -- to a path, dig a tunnel for it. Kept for each object so that the other games ask the same: without it a path laid over a
 -- slope left the ground as it was in the other games.
-local tTerAct = setmetatable({}, weakK)
+MPZ.tCoopTerAct = MPZ.tCoopTerAct or setmetatable({}, weakK)
+local tTerAct = MPZ.tCoopTerAct   -- (kept across a restart of the session: an object may be in hand then)
 local prevSetTerAct = ed.SetTerrainActionOnMoveObject
 if type(prevSetTerAct) == "function" then
   rawset(ed, "SetTerrainActionOnMoveObject", function(self, mo, n, ...)
@@ -334,14 +354,40 @@ wrapVol("ClearSplineControlPoint", function(mo) local sp = tSpline[mo] if sp the
 local gt = api.world.GetWorldAPIs().gameterrain
 local tTer = setmetatable({}, weakK)      -- change list / preview token -> { sFlags, tOps }
 local tGtPrev, sLastTerFlags = {}, ""
+local sUncoveredLake
+local tLake = setmetatable({}, weakK)   -- change list / preview token of the water tool -> the message for the others
+-- A lake has a number of its own in each game: the others are told where it is (its filling point) and find theirs there.
+local nLastAssoc   -- the lake the terrain tool tied its edit to (SetTerrainEditOpAssociatedLake), since its last hierarchy
+local function lakeAt(id) local ok, s = pcall(function() return v3(gt:GetLakeFillPoint(id)) end) return ok and s or "?" end
+local tBrushSet = {}   -- the brushes: the only functions a TERRAIN message may name
 local function wrapTerrainAdd(name)
   local prev = gt[name]
   tGtPrev[name] = prev
+  tBrushSet[name] = true
+  -- (AddGradientConstrainedBrushToChangeList takes a lake first too, without saying so in its name)
+  local bLake = name:find("Lake", 1, true) ~= nil or name == "AddGradientConstrainedBrushToChangeList"
   rawset(gt, name, function(self, cl, ...)
     if not bRemote and cl ~= nil then
       local sArgs = encList(select("#", ...), ...)
-      local rec = tHier[cl] or tOwner[cl]
-      if rec then rec.sTerFlags = sLastTerFlags rec.tTerOps[#rec.tTerOps + 1] = name .. "|" .. sArgs .. "|" .. (tHier[cl] and "h" or "c")
+      -- the brushes that mind the water take a lake first, or a tracker of that lake then the lake
+      local sLake = ""
+      if bLake then
+        for i = 1, 2 do
+          local x = (select(i, ...))
+          if type(x) == "number" then sLake = i .. ":" .. lakeAt(x) .. ((i == 2 and (select(1, ...)) ~= nil) and ":T" or "") break end
+        end
+      end
+      local rec = tHier[cl] or tOwner[cl] or tOpOf[cl]
+      if not rec and tLake and tLake[cl] and name == "AddLakeRemoveToChangeList" then
+        tLake[cl] = tLake[cl] .. ";" .. lakeAt((...))
+      elseif rec then
+        rec.sTerFlags = sLastTerFlags
+        -- a package this session never saw being loaded (the tool was opened before the mod started): the others cannot load
+        -- it, and a brush given nothing in its place is not the same brush
+        for i = 1, select("#", ...) do
+          if enc((select(i, ...))):sub(1, 1) == "u" and not (i == 1 and sLake:sub(-2) == ":T") then rec.sTerBad = "a brush given something this session did not see being made (" .. name .. ", argument " .. i .. ")" end
+        end
+        rec.tTerOps[#rec.tTerOps + 1] = name .. "|" .. sArgs .. "|" .. (tHier[cl] and "h" or tOwner[cl] and "c" or "o") .. "|" .. sLake .. "|" .. (nLastAssoc ~= nil and lakeAt(nLastAssoc) or "")
       else L("terrain op on unknown list " .. name) end
     end
     return prev(self, cl, ...)
@@ -385,9 +431,154 @@ do
     return prev(self, op, ...)
   end)
 end
+do
+  local prev = gt.SetTerrainEditOpAssociatedLake
+  if type(prev) == "function" then
+    tGtPrev.SetTerrainEditOpAssociatedLake = prev
+    rawset(gt, "SetTerrainEditOpAssociatedLake", function(self, op, id, ...) if not bRemote then nLastAssoc = id end return prev(self, op, id, ...) end)
+  end
+  -- the packages the terrain tool loads and hands to its brushes: remembered by name, the other games load the same
+  for _, k in ipairs({ "CreateCompoundAutoPaintPackage", "CreateTriPlanarBrushPackage", "CreateHeightStampPackage" }) do
+    local okF, prevK = pcall(function() return gt[k] end)
+    if okF and type(prevK) == "function" then
+      tGtPrev[k] = prevK
+      rawset(gt, k, function(self, ...)
+        local p = prevK(self, ...)
+        if p ~= nil then
+          local t = { k } for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+          pcall(function() tPkg[p] = table.concat(t, "^") end)
+        end
+        return p
+      end)
+    end
+  end
+  -- a lake cut in two or joined to another by a brush: the game rebuilds its lakes in several steps no message describes
+  for _, k in ipairs({ "AddLakeGenericOperationToInitialCompositeOperation", "AddLakeGenericOperationToLastCompositeOperation" }) do
+    local okF, prevK = pcall(function() return gt[k] end)
+    if okF and type(prevK) == "function" then
+      tGtPrev[k] = prevK
+      rawset(gt, k, function(...) if not bRemote then sUncoveredLake = "a lake cut in two or joined to another" end return prevK(...) end)
+    end
+  end
+end
+-- Terrain stamps (TerrainShapeStampMode: a shape dug or raised; TerrainHeightStampMode: a relief from a picture): an object
+-- held like a piece of scenery, whose commit shapes the ground. Nothing described them: the whole zoo went to the others.
+local tStampOf = setmetatable({}, weakK)   -- the object of a stamp -> { mo, sKind, sPkg, sArgs }
+local prevStampShape
+C.stamp = function(h, mo, tArgs)
+  local rec = tHier[h]
+  if rec and mo ~= nil and not bRemote then
+    local st = { mo = mo, sKind = "shape", sPkg = "", sArgs = encList(tArgs.n, table.unpack(tArgs, 1, tArgs.n)) }
+    rec.tStamp = st
+    tStampOf[mo] = st
+  end
+end
+do
+  local sct = api.world.GetWorldAPIs().scenery_terrain
+  local okS, f = pcall(function() return sct.SetTerrainStampShape end)
+  if okS and type(f) == "function" then
+    prevStampShape = f
+    rawset(sct, "SetTerrainStampShape", function(self, mo, ...)
+      if not bRemote and mo ~= nil and tStampOf[mo] then tStampOf[mo].sArgs = encList(select("#", ...), ...) end
+      return f(self, mo, ...)
+    end)
+  end
+  local okC, fC = pcall(function() return gt.CreateMoveObjectHeightStamp end)
+  if okC and type(fC) == "function" then
+    tGtPrev.CreateMoveObjectHeightStamp = fC
+    rawset(gt, "CreateMoveObjectHeightStamp", function(self, hier, pkg, pvw, ...)
+      local mo = fC(self, hier, pkg, pvw, ...)
+      if not bRemote and mo ~= nil then
+        local rec = tHier[hier]
+        if rec and pkg ~= nil and tPkg[pkg] then
+          local st = { mo = mo, sKind = "height", sPkg = tPkg[pkg], sArgs = encList(select("#", ...), ...) }
+          rec.tStamp = st
+          tStampOf[mo] = st
+        end
+      end
+      return mo
+    end)
+  end
+  local okU, fU = pcall(function() return gt.UpdateMoveObjectHeightStamp end)
+  if okU and type(fU) == "function" then
+    tGtPrev.UpdateMoveObjectHeightStamp = fU
+    rawset(gt, "UpdateMoveObjectHeightStamp", function(self, mo, ...)
+      if not bRemote and mo ~= nil and tStampOf[mo] then tStampOf[mo].sArgs = encList(select("#", ...), ...) end
+      return fU(self, mo, ...)
+    end)
+  end
+end
+-- The water tool (TerrainEditMode, water): the game works a lake out from a point (PreviewLakeAddition), a change list is made
+-- from that (CreateLakeAddOperationFromLakePreview) and committed; to empty a lake the list is made from the lake. Seen
+-- 24/12/2026: nothing described either, the other games got them by the whole zoo being sent again.
+local sLakePv, bLakeRemote = nil, false
+local tLakeLater   -- a lake preview a local tool asked while the game's one was another player's
+do
+  for _, k in ipairs({ "PreviewLakeAddition", "CreateLakeAddOperationFromLakePreview", "CreateLakeRemoveOperation", "ResetPreviewLakeAddition" }) do
+    local okF, f = pcall(function() return gt[k] end)
+    if okF and type(f) == "function" then tGtPrev[k] = f end
+  end
+  if tGtPrev.PreviewLakeAddition and tGtPrev.CreateLakeAddOperationFromLakePreview and tGtPrev.CreateLakeRemoveOperation and tGtPrev.ResetPreviewLakeAddition then
+    rawset(gt, "PreviewLakeAddition", function(self, ...)
+      if not bRemote then
+        -- the one lake preview of the game is busy with a lake of another player: this one is asked when that one is over
+        if bLakeRemote then tLakeLater = table.pack(self, ...) return end
+        sLakePv = encList(select("#", ...), ...)
+      end
+      return tGtPrev.PreviewLakeAddition(self, ...)
+    end)
+    -- While that preview is another player's, the local tools are kept off it: they would cancel it (the terrain tool cancels
+    -- the lake preview at every frame when a brush is open and no button is held) or take it for their own.
+    for _, k in ipairs({ "CancelPreviewLakeAddition", "ResetPreviewLakeAddition" }) do
+      local okF, f = pcall(function() return gt[k] end)
+      if okF and type(f) == "function" then
+        tGtPrev[k] = f
+        rawset(gt, k, function(...) if not bRemote and bLakeRemote then tLakeLater = nil return end return f(...) end)
+      end
+    end
+    for _, k in ipairs({ "IsPreviewLakeAdditionDone", "IsPreviewLakeAdditionCommitableInTheory", "IsPreviewLakeAdditionCommitableInPractice" }) do
+      local okF, f = pcall(function() return gt[k] end)
+      if okF and type(f) == "function" then
+        tGtPrev[k] = f
+        rawset(gt, k, function(...) if not bRemote and bLakeRemote then return false end return f(...) end)
+      end
+    end
+    rawset(gt, "CreateLakeAddOperationFromLakePreview", function(self, bAuto, ...)
+      if not bRemote and bLakeRemote then return nil end   -- (that preview is not this player's)
+      local cl = tGtPrev.CreateLakeAddOperationFromLakePreview(self, bAuto, ...)
+      if not bRemote and cl ~= nil and sLakePv then tLake[cl] = "LAKE|add|" .. sLakePv .. "|" .. (bAuto and "1" or "0") end
+      return cl
+    end)
+    rawset(gt, "CreateLakeRemoveOperation", function(self, id, ...)
+      local sAt = not bRemote and id ~= nil and lakeAt(id) or nil
+      local cl = tGtPrev.CreateLakeRemoveOperation(self, id, ...)
+      if sAt and cl ~= nil then tLake[cl] = "LAKE|del|" .. sAt end
+      return cl
+    end)
+  else
+    L("water tool: functions not found, lakes go by the whole zoo")
+  end
+  -- the panel of a lake: its colours, its surface, how clean it is; for one lake or for all of them (the list comes back
+  -- with one more lake in it each time)
+  local okM, prevMod = pcall(function() return gt.CreateLakeModifyOperation end)
+  if okM and type(prevMod) == "function" then
+    tGtPrev.CreateLakeModifyOperation = prevMod
+    rawset(gt, "CreateLakeModifyOperation", function(self, id, t, clPrev, ...)
+      local sAt = not bRemote and id ~= nil and lakeAt(id) or nil
+      local sBefore = clPrev ~= nil and tLake[clPrev] or nil
+      local cl = prevMod(self, id, t, clPrev, ...)
+      if sAt and cl ~= nil then
+        if sBefore and sBefore:sub(1, 9) == "LAKE|mod|" then tLake[cl] = sBefore .. ";" .. sAt
+        else tLake[cl] = "LAKE|mod|" .. enc(t) .. "|" .. sAt end
+      end
+      return cl
+    end)
+  end
+end
 local prevCreateTer = ed.CreateTerrainUndoOperationsHierarchy
 rawset(ed, "CreateTerrainUndoOperationsHierarchy", function(self, ...)
   local h = prevCreateTer(self, ...)
+  if not bRemote then nLastAssoc = nil end
   if not bRemote then tHier[h] = nil local okP, eP = pcall(function() patch(h) tHier[h] = { tPending = {}, tObjs = {}, tDel = {}, tDelName = {}, tOutlines = {}, tChunks = {}, tVolDel = {}, tSplines = {}, tTerOps = {} } end) if not okP then L("patch error " .. tostring(eP)) end end
   return h
 end)
@@ -562,10 +753,13 @@ local fnAfterCommit
 local sUncovered   -- set while a change no message describes is being prepared (see uncovered() below)
 local function clearUncovered() sUncovered = nil end
 local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo.CommitPreview, undo.Undo, undo.Redo
+local bTerOpen = false   -- brush edits were sent since the last step for undo marked here
+local nTerOpen = 0       -- brush edits of another player made here since the last step for undo
 local function afterPreview(cl, wt, pt, ...)
   local rec = tOwner[cl] if rec and pt ~= nil then tOwner[pt] = rec end
   local ter = tTer[cl] if ter and pt ~= nil then tTer[pt] = ter end
   if tPost[cl] and pt ~= nil then tPost[pt] = true end
+  if tLake[cl] and pt ~= nil then tLake[pt] = tLake[cl] end
   return wt, pt, ...
 end
 -- The game allows one preview at a time, and an open tool keeps its preview for as long as it is open.
@@ -696,9 +890,22 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
       local rec = tOwner[pt]
+      if not rec and tLake[pt] then
+        -- a lake added to a list of lakes to empty (the demolition tool) is in rec-less lists too: only the first is known
+        out(tLake[pt]) return
+      end
       if not rec then L(tPost[pt] and "commit of what the game adds after a placement (the other games make their own)" or "commit of unknown change list") return end
-      for _, op in ipairs(rec.tTerOps) do out("TERRAIN|" .. tostring(rec.sTerFlags) .. "|" .. op) end
+      -- (a brush that shapes and paints in one edit: the others make one edit of it too, "+" says that more follows)
+      -- (nothing of an edit the others cannot make as it was made: the whole zoo goes instead, see sWhy below)
+      if #rec.tTerOps > 0 and (sUncoveredLake or rec.sTerBad) then sUncoveredLake = sUncoveredLake or rec.sTerBad return end
+      for i, op in ipairs(rec.tTerOps) do out("TERRAIN|" .. tostring(rec.sTerFlags) .. "|" .. op .. (i < #rec.tTerOps and "|+" or "|")) end
+      if #rec.tTerOps > 0 then bTerOpen = true end
       if #rec.tTerOps > 0 then return end
+      if rec.tStamp then
+        local st = rec.tStamp
+        out("STAMP|" .. st.sKind .. "|" .. st.sPkg .. "|" .. st.sArgs .. "|" .. sLastTerFlags .. "|" .. xform(st.mo))
+        return
+      end
       if rec.bcl then
         local ok, err = pcall(function()
           local b = rec.bcl
@@ -750,13 +957,20 @@ rawset(undo, "CommitPreview", function(pt, ...)
         for _, p in ipairs(rec.tObjs) do
           local id = p.obj:GetPlacementPartID()
           local s = p.sKind == "PLACE" and "PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) or "MOVE|\3" .. tostring(id) .. "\4"
-          t[#t + 1] = (s .. "|" .. xform(p.obj) .. partText(p)):gsub("|", "\29")
+          local nT = tTerAct[p.obj]
+          if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
+          t[#t + 1] = (s .. "|" .. xform(p.obj) .. partText(p) .. (nT ~= nil and ("|T" .. tostring(nT)) or "")):gsub("|", "\29")
         end
         out("PARTS|" .. table.concat(t, "\30"))
       else for _, p in ipairs(rec.tObjs) do
         local id = p.obj:GetPlacementPartID()
-        if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p))
-        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p))
+        -- What the tool asked the ground to do under the part (flatten it or leave it: the player's "flatten terrain" option)
+        -- goes last, as "T<n>". Buildings flatten the ground; ordinary scenery never does (probed 24/12/2026).
+        local nT1 = tTerAct[p.obj]
+        if nT1 == nil and rec.comp ~= nil then nT1 = tTerAct[rec.comp] end   -- (the tool that moves a selection tells the group)
+        local sT = nT1 ~= nil and ("|T" .. tostring(nT1)) or ""
+        if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p) .. sT)
+        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p) .. sT)
         else tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
       end end
       if #rec.tChunks > 0 then
@@ -805,8 +1019,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not ok then L("commit error " .. tostring(err)) end
     MPZ.bInCommit = false
     local rec = tOwner[pt]
-    local sWhy = sUncovered
-    sUncovered = nil
+    local sWhy = sUncovered or sUncoveredLake
+    sUncovered, sUncoveredLake = nil, nil
     if not sWhy and (tStats.nLost or 0) > nLost0 then sWhy = "a part of it could not be sent" end
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
@@ -836,7 +1050,15 @@ rawset(ws, "LoadBlueprintFromFile", function(self, sPath, ...)
   if not bRemote then sLastBlueprint = sPath end
   return prevLoadBp(self, sPath, ...)
 end)
-rawset(undo, "Undo", function(...) if not bRemote then out("UNDO") MPZ.Coop.tFences = {} end return prevUndo(...) end)
+-- A brush stroke is many small edits and one step for undo: the game marks the step when the button is released, and the other
+-- games mark theirs then (they marked one after each small edit: an undo here took the whole stroke away, there a slice of it).
+local prevCheckpoint = undo.Checkpoint
+rawset(undo, "Checkpoint", function(...)
+  if not bRemote and bTerOpen then bTerOpen = false out("CKPT") end
+  nTerOpen = 0   -- (any step marked here, by this player or for another, closes what was open)
+  return prevCheckpoint(...)
+end)
+rawset(undo, "Undo", function(...) if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO") MPZ.Coop.tFences = {} end return prevUndo(...) end)
 rawset(undo, "Redo", function(...) if not bRemote then out("REDO") MPZ.Coop.tFences = {} end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
@@ -896,6 +1118,12 @@ local function newHier()
   return h
 end
 local H = {}
+-- the ground under a part: asked as the sender's tool asked it (last field "T<n>", Scenery/SubModePlacement)
+local function partGround(obj, a)
+  local n = tonumber((tostring(a[#a]):match("^T(%d+)$")))
+  -- (only what the scenery tool ever asks: flatten or nothing)
+  if n and (n == ed.TerrainActionType_None or n == ed.TerrainActionType_PathJoinPartFlatten) then pcall(prevSetTerAct, ed, obj, n, true) end
+end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
 local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
@@ -934,6 +1162,7 @@ H.PLACE = function(a)
   local c = clh:CreateNewPart(a[3], tok)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
   local obj = clh:StartEditingPart_Scenery(c)
+  partGround(obj, a)
   local vPos = setXform(obj, a, 4)
   if a[15] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[14], a[15]) end
   local id = obj:GetPlacementPartID()
@@ -955,6 +1184,7 @@ H.PARTS = function(a)
   local vPos
   for _, x in ipairs(t) do
     local obj = clh:StartEditingPart_Scenery(x.c)
+    partGround(obj, x.a)
     vPos = setXform(obj, x.a, x.n)
     if x.a[x.n + 11] and MPZ.PartSet then MPZ.PartSet.Apply(obj, x.a[x.n + 10], x.a[x.n + 11]) end
     if x.a[1] == "PLACE" then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
@@ -975,6 +1205,7 @@ H.MOVE = function(a)
   local c = clh:EditExistingPart(tonumber(a[2]), 0, tok)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
   local obj = clh:StartEditingPart_Scenery(c)
+  partGround(obj, a)
   local vPos = setXform(obj, a, 3)
   if a[14] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[13], a[14]) end
   return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
@@ -1251,17 +1482,92 @@ H.OUTLINE = function(a)
   return (ok and "OK" or "REFUSED") .. "|OUTLINE|" .. tostring(why)
 end
 -- TERRAIN|collisionflags|function|args
+local function idle0() return not api.undo.IsBusy() and not api.undo.IsPreviewingChangeList() end
+-- the lake of this game whose filling point is the one another game gives
+local function lakeNear(s)
+  if not s or s == "?" then return nil end
+  local v = pv(s)
+  local best, nBest
+  for _, id in pairs(gt:GetAllLakes() or {}) do
+    local ok, q = pcall(gt.GetLakeFillPoint, gt, id)
+    if ok and q then
+      local dx, dy, dz = q:GetX() - v:GetX(), q:GetY() - v:GetY(), q:GetZ() - v:GetZ()
+      local d = dx * dx + dy * dy + dz * dz
+      if not nBest or d < nBest then best, nBest = id, d end
+    end
+  end
+  if nBest and nBest < 9 then return best end
+  local ok, t = pcall(gt.FindLakesWithSphereCheck, gt, v, 1)
+  return ok and t and t[1] or nil
+end
+-- packages of the terrain tool, made here as the sender made its own; kept until the stroke ends
+local tPkgMade, tTrk, bAutoPaint = {}, {}, false
+local tTerPend = {}   -- for each player: the hierarchy of an edit whose other brushes are still to come
+local tPkgFn = { CreateCompoundAutoPaintPackage = true, CreateTriPlanarBrushPackage = true, CreateHeightStampPackage = true }
+pkgFor = function(s)
+  if tPkgMade[s] then return tPkgMade[s] end
+  local t = {} for x in (s .. "^"):gmatch("(.-)%^") do t[#t + 1] = x end
+  local f = tPkgFn[t[1]] and tGtPrev[t[1]]
+  if not f then return nil end
+  local ok, p = pcall(f, gt, table.unpack(t, 2))
+  if ok and p ~= nil then tPkgMade[s] = p return p end
+  L("terrain package " .. s .. " -> " .. tostring(p))
+  return nil
+end
+local function strokeEnd()
+  for s, p in pairs(tPkgMade) do pcall(function() p:ReleaseContents() end) tPkgMade[s] = nil end
+  for id, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[id] = nil end
+  if nTerOpen > 0 then nTerOpen = 0 prevCheckpoint({}) return true end
+  return false
+end
+MPZ.Coop.StrokeEnd = strokeEnd
+H.CKPT = function() acquire() wait(idle0) strokeEnd() return "OK|CKPT" end
 H.TERRAIN = function(a)
-  if not tGtPrev[a[3]] then return "REFUSED|TERRAIN|unknown brush " .. tostring(a[3]) end
-  local h = prevCreateTer(ed)
+  if not tBrushSet[a[3]] or not tGtPrev[a[3]] then return "REFUSED|TERRAIN|unknown brush " .. tostring(a[3]) end
+  if not bAutoPaint then
+    -- what the terrain tool sets when it opens: the paint a brush leaves follows it (never opened here, it would differ)
+    bAutoPaint = true
+    local okA, errA = pcall(function() require("Editors.Terrain.TerrainEditMode").ConfigureAutoPaint(gt) end)
+    if not okA then L("terrain: auto paint settings -> " .. tostring(errA)) end
+  end
+  local bNew = tTerPend[nFrom] == nil
+  local h = tTerPend[nFrom] or prevCreateTer(ed)
+  tTerPend[nFrom] = nil
   local cl, op = h:GetFullUndoChangeList(), h:GetTerrainEditOperation()
-  gt:SetTerrainEditOpGridRenderingEnabled(op, false)
-  if a[2] ~= "" then
-    local f, n = decList(a[2])
-    tGtPrev.SetTerrainEditOpCollisionFlags(gt, op, table.unpack(f, 1, n))
+  if bNew then
+    gt:SetTerrainEditOpGridRenderingEnabled(op, false)
+    if a[2] ~= "" then
+      local f, n = decList(a[2])
+      tGtPrev.SetTerrainEditOpCollisionFlags(gt, op, table.unpack(f, 1, n))
+    end
   end
   local p, np = decList(a[4])
-  tGtPrev[a[3]](gt, a[5] == "h" and h or cl, table.unpack(p, 1, np))
+  for i = 1, np do
+    for _, q in pairs(tPkgMade) do
+      if q == p[i] then
+        local n = 0
+        while q:AdvanceLoading() and n < 1200 do coroutine.yield() n = n + 1 end
+        if not q:IsReady() then return "REFUSED|TERRAIN|package not loaded" end
+      end
+    end
+  end
+  if bNew and a[7] and a[7] ~= "" then
+    local id = lakeNear(a[7])
+    if not id then return "REFUSED|TERRAIN|no lake at " .. a[7] end
+    tGtPrev.SetTerrainEditOpAssociatedLake(gt, op, id)
+  end
+  if a[6] and a[6] ~= "" then
+    local sI, sAt, sT = a[6]:match("^(%d):([^:]*):?(.*)$")
+    local id = lakeNear(sAt)
+    if not id then return "REFUSED|TERRAIN|no lake at " .. tostring(sAt) end
+    p[tonumber(sI)] = id
+    if sT == "T" then
+      if not tTrk[id] then local okT, o = pcall(gt.CreatePinchPointTracker, gt, id) tTrk[id] = okT and o or nil end
+      p[1] = tTrk[id]
+    end
+  end
+  tGtPrev[a[3]](gt, a[5] == "h" and h or a[5] == "o" and op or cl, table.unpack(p, 1, np))
+  if a[8] == "+" then tTerPend[nFrom] = h return "OK|TERRAIN" end   -- (the rest of this edit is in the next message)
   acquire()
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
@@ -1275,8 +1581,173 @@ H.TERRAIN = function(a)
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
-  api.undo.Checkpoint({})
+  nTerOpen = nTerOpen + 1   -- (the step for undo is marked when the sender marks its own: CKPT)
+  tStats.nTer = (tStats.nTer or 0) + 1
   return "OK|TERRAIN"
+end
+-- STAMP|shape or height|package of a height stamp|arguments|terrain flags|transform (10 fields)
+local function stampDo(a, st)
+  local clh = newHier()
+  clh:SetPerformTerrainModificationsModifyVolumes(false)
+  if a[5] ~= "" then
+    local f, n = decList(a[5])
+    tGtPrev.SetTerrainEditOpCollisionFlags(gt, clh:GetTerrainEditOperation(), table.unpack(f, 1, n))
+  end
+  local p, np = decList(a[4])
+  local mo, pvw
+  if a[2] == "shape" then
+    mo = clh:CreateTerrainShapeStamp(table.unpack(p, 1, np))
+  else
+    if not tGtPrev.CreateMoveObjectHeightStamp then return "REFUSED|STAMP|no height stamps" end
+    local pkg = pkgFor(a[3])
+    if not pkg then return "REFUSED|STAMP|no package " .. tostring(a[3]) end
+    local n = 0
+    while pkg:AdvanceLoading() and n < 1200 do coroutine.yield() n = n + 1 end
+    if not pkg:IsReady() then strokeEnd() return "REFUSED|STAMP|package not loaded" end
+    pvw = gt:CreateHeightStampEditPreview(api.world.GetWorldAPIs().voxelterrain:GetPrimaryVoxelTerrainEntityID())
+    st.pvw = pvw
+    mo = tGtPrev.CreateMoveObjectHeightStamp(gt, clh, pkg, pvw, table.unpack(p, 1, np))
+  end
+  local function over(s)
+    st.pvw = nil
+    if pvw then pcall(function() pvw:ReleaseContents() end) end
+    strokeEnd()   -- (lets the package go)
+    return s
+  end
+  if mo == nil then return over("REFUSED|STAMP|no stamp made") end
+  -- as for a blueprint (the same base tool): previewed where it is made, moved, then the ground is allowed to change
+  local cl = clh:GetFullUndoChangeList()
+  local wt, pt = prevPreview(cl)
+  local nP = 0
+  while (wt == nil or pt == nil) and nP < 600 do coroutine.yield() nP = nP + 1 wt, pt = prevPreview(cl) end
+  if pt == nil then return over("REFUSED|STAMP|no preview") end
+  st.pt = pt
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  clh:BeginVolumeModificationsBlock()
+  local vPos = setXform(mo, a, 6)
+  clh:SetCashPos(vPos)
+  clh:EndVolumeModificationsBlock()
+  for _ = 1, 30 do coroutine.yield() end
+  clh:BeginVolumeModificationsBlock()
+  clh:SetPerformTerrainModificationsModifyVolumes(true)
+  if a[2] ~= "shape" then
+    -- what the relief tool does when the player clicks (TerrainHeightStampMode.OnTryCommitCheck)
+    local k = 0
+    while gt:AreMoveObjectTerrainEditOpsBusy(mo) and k < 1200 do coroutine.yield() k = k + 1 end
+    gt:BuildLakeHighLevelChangeListsForMoveObject(mo)
+    local tok = gt:BuildVoxelChangeListsForMoveObject(mo)
+    k = 0
+    while tok ~= nil and not api.undo.IsOperationComplete(tok) and k < 1200 do coroutine.yield() k = k + 1 end
+  end
+  clh:EndVolumeModificationsBlock()
+  local b, n = tUndoPrev.CanCommitPreview(pt), 0
+  while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
+  if not b then
+    st.pt = nil
+    wt = tUndoPrev.CancelPreview(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    return over("REFUSED|STAMP|" .. tostring(b))
+  end
+  st.pt = nil
+  wt = prevCommit(pt)
+  wait(function() return api.undo.IsOperationComplete(wt) end)
+  postOps(clh)
+  prevCheckpoint({ sMode = a[2] == "shape" and "TerrainShapeStampMode" or "TerrainHeightStampMode" })
+  return over("OK|STAMP")
+end
+H.STAMP = function(a)
+  acquire() wait(idle0) strokeEnd()
+  local st = {}
+  local ok, r = pcall(stampDo, a, st)
+  if not ok then   -- nothing is left open: a preview that stays would stop everything that comes after
+    if st.pt then pcall(function() local wt = tUndoPrev.CancelPreview(st.pt) wait(function() return api.undo.IsOperationComplete(wt) end) end) end
+    if st.pvw then pcall(function() st.pvw:ReleaseContents() end) end
+    strokeEnd()
+    error(r, 0)
+  end
+  return r
+end
+-- LAKE|add|arguments of PreviewLakeAddition|auto paint      LAKE|del|filling point of each lake;...
+-- LAKE|mod|what changes|filling point of each lake;...
+H.LAKE = function(a)
+  if not tGtPrev.PreviewLakeAddition then return "REFUSED|LAKE|no water tool" end
+  acquire() wait(idle0) strokeEnd()
+  local cl
+  if a[2] == "add" then
+    local p, np = decList(a[3])
+    -- a lake the local water tool was showing is not given back to it: it was worked out from the preview taken here (the
+    -- tool makes it again when it moves)
+    if tLoc and tLoc.cl and tLake[tLoc.cl] and tLake[tLoc.cl]:sub(1, 8) == "LAKE|add" then tLoc.bDropped = true end
+    bLakeRemote = true
+    local ptL
+    local okL, r = pcall(function()
+      -- one lake preview for the whole game: the one of the local water tool is dropped (the tool makes it again when it moves)
+      tGtPrev.ResetPreviewLakeAddition(gt)
+      tGtPrev.PreviewLakeAddition(gt, table.unpack(p, 1, np))
+      local n = 0
+      local fDone, fTheory = tGtPrev.IsPreviewLakeAdditionDone or gt.IsPreviewLakeAdditionDone, tGtPrev.IsPreviewLakeAdditionCommitableInTheory or gt.IsPreviewLakeAdditionCommitableInTheory
+      while not fDone(gt) and n < 1800 do coroutine.yield() n = n + 1 end
+      if not fDone(gt) or not fTheory(gt) then return "REFUSED|LAKE|no water can be put there (" .. n .. " frames)" end
+      cl = tGtPrev.CreateLakeAddOperationFromLakePreview(gt, a[4] == "1")
+      if cl == nil then return "REFUSED|LAKE|no change list" end
+      local wt, pt = prevPreview(cl)
+      n = 0
+      while (wt == nil or pt == nil) and n < 600 do coroutine.yield() n = n + 1 wt, pt = prevPreview(cl) end
+      if pt == nil then return "REFUSED|LAKE|no preview" end
+      ptL = pt
+      wait(function() return api.undo.IsOperationComplete(wt) end)
+      local b = tUndoPrev.CanCommitPreview(pt)
+      n = 0
+      while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
+      if not b or not (tGtPrev.IsPreviewLakeAdditionCommitableInPractice or gt.IsPreviewLakeAdditionCommitableInPractice)(gt) then
+        ptL = nil
+        wt = tUndoPrev.CancelPreview(pt)
+        wait(function() return api.undo.IsOperationComplete(wt) end)
+        return "REFUSED|LAKE|" .. tostring(b)
+      end
+      ptL = nil
+      wt = prevCommit(pt)
+      wait(function() return api.undo.IsOperationComplete(wt) end)
+      return "OK|LAKE"
+    end)
+    if not okL and ptL then pcall(function() local wt = tUndoPrev.CancelPreview(ptL) wait(function() return api.undo.IsOperationComplete(wt) end) end) end
+    pcall(tGtPrev.ResetPreviewLakeAddition, gt)
+    bLakeRemote = false
+    -- (a lake a local tool asked meanwhile, when a brush cut a lake in two: asked now, the tool is waiting for it)
+    if tLakeLater then local t = tLakeLater tLakeLater = nil pcall(tGtPrev.PreviewLakeAddition, table.unpack(t, 1, t.n)) end
+    if not okL then error(r, 0) end
+    if r ~= "OK|LAKE" then return r end
+  else
+    local bMod = a[2] == "mod"
+    if bMod and not tGtPrev.CreateLakeModifyOperation then return "REFUSED|LAKE|no lake panel" end
+    local tSet = bMod and dec(a[3]) or nil
+    for sAt in (tostring(a[bMod and 4 or 3]) .. ";"):gmatch("(.-);") do
+      local id = lakeNear(sAt)
+      if not id then return "REFUSED|LAKE|no lake at " .. sAt end
+      if bMod then cl = tGtPrev.CreateLakeModifyOperation(gt, id, tSet, cl)
+      elseif not cl then cl = tGtPrev.CreateLakeRemoveOperation(gt, id)
+      else tGtPrev.AddLakeRemoveToChangeList(gt, cl, id) end
+      if cl == nil then return "REFUSED|LAKE|no change list" end
+    end
+    if cl == nil then return "REFUSED|LAKE|no lake named" end
+    local wt, pt = prevPreview(cl)
+    local n = 0
+    while (wt == nil or pt == nil) and n < 600 do coroutine.yield() n = n + 1 wt, pt = prevPreview(cl) end
+    if pt == nil then return "REFUSED|LAKE|no preview" end
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+    local b = tUndoPrev.CanCommitPreview(pt)
+    n = 0
+    while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
+    if not b then
+      wt = tUndoPrev.CancelPreview(pt)
+      wait(function() return api.undo.IsOperationComplete(wt) end)
+      return "REFUSED|LAKE|" .. tostring(b)
+    end
+    wt = prevCommit(pt)
+    wait(function() return api.undo.IsOperationComplete(wt) end)
+  end
+  prevCheckpoint({})
+  return "OK|LAKE"
 end
 -- BARRIER|added posts|added panels|removed post ids|removed panel ids   (ids are the sender's entity ids)
 local hb = api.world.GetWorldAPIs().habitatboundary
@@ -1427,8 +1898,8 @@ MPZ.Coop.Local = function(sMsg)
 end
 -- never start an undo/redo while the undo system is busy: doing so crashed the game (20/12/2026)
 local function idle() return not api.undo.IsBusy() and not api.undo.IsPreviewingChangeList() end
-H.UNDO = function() acquire() wait(idle) if not api.undo.CanUndo() then return "REFUSED|UNDO" end local t = prevUndo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
-H.REDO = function() acquire() wait(idle) if not api.undo.CanRedo() then return "REFUSED|REDO" end local t = prevRedo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
+H.UNDO = function() acquire() wait(idle) strokeEnd() if not api.undo.CanUndo() then return "REFUSED|UNDO" end local t = prevUndo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
+H.REDO = function() acquire() wait(idle) strokeEnd() if not api.undo.CanRedo() then return "REFUSED|REDO" end local t = prevRedo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -1454,7 +1925,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
@@ -1549,6 +2020,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               end)
             end
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
@@ -1611,8 +2083,11 @@ MPZ.Coop.Uninstall = function()
   rawset(ws, "LoadBlueprintFromFile", prevLoadBp)
   for k, f in pairs(tVolPrev) do if k:sub(1, 3) == "hb:" then rawset(api.world.GetWorldAPIs().habitatboundary, k:sub(4), f) elseif k:sub(1, 3) == "st:" then rawset(api.world.GetWorldAPIs().staff, k:sub(4), f) else rawset(vol, k, f) end end
   for k, f in pairs(tGtPrev) do rawset(gt, k, f) end
+  for k2, p in pairs(tPkgMade) do pcall(function() p:ReleaseContents() end) tPkgMade[k2] = nil end   -- (a stroke another player had not ended)
+  for k2, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[k2] = nil end
   rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
-  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo)
+  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "Checkpoint", prevCheckpoint)
+  if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   MPZ.bCoop = nil
 end
