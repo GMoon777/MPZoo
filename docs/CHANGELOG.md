@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.4 - a game that received nothing any more
+
+- **Fixed: a game that stopped receiving what the others did, then lost the link every 45 s** (issue 4; replayed on two PCs,
+  1 of 2 before, 6 of 6 after). The player had an object in hand and another player placed one object then a group in the same
+  moment: the preview of the tool in hand, just given back, was taken away again before it was made, and that never ended.
+  The mod now waits for the preview to be made, and no longer waits for ever.
+
 ## 0.5.3 (2026-12-23) - an object in hand when the zoo is loaded again
 
 - **Fixed: a guest's game stuck in loading, then stopped** (tried on two PCs). When the zoo was sent again while the guest had an

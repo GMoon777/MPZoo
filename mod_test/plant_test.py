@@ -74,6 +74,20 @@ elif 'hand3' in sys.argv:
     print('   apercu hote a la fin :', val(1, PREV) if alive(1) else 'jeu arrete')
     check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS) if alive(1) and alive(2) else (alive(1), alive(2)))
     print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(0)
+if 'hand5' in sys.argv:
+    # issue 4 (report of 23/12/2026, 0.5.2): the guest had an object in hand, the host placed one rock then a group 14 ms later:
+    # the guest's game took its tool's preview away a second time and never went on (nothing received any more, the link
+    # judged silent every 45 s). One object and a group, asked in the same frame by the host, several times.
+    hand(2); x5 = 90
+    for i in range(1, 6):
+        a0, b0 = cnt(1), cnt(2)
+        lua(1, "MPZ.tLan={sOp='PLACE',sName='Plant_Candelabra_Aloe_Large_01',x=%d,y=2.25,z=-380} dofile('%st_lan1.lua') MPZ.tGroup={sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',n=12,x=%d,y=2.25,z=-400} return dofile('%st_group.lua')" % (x5, D, x5, D), 5)
+        t = time.time(); a1, b1 = cnt(1), cnt(2)
+        while time.time() - t < 40 and not (a1 == a0 + 13 and b1 == a1): time.sleep(3); a1, b1 = cnt(1), cnt(2)
+        if not check('un objet puis un groupe dans la meme image (%d) : chez les deux' % i, a1 == a0 + 13 and b1 == b0 + 13, 'PC1 %d->%d, PC2 %d->%d, apercu invite %s' % (a0, a1, b0, b1, val(2, PREV))): break
+        x5 += 8
+    check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS) if alive(1) and alive(2) else (alive(1), alive(2)))
+    print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES))); sys.exit(0)
 if 'group' in sys.argv:
     # issue 1, the guest's crash: the host moved 38 objects at once, twice, then the guest's game stopped (it had a plant in hand)
     hand(2); a0, b0 = cnt(1), cnt(2)

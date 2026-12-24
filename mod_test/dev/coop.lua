@@ -610,9 +610,16 @@ local function acquire()
     if sl and sl.ptReal then
       tStats.nSusp = (tStats.nSusp or 0) + 1
       L("local tool: its preview is taken away for a peer action (" .. tStats.nSusp .. ")")   -- (written before the game is called: a crash here must show in a report)
+      -- The preview given back a moment ago may still be being made: cancelled then, its cancellation never ended, and nothing
+      -- was received any more (issue 4, report of 23/12/2026; replayed on two PCs: one object then a group in the same frame).
+      local n = 0
+      while sl.wtPrev and not api.undo.IsOperationComplete(sl.wtPrev) and n < 600 do coroutine.yield() n = n + 1 end
+      sl.wtPrev = nil
       sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
       sl.ptReal = nil
-      wait(function() return api.undo.IsOperationComplete(sl.wtDone) end)
+      n = 0
+      while sl.wtDone and not api.undo.IsOperationComplete(sl.wtDone) and n < 600 do coroutine.yield() n = n + 1 end
+      if n >= 600 then L("local tool: its preview was not taken away after 600 frames, the peer action goes on") end
     end
     local bBusy = tUndoPrev.IsPreviewingChangeList()
     if bBusy then coroutine.yield() end   -- (a preview nobody told this session about: learnt when its tool asks about it)
@@ -633,6 +640,7 @@ local function release()
     while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
     if pt ~= nil and tLoc == sl then
       sl.ptReal = pt
+      sl.wtPrev = wt
       L("local tool: preview back after " .. n .. " frame(s)")
       if sl.bCommit then
         L("commit asked during a suspension: done now")
