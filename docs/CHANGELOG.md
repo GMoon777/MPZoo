@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.5 - the ground under what the others build
+
+- **Fixed: a path laid over ground that is not flat left the ground as it was in the other games** (tried on two PCs: a
+  tunnel through a hill differed at 111 of 123 points, by up to 1.9 m; none now, for a flattened path, a tunnel and a filled
+  pit, with undo and redo). What the path tool asks the ground to do (flatten, fill, tunnel) now goes with the path, and the
+  other games set their edit up as the path tool does. The same is sent with paths drawn as shapes (not tried).
+- **Fixed: a white grid left over the ground of a blueprint placed by another player** (seen by hand). The preview grid of a
+  terrain edit is turned off for everything the mod builds, as the game's tools do.
+- Fences built by another player are set up as the fence tool sets them up (preview mode, water kept aside while a fence
+  cuts it): read in the game's scripts, no difference seen before.
+
 ## 0.5.4 - a game that received nothing any more
 
 - **Fixed: a game that stopped receiving what the others did, then lost the link every 45 s** (issue 4; replayed on two PCs,

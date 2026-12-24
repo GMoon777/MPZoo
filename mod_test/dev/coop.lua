@@ -214,6 +214,22 @@ local function encList(n, ...) local r = {} for i = 1, n do r[i] = enc((select(i
 local vol = api.world.GetWorldAPIs().volumes
 local tSpline = setmetatable({}, weakK)   -- spline move object -> record
 local tVolPrev = {}
+-- What a tool asks the ground to do under the object it holds (editors:SetTerrainActionOnMoveObject): flatten it, fill it up
+-- to a path, dig a tunnel for it. Kept for each object so that the other games ask the same: without it a path laid over a
+-- slope left the ground as it was in the other games.
+local tTerAct = setmetatable({}, weakK)
+local prevSetTerAct = ed.SetTerrainActionOnMoveObject
+if type(prevSetTerAct) == "function" then
+  rawset(ed, "SetTerrainActionOnMoveObject", function(self, mo, n, ...)
+    if not bRemote and mo ~= nil then tTerAct[mo] = n end
+    return prevSetTerAct(self, mo, n, ...)
+  end)
+end
+local function terAct(...)
+  for i = 1, select("#", ...) do local o = (select(i, ...)) if o ~= nil and tTerAct[o] ~= nil then return tTerAct[o] end end
+  local ok, n = pcall(function() return vol:GetVCTerrainAction() end)
+  return ok and n or nil
+end
 local function wrapVol(name, fn)
   local prev = vol[name]
   if type(prev) ~= "function" then return end
@@ -754,11 +770,11 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local okX, sX = pcall(xform, o.mo or o.comp)
         local okC, sC = pcall(xform, o.comp)
         L("outline commit mo=" .. tostring(okX and sX) .. " comp=" .. tostring(okC and sC))
-        out("OUTLINE|" .. o.sOutline .. "|" .. tostring(o.nClip) .. "|" .. tostring(o.nGround) .. "|" .. tostring(o.sStamp) .. "|" .. (okX and sX or sC))
+        out("OUTLINE|" .. o.sOutline .. "|" .. tostring(o.nClip) .. "|" .. tostring(o.nGround) .. "|" .. tostring(o.sStamp) .. "|" .. (okX and sX or sC) .. "|" .. tostring(terAct(o.comp, o.mo)))
       end
       for _, sp in ipairs(rec.tSplines) do
         out("PATH|" .. sp.sStart .. "|" .. v3(sp.obj:GetPosition()) .. "|" .. sp.sFlags .. "|" .. tostring(sp.sData) .. "|" .. tostring(sp.sOpts)
-          .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder))
+          .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder) .. "|" .. tostring(terAct(sp.obj)))
       end
       if rec.tBlueprint then
         -- with the terrain the blueprint brings, or not: the tool's own rule (BlueprintPlacementMode.OnTryCommitCheck)
@@ -871,7 +887,14 @@ local function commit(clh, vPos)
   api.undo.Checkpoint({})
   return true
 end
-local function newHier() return prevCreate(ed) end   -- unrecorded hierarchy
+-- unrecorded hierarchy. The grid the game draws over a terrain edit being previewed is turned off, as every tool of the game
+-- does when it makes its hierarchy (SingleFeatureUndoablePlacementModeBase.PreviewAddNew, BaseEditMode...): left on, a white
+-- grid stayed over the ground of a blueprint placed by another player (seen by hand, 24/12/2026).
+local function newHier()
+  local h = prevCreate(ed)
+  pcall(function() gt:SetTerrainEditOpGridRenderingEnabled(h:GetTerrainEditOperation(), false) end)
+  return h
+end
 local H = {}
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
@@ -1116,14 +1139,28 @@ local function commitVol(clh, tCheckpoint)
   api.undo.Checkpoint(tCheckpoint or {})
   return true
 end
--- PATH|start|end|flags|pathdata|options|controlpoints|border
+-- A hierarchy for a path, set up as the game's path tools set theirs (VolumeEditHelper.BeginPreview): the ground may be
+-- edited under a path whatever stands there, and lakes are not looked at.
+local function volHier()
+  local clh = newHier()
+  clh:BeginVolumeModificationsBlock()
+  clh:SetPerformTerrainModificationsModifyVolumes(false)
+  pcall(function() tGtPrev.SetTerrainEditOpCollisionFlags(gt, clh:GetTerrainEditOperation(), true, false, false, true, true, gt.CheckLakesMode_Off, false) end)
+  return clh
+end
+-- what the sender's tool asked the ground to do under the path (flatten, fill, tunnel): asked here too
+local function volTerrain(mo, s)
+  local n = tonumber(s)
+  if n == nil or mo == nil or type(prevSetTerAct) ~= "function" then return end
+  local ok, err = pcall(prevSetTerAct, ed, mo, n)
+  if not ok then L("path: terrain action " .. tostring(n) .. " -> " .. tostring(err)) end
+end
+-- PATH|start|end|flags|pathdata|options|controlpoints|border|terrain action
 H.PATH = function(a)
   local vStart, vEnd = pv(a[2]), pv(a[3])
   local fl = decList(a[4])
-  local clh = newHier()
-  clh:BeginVolumeModificationsBlock()
+  local clh = volHier()
   local mo = tVolPrev.CreateMoveObjectForVolumeSpline(vol, clh, TransformQ.FromOrPos(Quaternion.Identity, vStart), fl[1], fl[2], fl[3], fl[4])
-  clh:SetPerformTerrainModificationsModifyVolumes(false)
   clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
   local d = decList(a[5])
   tVolPrev.SetSplinePathData(vol, mo, d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8])
@@ -1140,6 +1177,7 @@ H.PATH = function(a)
     tVolPrev.SetSplineControlPoint(vol, mo, pv(cp))
   end
   mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, vEnd), {})
+  volTerrain(mo, a[9])
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vEnd)
   local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
@@ -1163,6 +1201,7 @@ local function chunkAt(v)
   return best, bestD
 end
 MPZ.Coop.ChunkAt = chunkAt
+MPZ.Coop.DecList, MPZ.Coop.Pv = decList, pv
 -- DELCHUNK|x,y,z;x,y,z;...  positions of the demolished path chunks
 H.DELCHUNK = function(a)
   local ids, seen = {}, {}
@@ -1171,9 +1210,8 @@ H.DELCHUNK = function(a)
     if not id or d > 0.3 then return "REFUSED|DELCHUNK|no chunk at " .. sPos .. " (nearest " .. tostring(d) .. ")" end
     if not seen[id] then seen[id] = true ids[#ids + 1] = id end
   end
-  local clh = newHier()
+  local clh = volHier()
   local comp = clh:CreateCompositeObject({})
-  clh:BeginVolumeModificationsBlock()
   for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, false, false) end
   clh:EndVolumeModificationsBlock()
   comp:Destroy()
@@ -1185,8 +1223,7 @@ H.DELVOL = function(a)
   local v = pv(a[2])
   local nDist, nVol = tVolPrev.Raycast(vol, v:PlusY(3), Vector3:new(0, -1, 0))
   if not nVol or not vol:IsEditableVolume(nVol) then return "REFUSED|DELVOL|no path under " .. a[2] end
-  local clh = newHier()
-  clh:BeginVolumeModificationsBlock()
+  local clh = volHier()
   clh:RemoveVolume(nVol, false)
   clh:EndVolumeModificationsBlock()
   local ok, why = commitVol(clh, {})
@@ -1195,8 +1232,7 @@ end
 -- OUTLINE|outline table|clip priority|grounded request|stamp min,max,init|px|...|scale
 H.OUTLINE = function(a)
   local tOutline = deser(a[2], 1)
-  local clh = newHier()
-  clh:BeginVolumeModificationsBlock()
+  local clh = volHier()
   local comp = clh:CreateCompositeObject({})
   clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
   local mo = tVolPrev.CreateMoveObjectForVolumeOutline(vol, comp, clh, tOutline, tonumber(a[3]), tonumber(a[4]), false)
@@ -1208,6 +1244,7 @@ H.OUTLINE = function(a)
   comp:SetCompositeOriginToOBBCentre()
   comp:AlignCompositeRotation()
   local vPos = setXform(mo or comp, a, 6)
+  volTerrain(comp, a[16])
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vPos)
   local ok, why = commitVol(clh, {})
@@ -1291,12 +1328,22 @@ local function applyBarrier(a, bLocal)
     return oPost or oPanel
   end
   local h = bLocal and ed:CreateUndoOperationsHierarchy() or prevCreate(ed)
+  -- as the game's fence tool sets its hierarchy up (HabitatBoundaryEditMode._CreateChangeListHierarchy, _HandleLakesInLimbo)
+  pcall(function() h:SetBoundaryEditPreviewModeModifyVolumes(true) end)
   h:SetPerformTerrainModificationsModifyVolumes(false)
   local top = h:GetTerrainEditOperation()
   ;(tGtPrev.SetTerrainEditOpCollisionFlags or gt.SetTerrainEditOpCollisionFlags)(gt, top, true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false)
   gt:SetTerrainEditOpGridRenderingEnabled(top, false)
-  h:BeginVolumeModificationsBlock()
   local bcl = h:GetHabitatBoundaryChangeList()
+  -- the water a fence cuts off or joins is kept aside by the game while the fence is edited, as with the tool
+  local okLL, errLL = pcall(function()
+    if hb:IsLakesInLimboEnabled() and not bcl:IsLakesInLimboEnabled() then
+      bcl:SetLakesInLimboEnabled(true)
+      gt:AddHabitatBoundaryLakesInLimboToChangeList(h)
+    end
+  end)
+  if not okLL then L("fence: water kept aside -> " .. tostring(errLL)) end
+  h:BeginVolumeModificationsBlock()
   local tNew, tNewPanels = {}, {}
   if a[2] ~= "" then
     for _, t in ipairs((decList(a[2]))) do
@@ -1559,6 +1606,7 @@ MPZ.Coop.Uninstall = function()
   bStop = true
   if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
+  if type(prevSetTerAct) == "function" then rawset(ed, "SetTerrainActionOnMoveObject", prevSetTerAct) end
   rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
   rawset(ws, "LoadBlueprintFromFile", prevLoadBp)
   for k, f in pairs(tVolPrev) do if k:sub(1, 3) == "hb:" then rawset(api.world.GetWorldAPIs().habitatboundary, k:sub(4), f) elseif k:sub(1, 3) == "st:" then rawset(api.world.GetWorldAPIs().staff, k:sub(4), f) else rawset(vol, k, f) end end
