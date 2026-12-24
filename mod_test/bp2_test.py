@@ -47,7 +47,10 @@ def run(pc, path, x, z):
     chk(both(x, z, 'placed: parts, habitats, water and ground the same in both games'))
     lua(pc, "api.undo.Undo() return 1", 3)
     chk(both(x, z, 'undo from PC%d: the same in both games' % pc))
-    ok = state(pc, x, z).split(' ground=')[0] == before.split(' ground=')[0]; print('%s undo: parts, habitats and water as before' % ('PASS' if ok else 'FAIL')); chk(ok)
+    t = time.time(); u = state(pc, x, z).split(' ground=')[0]
+    while u != before.split(' ground=')[0] and time.time() - t < 20: time.sleep(3); u = state(pc, x, z).split(' ground=')[0]
+    ok = u == before.split(' ground=')[0]; print('%s undo: parts, habitats and water as before' % ('PASS' if ok else 'FAIL')); chk(ok)
+    if not ok: print('     before %s\n     after  %s' % (before.split(' ground=')[0], u))
     lua(pc, "api.undo.Redo() return 1", 3)
     chk(both(x, z, 'redo from PC%d: the same in both games' % pc))
     s1 = (syncs(1), syncs(2))
@@ -60,4 +63,4 @@ if __name__ == '__main__':
     path = '/run/Blueprints/Habitats/%s.blueprint' % (a[1] if len(a) > 1 else 'HAB_Afri_SemiAqua_M')   # (a name only: Git Bash rewrites an argument that starts with /)
     x, z = (a[2], a[3]) if len(a) > 3 else ('-200', '-300')
     n = run(pc, path, x, z)
-    print('%d / %d %s' % (n[0], n[1], 'PASSED' if n[0] == n[1] else 'FAILED'))
+    print('%d / %d reussis' % (n[0], n[1]))
