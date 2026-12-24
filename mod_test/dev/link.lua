@@ -326,6 +326,7 @@ local function guestLoad()
   local nGot = N.file_done()
   if nGot ~= M.nFileSize then L("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) send("RESYNC|FAILED|file incomplete") M.sState = "idle" M.bHold = false return end
   M.sState = "loading"
+  MPZ.tPrevLeft = nil   -- (the zoo is replaced: nothing of its previews is left)
   M.tReady = nil
   M.tLoadStart = now()
   local okG, nG = pcall(M.CareerGuard, M.sHostMode == "ScenarioCareer")
@@ -733,6 +734,14 @@ M.Tick = function()
       return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
     end)
     local okP, bPrev = pcall(api.undo.IsPreviewingChangeList)
+    -- A preview the closed tool could not take away (the game knows it by another name than the tool's, see coop.lua): the
+    -- load waited 15 s, went on, and the game stopped at the first action asked after it. Five seconds after the tool was
+    -- told to close, it is cancelled by the name the session left.
+    if okP and bPrev and MPZ.tPrevLeft and MPZ.tPrevLeft.sWorld == tostring(api.world.GetScript(api.world.GetActive())) and (not okM or sMode == "Select" or sMode == nil) and t >= M.tLoadAt + 5 then
+      local pt = MPZ.tPrevLeft.ptReal
+      MPZ.tPrevLeft = nil
+      L("a preview was still open before the load: cancelled -> " .. tostring(pcall(api.undo.CancelPreview, pt)))
+    end
     local bClosed = (not okM or sMode == "Select" or sMode == nil) and not (okP and bPrev)
     if bClosed and not M.tClosedAt then M.tClosedAt = t end
     if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + 15 then

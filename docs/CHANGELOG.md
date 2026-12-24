@@ -11,6 +11,14 @@
   tool; three players; a player who has the terrain tool open on that very lake when another cuts or joins it.
 - A cut or a join asked while a brush stroke is not finished yet still sends the whole zoo (the steps for undo would not be
   the same in every game).
+- **Faster: the brush strokes of another player on a slow PC.** A PC that needs 90 ms to make one edit of the ground finished
+  a long stroke seconds after the player who made it. The edits of one stroke that already wait are now made in one change,
+  eight at most. Tried in the game on one PC, with messages like those of the tool (a shape and its automatic paint): 40
+  edits made in 0.45 s instead of 3.4 s, the same ground at 615 points, one undo for the whole stroke. Edits tied to a lake
+  are made one by one as before.
+- **Fixed: an object in hand when the zoo is sent again.** If another player had just built something, the game kept showing
+  the object under a name nobody knew any more. The guest's game then stopped at the first action after the load (three
+  times out of three in the logs of our tests), and the host's game no longer received anything. Replayed without the game.
 
 ## 0.5.6 - paths edited or moved without a reload
 

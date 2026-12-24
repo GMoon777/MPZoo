@@ -1,6 +1,6 @@
 -- Fake player: a brush stroke of the terrain tool, as the tool makes it: one small edit at each frame while the button is held
 -- (a terrain hierarchy, its flags, the brush, preview, commit), and one step for undo when the button is released.
--- MPZ.tStroke = { x, y, z, n, nStep, nRadius, nStrength, bLake, bTracker, nPaint, bKeep, sBrush = "shrink", xl, zl, nLakeR }   Result in MPZ.sStroke.
+-- MPZ.tStroke = { x, y, z, n, nStep, nRadius, nStrength, bLake, bTracker, nPaint, bKeep, sBrush = "shrink" | "smooth" | "flatten" | "terrace", xl, zl, nLakeR, nBatch }   Result in MPZ.sStroke.
 -- (bKeep: the tracker of the lake is kept in MPZ.oTrk, as the tool keeps its own to offer a cut where the lake got pinched)
 local Vector3 = require("Vector3")
 local W = api.world.GetWorldAPIs()
@@ -40,6 +40,12 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           gt:SetTerrainEditOpCollisionFlags(op, true, false, false, false, false, gt.CheckLakesMode_MustCheck, true)
           gt:SetTerrainEditOpAssociatedLake(op, nLake)
           gt:AddShrinkLakeBrushToChangeList(h, trk, nLake, v, t.nRadius or 5, t.nStrength or 0.5, i % 4)
+        elseif t.sBrush == "smooth" or t.sBrush == "flatten" or t.sBrush == "terrace" then
+          -- (brushes whose result depends on the ground they find: TerrainEditMode, deformation)
+          gt:SetTerrainEditOpCollisionFlags(op, true, false, false, false, false, gt.CheckLakesMode_Off, false)
+          if t.sBrush == "smooth" then gt:AddSmoothWithLakeSupportToChangeList(h, nLake, v, t.nRadius or 5, t.nStrength or 0.5, i % 4)
+          elseif t.sBrush == "flatten" then gt:AddPlaneFlattenWithLakeSupportToChangeList(h, nLake, v, t.nRadius or 5, t.nStrength or 0.5, Vector3:new(0, 1, 0), Vector3:new(t.x, t.yPlane or t.y, t.z), i % 4)
+          else gt:AddTerraceWithLakeSupportToChangeList(h, nLake, v, t.nRadius or 5, t.nStrength or 0.5, t.nTerrace or 1, false, i % 4) end
         else
           gt:SetTerrainEditOpCollisionFlags(op, true, false, false, true, false, gt.CheckLakesMode_Off, false)
           if nLake then gt:SetTerrainEditOpAssociatedLake(op, nLake) end
