@@ -1051,8 +1051,14 @@ local function trySend(k, s)   -- true: gone (or lost for good), false: it has t
   if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80)) return true end
   -- A new part may carry the number of one deleted before: what was known of that number is about the old one, and a move sent before the
   -- answer came went to another object in that peer's game.
-  if bList then for id in s:gmatch("PLACE\29(%d+)\29") do idsOf(k)[tonumber(id)] = nil end end
+  -- (And while the answer about that old one is still on its way the new one waits: that answer was taken for the new one's, and a delete
+  -- sent just after took away another object in that peer's game.)
   local n = s:match("^PLACE|(%d+)|")
+  if n and tP[tonumber(n)] then return false end
+  if bList then
+    for id in s:gmatch("PLACE\29(%d+)\29") do if tP[tonumber(id)] then return false end end
+    for id in s:gmatch("PLACE\29(%d+)\29") do idsOf(k)[tonumber(id)] = nil end
+  end
   if n then idsOf(k)[tonumber(n)] = nil end
   if n or bList then
     tP = tPend[k] or {} tPend[k] = tP
@@ -1087,12 +1093,15 @@ local function out(s, nExcept)
   end
 end
 -- the answer to a PLACE or PARTS came: the numbers it brought may free what waits
+-- (HD.theirs: a part that peer made got a number here. An answer still on its way about an older part of that number says nothing about it.)
+HD.theirs = function(k, id, nTheirs) idsOf(k)[id] = nTheirs local tP = tPend[k] if tP and tP[id] then tP[id] = -math.abs(tP[id]) end end
+HD.told = function(k, id, nTheirs) local tP = tPend[k] if not (tP and tP[id] and tP[id] < 0) then idsOf(k)[id] = nTheirs end end
 local function answered(k, ids) local tP = tPend[k] if tP then for _, id in ipairs(ids) do tP[id] = nil end end flush(k) end
 local function lateFlush()   -- an answer that never came: no reason to keep the rest back
   local t = api.time.GetTotalTimeUnscaled()
   for k, tP in pairs(tPend) do
     local b = false
-    for id, t0 in pairs(tP) do if t - t0 > 30 then tP[id] = nil b = true end end
+    for id, t0 in pairs(tP) do if t - math.abs(t0) > 30 then tP[id] = nil b = true end end
     if b then flush(k) return end
   end
 end
@@ -1125,7 +1134,7 @@ HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT 
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
 -- steps (what was placed or moved, and where: the same text in every game; "?" when it cannot be named), the undo says which one it took
 -- back, and a game whose last step is another one refuses it: only that player's zoo is then put right.
-HD.tSteps, HD.tUndone = {}, {}
+HD.tSteps, HD.tUndone, HD.tEcho = {}, {}, {}   -- (tEcho: see HD.echo)
 HD.stepName = function(s)
   local a = {} for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
   local c = a[1]
@@ -1149,7 +1158,7 @@ HD.stepName = function(s)
   if c == "PATH" or c == "DELVOL" or c == "DELCHUNK" or c == "OUTLINE" then return c .. #s .. " " .. (s:sub(#c + 2, 60):gsub("[|%c]", " ")) end
   return "?"
 end
-HD.step = function(s) HD.tUndone = {} local t = HD.tSteps t[#t + 1] = s if #t > 400 then table.remove(t, 1) end end
+HD.step = function(s) HD.tUndone = {} local t = HD.tSteps t[#t + 1] = s if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end end
 HD.stepBack = function(bRedo)   -- the name of the step taken back (or made again)
   local tA, tB = HD.tSteps, HD.tUndone
   if bRedo then tA, tB = tB, tA end
@@ -1361,6 +1370,7 @@ end
 uncovered = function(sWhy, k)
   if MPZ.bCoopMute then return end
   L("NOT COVERED: " .. sWhy)
+  if k then HD.tEcho[k] = nil else HD.tEcho = {} end   -- (that zoo is given again: nothing is left to go wrong by)
   if k and MPZ.Link and MPZ.Link.sRole and MPZ.Link.Differs then pcall(MPZ.Link.Differs, k, sWhy) return end
   if MPZ.Link and MPZ.Link.sRole and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "a change no message describes (" .. sWhy .. ")", 20) end
 end
@@ -1475,14 +1485,15 @@ rawset(undo, "CommitPreview", function(pt, ...)
           local tP, tQ = {}, {}
           for _, o in pairs(b:GetAddedControlPosts() or {}) do tP[#tP + 1] = o end
           for _, o in pairs(b:GetAddedPanels() or {}) do tQ[#tQ + 1] = o end
-          if #tP + #tQ > 0 or sRemPosts .. sRemPanels ~= "" then
+          local sChg, tChg = HD.fenceChanges(b)   -- (described before the commit: afterwards the old ones are gone)
+          if #tP + #tQ > 0 or sRemPosts .. sRemPanels ~= "" or sChg ~= "" then
             fnAfterCommit = function()
               local r1, r2 = {}, {}
               for i, o in ipairs(tP) do r1[i] = data(o) end
               for i, o in ipairs(tQ) do r2[i] = data(o) end
-              for _, l in ipairs({ tP, tQ }) do for _, o in ipairs(l) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = n end end end
+              for _, l in ipairs({ tP, tQ, tChg }) do for _, o in ipairs(l) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = n end end end
               MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled()
-              out("BARRIER|" .. table.concat(r1, "~") .. "|" .. table.concat(r2, "~") .. "|" .. sRemPosts .. "|" .. sRemPanels)
+              out("BARRIER|" .. table.concat(r1, "~") .. "|" .. table.concat(r2, "~") .. "|" .. sRemPosts .. "|" .. sRemPanels .. "|" .. sChg)
             end
           end
         end)
@@ -1671,14 +1682,12 @@ end)
 -- (While the zoo is written for a player who comes back, a step taken back may be in the file or not: nobody could tell that player. Such a
 -- press does nothing for that second, as a placement waits for it.)
 HD.tMyMove = {}
-HD.afterUndo = function()   -- this player (the host) takes a step back just after two players moved the same part: a guest has one step more
+HD.afterUndo = function(s)   -- this player (the host) takes a step back
   HD.tMyMove = {}
-  for k, t in pairs(HD.tEcho or {}) do
-    if api.time.GetTotalTimeUnscaled() - t < 15 then HD.tEcho[k] = nil uncovered("an undo just after two players moved the same part", k) end
-  end
+  if s then HD.echoUndone(s) end
 end
 HD.saving = function() return not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() end
-rawset(undo, "Undo", function(...) if HD.saving() then return nil end if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO|" .. HD.stepBack()) HD.afterUndo() end return prevUndo(...) end)
+rawset(undo, "Undo", function(...) if HD.saving() then return nil end if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end local s = HD.stepBack() out("UNDO|" .. s) HD.afterUndo(s) end return prevUndo(...) end)
 rawset(undo, "Redo", function(...) if HD.saving() then return nil end if not bRemote then out("REDO|" .. HD.stepBack(true)) HD.afterUndo() end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
@@ -1795,7 +1804,7 @@ H.PLACE = function(a)
   if a[15] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[14], a[15]) end
   local id = obj:GetPlacementPartID()
   local bOk = commit(clh, vPos)
-  if bOk then idsOf(nFrom)[id] = tonumber(a[2]) end
+  if bOk then HD.theirs(nFrom, id, tonumber(a[2])) end
   return (bOk and "OK" or "REFUSED") .. "|PLACE|" .. a[2] .. "|" .. tostring(id)
 end
 -- PARTS|item<30>item...   several PLACE and MOVE at once (their "|" written <29>), one change
@@ -1818,7 +1827,7 @@ H.PARTS = function(a)
     if x.a[1] == "PLACE" then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
   end
   local bOk, r = commit(clh, vPos), {}
-  for i, m in ipairs(tMap) do if bOk and m[1] then idsOf(nFrom)[m[2]] = m[1] end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
+  for i, m in ipairs(tMap) do if bOk and m[1] then HD.theirs(nFrom, m[2], m[1]) end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
   if nSkip > 0 then L("PARTS: " .. nSkip .. " unknown here") end
   return (bOk and "OK" or "REFUSED") .. "|PARTS|" .. table.concat(r, ",")
 end
@@ -2162,7 +2171,7 @@ H.CHUNKS = function(a)
   api.undo.Checkpoint({})
   -- (answered as PARTS: the sender learns from it the numbers the new parts have here)
   local r = {}
-  for i, m in ipairs(tMap) do if m[1] then idsOf(nFrom)[m[2]] = m[1] end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
+  for i, m in ipairs(tMap) do if m[1] then HD.theirs(nFrom, m[2], m[1]) end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
   return "OK|PARTS|" .. table.concat(r, ",")
 end
 -- DELVOL|x,y,z  point of the path the sender removed whole (right click with a path tool)
@@ -3089,6 +3098,62 @@ HD.fenceOdd = function(b)
   end)
   if ok and s then sUncovered = s end
 end
+-- Posts and panels that stay but change: raised, bent, of another material or colour, a post dragged elsewhere, the first post of a fence that
+-- turns towards its first panel. The game keeps them in lists of their own (old one -> new one), and nothing read them: such a change was one
+-- "no message describes", and everybody loaded the whole zoo again for it.
+HD.fenceData = function(d)
+  local t = {}
+  for k, v in pairs(d) do local ty = type(v) if k ~= "nEntityID" and (ty == "number" or ty == "string" or ty == "boolean" or ty == "vector3") then t[k] = v end end
+  if d.tFlexiColours ~= nil then
+    if pcall(HD.ser, d.tFlexiColours) then t.tFlexiColours = d.tFlexiColours else L("the colours of a fence are not known: " .. type(d.tFlexiColours)) end
+  end
+  return t
+end
+HD.fenceChanges = function(b)   -- the text (empty: none), the new objects
+  local tNew = {}
+  local ok, s = pcall(function()
+    local r, n = { P = {}, Q = {} }, 0
+    for c, g in pairs({ P = "GetChangedNewControlPosts", Q = "GetChangedPanels" }) do
+      for oOld, o in pairs(b[g](b) or {}) do
+        local d, d0 = o:GetAllData(), oOld:GetAllData()
+        local q = { HD.fencePlace(oOld), HD.fenceData(d) }
+        if c == "Q" then
+          -- (joined to other posts than before: told by their places)
+          for _, x in ipairs({ "oStartControlPost", "oEndControlPost" }) do
+            if d[x] and d0[x] and not fenceAt(d[x]:GetAllData().vPos, d0[x]:GetAllData().vPos) then
+              local bMoved = false   -- (the same post, moved in this very change)
+              for oP, oN in pairs(b:GetChangedNewControlPosts() or {}) do if fenceAt(oP:GetAllData().vPos, d0[x]:GetAllData().vPos) and fenceAt(oN:GetAllData().vPos, d[x]:GetAllData().vPos) then bMoved = true end end
+              if not bMoved then q[3] = q[3] or {} q[3][x] = HD.fencePlace(d[x]) end
+            end
+          end
+          local g1, g0 = d.oAttachedProp, d0.oAttachedProp
+          if (g1 ~= nil) ~= (g0 ~= nil) or g1 ~= nil and not fenceAt(g1:GetAllData().vPos, g0:GetAllData().vPos) then sUncovered = "a gate that moved with its fence" end
+        end
+        n = n + 1 r[c][#r[c] + 1] = q tNew[#tNew + 1] = o
+      end
+    end
+    return n > 0 and HD.ser(r) or ""
+  end)
+  if ok then return s, tNew end
+  L("fence change not described: " .. tostring(s)) sUncovered = "a fence changed in a way this game could not describe"
+  return "", tNew
+end
+HD.fenceChange = function(bcl, r)   -- r: what fenceChanges told, its fences found already (.o)
+  local tNew = {}
+  for _, c in ipairs({ "P", "Q" }) do for _, q in ipairs(r[c]) do
+    local d = {}
+    for k, v in pairs(q.o:GetAllData()) do d[k] = v end   -- (its gate, its posts, its colours stay this game's)
+    if q[2].sBoundaryType ~= d.sBoundaryType and q[2].tFlexiColours == nil then d.tFlexiColours = nil end
+    for k, v in pairs(q[2]) do d[k] = v end
+    for k, o in pairs(q.tPosts or {}) do d[k] = o end
+    d.nEntityID, d.tSegmentData = nil, nil
+    local o = c == "P" and hb:CreateNewControlPost() or hb:CreateNewPanel()
+    o:FillData(d)
+    if c == "P" then bcl:ChangeControlPost(q.o, o) else bcl:ChangePanel(q.o, o) end
+    tNew[#tNew + 1] = { o = o }
+  end end
+  return tNew
+end
 HD.fenceDo = function(bcl, tOps)
   local V = Vector3
   local function data(t) t.oHabitatBoundaryChangeList = bcl return t end
@@ -3156,6 +3221,13 @@ local function applyBarrier(a, bLocal)
     end end
     for i = 4, 5 do if a[i] and a[i] ~= "" then for _, id in ipairs((decList(a[i]))) do existing(id) end end end
   end
+  local tChg = a[6] and a[6] ~= "" and HD.unser(a[6]) or nil
+  if tChg then
+    for _, c in ipairs({ "P", "Q" }) do for _, q in ipairs(tChg[c]) do
+      q.o = HD.fenceFind(q[1])
+      for k, x in pairs(q[3] or {}) do q.tPosts = q.tPosts or {} q.tPosts[k] = HD.fenceFind(x) end
+    end end
+  end
   local h = bLocal and ed:CreateUndoOperationsHierarchy() or prevCreate(ed)
   -- as the game's fence tool sets its hierarchy up (HabitatBoundaryEditMode._CreateChangeListHierarchy, _HandleLakesInLimbo)
   pcall(function() h:SetBoundaryEditPreviewModeModifyVolumes(true) end)
@@ -3177,6 +3249,12 @@ local function applyBarrier(a, bLocal)
   if tOps then
     local okO, errO = pcall(HD.fenceDo, bcl, tOps)
     if not okO then h:EndVolumeModificationsBlock() return "REFUSED|FENCEOP|" .. tostring(errO):gsub("|", "/") end
+  end
+  local tChanged = {}
+  if tChg then
+    local okC, tC = pcall(HD.fenceChange, bcl, tChg)
+    if not okC then h:EndVolumeModificationsBlock() return "REFUSED|BARRIER|" .. tostring(tC):gsub("|", "/") end
+    tChanged = tC
   end
   if a[2] ~= "" then
     for _, t in ipairs((decList(a[2]))) do
@@ -3220,13 +3298,13 @@ local function applyBarrier(a, bLocal)
   wait(function() return api.undo.IsOperationComplete(wt) end)
   api.undo.Checkpoint({})
   coroutine.yield()
-  for _, l in ipairs({ tNew, tNewPanels }) do for _, p in ipairs(l) do
+  for _, l in ipairs({ tNew, tNewPanels, tChanged }) do for _, p in ipairs(l) do
     local n = p.o:GetAllData().nEntityID
     if n then MPZ.Coop.tFences[n] = n end
     if p.id then tBMap[p.id] = n end   -- (the tests name them)
   end end
   if tOps then HD.fenceNote(bcl) end
-  return "OK|" .. a[1] .. "|posts=" .. #tNew .. " panels=" .. #tNewPanels
+  return "OK|" .. a[1] .. "|posts=" .. #tNew .. " panels=" .. #tNewPanels .. (tChg and " changed=" .. #tChanged or "")
 end
 H.BARRIER = function(a) return applyBarrier(a, false) end
 H.FENCEOP = function(a) return applyBarrier(a, false) end
@@ -3347,12 +3425,21 @@ local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUE
   TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, RIDEOP = true, PNAME = true, VENDOR = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 -- Two players move the same part at the same moment: each made its own move first and the other's after it, and the part stood in two
 -- places for ever. The order in which the host did them rules: the one whose move came second is told the host's last word again.
-HD.tEcho = {}
+-- That guest then has one step more than the others, unless it answers "SAME". It does no harm until undo reaches the step of that move: what was
+-- built after it is taken back the same way everywhere. (Any undo within 15 s used to cost a whole zoo, and one a minute later went wrong unseen.)
+HD.echo = function(k) local t = HD.tSteps local e = HD.tEcho[k] HD.tEcho[k] = { n = #t, s = t[#t] or "?", c = (e and e.c or 0) + 1 } end
+HD.echoUndone = function(s)   -- s: the step just taken back
+  local n, t = #HD.tSteps + 1, {}
+  for k, e in pairs(HD.tEcho) do if n <= e.n or s == e.s then t[#t + 1] = k end end
+  for _, k in ipairs(t) do HD.tEcho[k] = nil uncovered("an undo of a move that two players made of the same part", k) end
+end
 HD.movedBy = function(id, k)
   if not id then return false end
   local x, t = HD.tMoved[id], api.time.GetTotalTimeUnscaled()
-  HD.tMoved[id] = { k = k, t = t }
-  return x ~= nil and x.k ~= k and t - x.t < 15
+  -- (and the next moves of it by the same player: what it was told about the first one can reach it after them)
+  local b = x ~= nil and (x.k ~= k or x.b) and t - x.t < 15
+  HD.tMoved[id] = { k = k, t = t, b = b }
+  return b
 end
 HD.standing = function(a, k)
   for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
@@ -3366,6 +3453,7 @@ HD.standing = function(a, k)
 end
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
+  if a[1] == "UNDO" and tostring(res):sub(1, 3) == "OK|" then HD.echoUndone(HD.tUndone[#HD.tUndone] or "?") end
   local tOthers = {}
   for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
   if #tOthers == 0 and a[1] ~= "MOVE" and a[1] ~= "PARTS" or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
@@ -3394,10 +3482,10 @@ local function forward(a, res, nFromK)
     local bBoth = false
     for sId in ((a[2] or "") .. "\30"):gmatch("MOVE\29(%d+)\29") do if HD.movedBy(tonumber(sId), nFromK) then bBoth = true end end
     out("PARTS|" .. table.concat(t, "\30"), nFromK)
-    if bBoth then HD.tEcho[nFromK] = api.time.GetTotalTimeUnscaled() L("a part of it was just moved by somebody else: guest " .. nFromK .. " is told where they all stand") HD.standing(a, nFromK) end
+    if bBoth then HD.echo(nFromK) L("a part of it was just moved by somebody else: guest " .. nFromK .. " is told where they all stand") HD.standing(a, nFromK) end
   elseif c == "MOVE" then
     local bBoth = HD.movedBy(tonumber(a[2]), nFromK)
-    if bBoth then HD.tEcho[nFromK] = api.time.GetTotalTimeUnscaled() end
+    if bBoth then HD.echo(nFromK) end
     out("MOVE|" .. pid(a[2]) .. "|" .. withIds(3, 13), not bBoth and nFromK or nil)
   elseif c == "DELETE" then
     local t = {} for part in a[2]:gmatch("[^,]+") do local sId, sName = part:match("^([^~]+)~?(.*)$") t[#t + 1] = pid(sId) .. "~" .. sName end
@@ -3414,8 +3502,6 @@ local function forward(a, res, nFromK)
     out(sRest(1), nFromK)
   else
     out(sRest(1), nFromK)
-    -- it took back a move the host was just telling it again: what came last there is not known
-    if (c == "UNDO" or c == "REDO") and api.time.GetTotalTimeUnscaled() - (HD.tEcho[nFromK] or -100) < 15 then uncovered("an undo that crossed the move of the same part by somebody else", nFromK) end
   end
 end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -3483,7 +3569,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
                 if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game", not MPZ.sCoopPeer and k or nil) end
               end)
             end
-            if a[1] == "OK" and a[2] == "MOVE" and a[4] == "SAME" then HD.tEcho[k] = nil end   -- (its steps are the same as here)
+            if a[1] == "OK" and a[2] == "MOVE" and a[4] == "SAME" and HD.tEcho[k] then local e = HD.tEcho[k] e.c = e.c - 1 if e.c == 0 then HD.tEcho[k] = nil end end   -- (its steps are the same as here)
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do", k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80), k) end
             if a[1] == "OK" and a[2] == "SAMEQ" and HD.sameBack then pcall(HD.sameBack, k, a) end
@@ -3498,11 +3584,11 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- that names a part is sent before the numbers are known, so no other answer comes before.)
             if not tMapped[k] then
             elseif a[2] == "PLACE" and tonumber(a[3]) then
-              if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
+              if a[1] == "OK" then HD.told(k, tonumber(a[3]), tonumber(a[4])) end
               answered(k, { tonumber(a[3]) })
             elseif a[2] == "PARTS" then
               local t = {}
-              for x, y in tostring(a[3]):gmatch("(%d+):(%d+)") do t[#t + 1] = tonumber(x) if a[1] == "OK" then idsOf(k)[tonumber(x)] = tonumber(y) end end
+              for x, y in tostring(a[3]):gmatch("(%d+):(%d+)") do t[#t + 1] = tonumber(x) if a[1] == "OK" then HD.told(k, tonumber(x), tonumber(y)) end end
               answered(k, t)
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then

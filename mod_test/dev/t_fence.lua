@@ -1,5 +1,5 @@
 -- Fake player: a fence drawn post after post, closed, and changed, through the calls the game's fence tool makes.
--- MPZ.tFence = { sDo = "post" | "panel" | "type" | "raise" | "curve" | "delete" | "movepost", x0, z0, x1, z1 (the ends of the panel; "post": x0, z0), y, nHigh, sType }
+-- MPZ.tFence = { sDo = "post" | "panel" | "type" | "raise" | "curve" | "delete" | "movepost" | "colour", x0, z0, x1, z1 (the ends of the panel; "post": x0, z0), y, nHigh, sType }
 -- Result in MPZ.sFence; what the list of changes holds is written to the log (FENCE lists ...).
 local Vector3 = require("Vector3")
 local W = api.world.GetWorldAPIs()
@@ -80,6 +80,26 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       if t.sDo == "delete" then hb:DeletePanel(o, tEdit)
       elseif t.sDo == "type" then tSel.tPanels[o] = true hb:MultiSelectChangeType(tSel, sType, tEdit)
       elseif t.sDo == "curve" then tSel.tPanels[o] = true tEdit.nSmoothness = 0 hb:MultiSelectChangeSmoothness(tSel, tEdit, 0)
+      elseif t.sDo == "colour" then
+        tSel.tPanels[o] = true
+        local d, sTag = o:GetAllData(), nil
+        MPZ.log("FENCE colours " .. type(d.tFlexiColours) .. " " .. MPZ.dump(d.tFlexiColours):sub(1, 400))
+        for k, v in pairs(type(d.tFlexiColours) == "table" and d.tFlexiColours or {}) do sTag = type(k) == "string" and k or type(v) == "table" and (v.sSemanticTag or v.sTag) or sTag end
+        hb:MultiSelectChangeFlexiColourValue(tSel, tEdit, t.sTag or sTag or "Primary", Vector3:new(0.8, 0.1, 0.1))
+      elseif t.sDo == "movepost" then   -- as _MoveControlPost does: the post at x0, z0 goes 2 m further out, its panels follow
+        local a = post(t.x0, t.z0)
+        local d, c = a:GetAllData(), {}
+        for k, v in pairs(d) do c[k] = v end
+        c.vPos = ground(t.x0 + (t.dx or 2), t.z0 + (t.dz or 2)) c.nWorldHeight = c.vPos:GetY() + (d.nWorldHeight - d.vPos:GetY())
+        local n = hb:CreateNewControlPost() n:FillData(c) bcl:ChangeControlPost(a, n)
+        for _, oP in ipairs(hb:GetPanelsConnectedToControlPost(a)) do
+          local e, f = oP:GetAllData(), {}
+          for k, v in pairs(e) do f[k] = v end
+          local b = math.abs(e.vBasePosStart:GetX() - d.vPos:GetX()) < 0.1 and math.abs(e.vBasePosStart:GetZ() - d.vPos:GetZ()) < 0.1
+          f[b and "vBasePosStart" or "vBasePosEnd"] = c.vPos f[b and "nWorldHeightStart" or "nWorldHeightEnd"] = c.nWorldHeight
+          f.tSegmentData = nil
+          local m = hb:CreateNewPanel() m:FillData(f) bcl:ChangePanel(oP, m)
+        end
       elseif t.sDo == "raise" then
         local d, c = o:GetAllData(), {}
         for k, v in pairs(d) do c[k] = v end
@@ -93,6 +113,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         local n = hb:CreateNewPanel() n:FillData(c) bcl:ChangePanel(o, n)
       end
     end
+    bcl:RefreshAdjacentPosts()
     h:EndVolumeModificationsBlock()
     h:SetCashPos(Vector3:new(t.x0, t.y, t.z0))
     for _, k in ipairs({ "GetAddedControlPosts", "GetRemovedControlPosts", "GetChangedNewControlPosts", "GetAddedPanels", "GetRemovedPanels", "GetChangedPanels" }) do

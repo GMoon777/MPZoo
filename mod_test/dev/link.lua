@@ -565,7 +565,10 @@ local function onFrame(s, k)
       if p then p.bBusy = nil end
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
       if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k) end
-    elseif a[2] == "DONE" and M.sRole == "host" then M.tFails[k] = nil syncAnswered(k)
+    elseif a[2] == "DONE" and M.sRole == "host" then
+      -- (what it wanted to share was in the zoo it just left: the host kept every zoo back for five minutes waiting for it)
+      if M.tPlacing then M.tPlacing[k] = nil end
+      M.tFails[k] = nil syncAnswered(k)
     elseif a[2] == "FAILED" and M.sRole == "host" then
       M.sLastError = a[3]
       if p then p.bBusy = nil end

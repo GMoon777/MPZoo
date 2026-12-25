@@ -161,6 +161,8 @@ def main(n, mode, zoo):
     step("drawn: panel raised", fen("raise", 1, ",nHigh=1"), "sFence", "t_fence.lua", True)
     step("drawn: panel of another material", fen("type", 2, ",sType='glass'"), "sFence", "t_fence.lua", True)
     step("drawn: panel curved", fen("curve", 2), "sFence", "t_fence.lua")
+    step("drawn: panel of another colour", fen("colour", 1), "sFence", "t_fence.lua", True)
+    step("drawn: post moved", fen("movepost", 2), "sFence", "t_fence.lua", True)
     step("drawn: panel deleted", fen("delete", 3), "sFence", "t_fence.lua")
     step("fence pillar", gate % ("pillar", x - 6, y, z + 14), "sGate", "t_gate.lua")
     bp = "MPZ.tBp={sPath='/run/Blueprints/Habitats/HAB_Afri_SemiAqua_M.blueprint',x=%s,z=%s,fx=1,fz=0}" % (x + 60, z)
