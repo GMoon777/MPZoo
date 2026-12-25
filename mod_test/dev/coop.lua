@@ -1164,11 +1164,13 @@ HD.stepBack = function(bRedo)   -- the name of the step taken back (or made agai
   if bRedo then tA, tB = tB, tA end
   local s = table.remove(tA)
   if s then tB[#tB + 1] = s end
-  return s or "?"
+  return s or "!"   -- (older than this session: the others loaded the zoo with it in, they have no such step and must not take back another one)
 end
+HD.can = function(k) local f = api.undo[k] return type(f) ~= "function" or f() ~= false end   -- (nothing to take back here: nothing to say)
 HD.stepSame = function(bRedo, sTheirs)
   local t = bRedo and HD.tUndone or HD.tSteps
   local s = t[#t] or "?"
+  if sTheirs == "!" then return false, s end
   if s:sub(1, 1) == "D" and sTheirs and sTheirs:sub(1, 1) == "D" and s ~= sTheirs then   -- (a place read in each game: nearly the same)
     local n1, x1, y1, z1 = s:match("^(%S+) (%S+) (%S+) (%S+)$")
     local n2, x2, y2, z2 = sTheirs:match("^(%S+) (%S+) (%S+) (%S+)$")
@@ -1687,8 +1689,8 @@ HD.afterUndo = function(s)   -- this player (the host) takes a step back
   if s then HD.echoUndone(s) end
 end
 HD.saving = function() return not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() end
-rawset(undo, "Undo", function(...) if HD.saving() then return nil end if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end local s = HD.stepBack() out("UNDO|" .. s) HD.afterUndo(s) end return prevUndo(...) end)
-rawset(undo, "Redo", function(...) if HD.saving() then return nil end if not bRemote then out("REDO|" .. HD.stepBack(true)) HD.afterUndo() end return prevRedo(...) end)
+rawset(undo, "Undo", function(...) if HD.saving() then return nil end if not bRemote and HD.can("CanUndo") then if bTerOpen then bTerOpen = false out("CKPT") end local s = HD.stepBack() out("UNDO|" .. s) HD.afterUndo(s) end return prevUndo(...) end)
+rawset(undo, "Redo", function(...) if HD.saving() then return nil end if not bRemote and HD.can("CanRedo") then out("REDO|" .. HD.stepBack(true)) HD.afterUndo() end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i, tCtx)
