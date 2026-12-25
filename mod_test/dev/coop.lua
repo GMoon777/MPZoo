@@ -863,6 +863,7 @@ local function partList()
   end
   return t
 end
+HD.tPartsFor = {}   -- the same for a guest that was sent the zoo later than the others
 local tStartParts = partList()   -- the zoo as the session found it: on the host, what the file sent to the guests holds
 local function listText(t)
   local tNo, tNames, r = {}, {}, {}
@@ -949,7 +950,7 @@ local function trySend(k, s)   -- true: gone (or lost for good), false: it has t
   if bWait then return false end
   if bMissing or bList and nNone > 0 then
     tStats.nLost = (tStats.nLost or 0) + 1
-    if uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have") end   -- (in a commit, it is counted there)
+    if uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have", k) end   -- (in a commit, it is counted there)
   end
   if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80)) return true end
   local n = s:match("^PLACE|(%d+)|")
@@ -999,6 +1000,12 @@ local fnAfterCommit
 local sUncovered   -- set while a change no message describes is being prepared (see uncovered() below)
 local function clearUncovered() sUncovered = nil end
 local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo.CommitPreview, undo.Undo, undo.Redo
+HD.fnPreview = prevPreview   -- the game's own; the one below also notes the preview of the peer action being applied (see the watchdog)
+prevPreview = function(...)
+  local wt, pt = HD.fnPreview(...)
+  if bRemote and pt ~= nil then HD.ptRemote = pt end
+  return wt, pt
+end
 local bTerOpen = false   -- brush edits were sent since the last step for undo marked here
 local nTerOpen = 0       -- brush edits of another player made here since the last step for undo
 local function afterPreview(cl, wt, pt, ...)
@@ -1061,6 +1068,7 @@ end)
 -- called by a peer-action handler before it previews: takes the preview away from the local tool
 local function acquire()
   bSusp = true
+  local nBusy = 0
   repeat
     local sl = tLoc
     if sl and sl.ptReal then
@@ -1078,11 +1086,20 @@ local function acquire()
       if n >= 600 then L("local tool: its preview was not taken away after 600 frames, the peer action goes on") end
     end
     local bBusy = tUndoPrev.IsPreviewingChangeList()
-    if bBusy then coroutine.yield() end   -- (a preview nobody told this session about: learnt when its tool asks about it)
+    if bBusy then   -- (a preview nobody told this session about: learnt when its tool asks about it)
+      -- a tool that never asks held everything the others did for as long as it stayed open: it is put down, then the action gives up
+      nBusy = nBusy + 1
+      if nBusy == 300 then
+        local ok = pcall(function() require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
+        L("local tool: an unknown preview is in the way for 300 frames, the tool is put down -> " .. tostring(ok))
+      elseif nBusy >= 1200 then error("a preview of the open tool never ended", 0) end
+      coroutine.yield()
+    end
   until not bBusy
 end
 -- called when the handler is over: gives the local tool its preview back
 local function release()
+  HD.ptRemote = nil   -- the peer action is over: the preview made below is this player's
   if not bSusp then return end
   local sl = tLoc
   if sl and not sl.ptReal and not sl.bDropped and not sl.cl then
@@ -1109,9 +1126,12 @@ local function release()
   bSusp = false
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
-uncovered = function(sWhy)
+-- k: the slot of the only player whose zoo differs, when it is known. That one gets the host's zoo again (a guest asks for it itself),
+-- and nobody else loads anything.
+uncovered = function(sWhy, k)
   if MPZ.bCoopMute then return end
   L("NOT COVERED: " .. sWhy)
+  if k and MPZ.Link and MPZ.Link.sRole and MPZ.Link.Differs then pcall(MPZ.Link.Differs, k, sWhy) return end
   if MPZ.Link and MPZ.Link.sRole and MPZ.Link.ShareZoo then pcall(MPZ.Link.ShareZoo, "a change no message describes (" .. sWhy .. ")", 20) end
 end
 do
@@ -1625,7 +1645,7 @@ H.IDS = function(a)
   local k = nFrom
   if a[2] == "ASK" then
     if tStartParts == nil then return "REFUSED|IDS|gone" end
-    N.send_to(k, "IDS|LIST|" .. listText(tStartParts))
+    N.send_to(k, "IDS|LIST|" .. listText(HD.tPartsFor[k] or tStartParts))
   elseif a[2] == "LIST" and MPZ.sCoopPeer and not tMapped[k] then
     local r, nLost = pairParts(a[3] or "", a[4] or "", tStartParts)
     local t, x, n = idsOf(k), {}, 0
@@ -1642,7 +1662,7 @@ H.IDS = function(a)
   elseif (a[2] == "MAP" or a[2] == "SAME") and not MPZ.sCoopPeer then
     local t, tDiff, n = idsOf(k), {}, 0
     for id, theirs in (a[3] or ""):gmatch("(%d+):(%d+)") do tDiff[tonumber(id)] = tonumber(theirs) n = n + 1 end
-    for _, p in ipairs(tStartParts) do
+    for _, p in ipairs(HD.tPartsFor[k] or tStartParts) do
       local d = tDiff[p.id]
       if t[p.id] == nil then if d == 0 then t[p.id] = false else t[p.id] = d or p.id end end
     end
@@ -2721,7 +2741,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
-            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")", not MPZ.sCoopPeer and k or nil) end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -2729,16 +2749,16 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
                 local okS, bSame, sWhy = pcall(bpSame, bpGround(sent.x, sent.z), sTheirs or "")
                 local nMine = lakeCount() - sent.nLakes
                 L("blueprint compared with the other game: ground " .. tostring(okS and bSame) .. " (" .. tostring(sWhy) .. "), lakes " .. nMine .. " here, " .. tostring(sLakes) .. " there")
-                if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game") end
+                if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game", not MPZ.sCoopPeer and k or nil) end
               end)
             end
-            if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
+            if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do", k) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80), k) end
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
             if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then MPZ.sLastBarrier = nil uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80), k) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80), k) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then uncovered("a fence the other game could not build: " .. s:sub(1, 80), k) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
               answered(k, { tonumber(a[3]) })
@@ -2752,7 +2772,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
               matchBlueprints(k)
             end
-          elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
+          elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
+            -- that guest keeps its zoo: what it does during the save is done right after it (link.lua), never refused
+            MPZ.Link.tLater[#MPZ.Link.tLater + 1] = { s = s, k = k }
+          elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.bPartial and not MPZ.Link.tWait or MPZ.Link.tWait and MPZ.Link.tWait[k] or MPZ.Link.bPartial and MPZ.Link.Loading(k)) then
             -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
             -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
             L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
@@ -2764,12 +2787,28 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           elseif h then
             tStats.nRecv = tStats.nRecv + 1
             coFrom, coA = k, a
+            HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
             MPZ.Coop.bBusy = true
             co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
           else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
         end
       end
       if co then
+        -- An action the game never finishes: everything after it waited for ever, and the two zoos drifted apart in silence. It is
+        -- given up after 40 s (nothing legitimate takes that long), its preview is taken away, and the zoo is synchronised again.
+        HD.nCoFrames = HD.nCoFrames + 1
+        if MPZ.bFrozen then HD.tCo = api.time.GetTotalTimeUnscaled() end
+        local bStuck = HD.nCoFrames > 300 and api.time.GetTotalTimeUnscaled() - HD.tCo > (MPZ.nStuckAfter or 40)
+        if bStuck then
+          L("STUCK: " .. table.concat(coA, "|"):sub(1, 200) .. " (from " .. coFrom .. ") given up after " .. HD.nCoFrames .. " frames")
+          local pt = HD.ptRemote
+          HD.ptRemote = nil
+          if pt ~= nil and tUndoPrev.IsPreviewingChangeList() then local okP, errP = pcall(tUndoPrev.CancelPreview, pt) L("its preview is taken away -> " .. tostring(okP) .. (okP and "" or " " .. tostring(errP))) end
+          local bWasRelease = HD.bGivingUp
+          HD.bGivingUp = true
+          co = coroutine.create(function() if bWasRelease then bSusp = false else release() end error("given up, the game never finished it", 0) end)
+          HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
+        end
         bRemote = true
         nFrom = coFrom
         local ok, res = coroutine.resume(co)
@@ -2778,6 +2817,11 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         if not ok or coroutine.status(co) == "dead" then
           co = nil
           MPZ.Coop.bBusy = false
+          if HD.bGivingUp then
+            HD.bGivingUp = nil
+            -- a guest asks for the host's zoo; the host, whose zoo is everybody's, sends it to the one whose action it could not do
+            uncovered("an action this game never finished: " .. tostring(coA and coA[1]), coFrom)
+          end
           if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
           N.send_to(coFrom, tostring(res))
           local okF, errF = pcall(forward, coA, res, coFrom)
@@ -2790,13 +2834,25 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   end
   L("stopped")
 end)
-MPZ.Coop.Forget = function(k) tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
+-- host: guest k is about to load the zoo just saved, while the others keep theirs. What was known of its game is forgotten, the parts
+-- the file holds are noted, and the names this session gave to staff and zones are told before anything else.
+MPZ.Coop.Rejoin = function(k)
+  MPZ.Coop.Forget(k)
+  HD.tPartsFor[k] = partList()
+  for _, x in ipairs({ { "STAFF", MPZ.StaffSync }, { "ZONE", MPZ.ZoneSync } }) do
+    local ok, s = pcall(function() return x[2] and x[2].KeysText and x[2].KeysText() end)
+    if not ok then L("names of " .. x[1] .. " not read: " .. tostring(s))
+    elseif s and s ~= "" then N.send_to(k, x[1] .. "|KEYS|" .. s) end
+  end
+  L("guest " .. k .. " loads the zoo again: " .. #HD.tPartsFor[k] .. " parts in it")
+end
+MPZ.Coop.Forget = function(k) HD.tPartsFor[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
 MPZ.Coop.Uninstall = function()
   bStop = true
   if MPZ.PartSet then pcall(MPZ.PartSet.Uninstall) end
   rawset(ed, "CreateUndoOperationsHierarchy", prevCreate)
   if type(prevSetTerAct) == "function" then rawset(ed, "SetTerrainActionOnMoveObject", prevSetTerAct) end
-  rawset(undo, "PreviewChangeList", prevPreview) rawset(undo, "CommitPreview", prevCommit)
+  rawset(undo, "PreviewChangeList", HD.fnPreview) rawset(undo, "CommitPreview", prevCommit)
   rawset(ws, "LoadBlueprintFromFile", prevLoadBp)
   for k, f in pairs(tVolPrev) do if k:sub(1, 3) == "hb:" then rawset(api.world.GetWorldAPIs().habitatboundary, k:sub(4), f) elseif k:sub(1, 3) == "st:" then rawset(api.world.GetWorldAPIs().staff, k:sub(4), f) else rawset(vol, k, f) end end
   for k, f in pairs(tGtPrev) do rawset(gt, k, f) end

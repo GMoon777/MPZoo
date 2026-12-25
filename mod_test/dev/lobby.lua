@@ -391,7 +391,15 @@ tUi.leave = function() B.sError = nil B.Leave("closed") end
 tUi.ready = function(s) B.bReady = s == "1" send("LOBBY|READY|" .. (B.bReady and "1" or "0")) end
 tUi.chat = function(s) B.Say(s) end
 tUi.invite = function() B.sError = nil B.Invite() end
-tUi.stopwait = function() local K = link() if K.sRole == "host" and K.StopWaiting then
+tUi.stopwait = function() local K = link() if K.sRole == "host" and K.StopWaiting and K.tWait then
+  -- one click threw the players still loading out of the game, and they had to load everything again: a second one is asked for
+  if not B.tStopAsk or now() - B.tStopAsk > 15 then
+    B.tStopAsk = now()
+    sys(T("Attention : cela déconnecte les joueurs qui chargent encore, et ils devront tout recharger. Cliquez encore une fois pour confirmer.",
+      "Careful: this disconnects the players still loading, and they will have to load everything again. Click once more to confirm."))
+    return
+  end
+  B.tStopAsk = nil
   local n = K.StopWaiting("the host stopped waiting")
   if n > 0 then sys(T("Vous avez arrêté d'attendre : la partie reprend. Les joueurs écartés pourront revenir.", "You stopped waiting: the game goes on. The players left out can come back.")) end
 end end

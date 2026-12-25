@@ -4,7 +4,8 @@
 --   STAFF|LIFT|key              a staff member picked up to be moved
 --   STAFF|MOVE|key|x,y,z        ... and put down
 -- A staff member is named by a key that is the same in both games, never by its entity id:
---   "s<staff id>" for those of the save (staff:GetStaffID), "h<n>" / "g<n>" for those hired by the host / the guest in this session.
+--   "s<staff id>" for those of the save (staff:GetStaffID), "h<n>" / "g<tag>-<n>" for those hired by the host / a guest in this session.
+--   STAFF|KEYS|id=key;...       the host, to a guest that loads the zoo while the session goes on: the names given since it started
 -- WRITTEN WITH THE GAME CLOSED (20/12/2026): nothing here has run yet. To check on the first run:
 --   1. MPZ.StaffSync.Roster() gives the same text on both PCs (i.e. GetStaffID is the same in both games);
 --   2. the calls made from the research screen (another world, the "hub") still go through the wrappers below.
@@ -51,7 +52,23 @@ local function scan()
 end
 M.Scan = scan
 local nHireSeq = 0
-local function newKey() nHireSeq = nHireSeq + 1 return (MPZ.sCoopPeer and "g" or "h") .. nHireSeq end
+-- each guest has a tag of its own: with two guests, both called their first employee "g1", and the second one was refused everywhere
+local function tag()
+  local h, s = 0, tostring(MPZ.Lobby and MPZ.Lobby.Name and MPZ.Lobby.Name() or "") .. tostring(api.time.GetTotalTimeUnscaled())
+  for i = 1, #s do h = (h * 31 + s:byte(i)) % 1679616 end
+  return string.format("%x", h)
+end
+local sPrefix = MPZ.sCoopPeer and ("g" .. tag() .. "-") or "h"
+local function newKey() nHireSeq = nHireSeq + 1 return sPrefix .. nHireSeq end
+-- host: the staff whose name is not the one a game gives when it loads the zoo now
+M.KeysText = function()
+  local r = {}
+  for _, e in ipairs(S:GetAllStaffEntities() or {}) do
+    local id, sKey = try(function() return S:GetStaffID(e) end), M.tKeyOf[e]
+    if id ~= nil and sKey and sKey ~= "s" .. tostring(id) then r[#r + 1] = tostring(id) .. "=" .. sKey end
+  end
+  return table.concat(r, ";")
+end
 
 -- ---------------------------------------------------------------- values in a message
 local function enc(v)
@@ -163,6 +180,16 @@ A.CALL = function(a)
   local ok, err = apply(function() return prev(tApi[sApi], e, table.unpack(t, 1, n)) end)
   if not ok then return "ERROR|STAFF|CALL|" .. sFn .. "|" .. tostring(err) end
   return "OK|STAFF|CALL|" .. sFn .. "|" .. sKey
+end
+A.KEYS = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|STAFF|KEYS|host" end
+  local t, n = {}, 0
+  for id, sKey in tostring(a[3]):gmatch("([^=;]+)=([^=;]+)") do
+    local e = M.tByKey["s" .. id]
+    if e then t[sKey] = e M.tByKey["s" .. id] = nil n = n + 1 else L("no staff " .. id .. " here for the host's " .. sKey) end
+  end
+  for sKey, e in pairs(t) do register(sKey, e) end   -- (all taken away first: a name may have belonged to another)
+  return "OK|STAFF|KEYS|" .. n
 end
 A.HIRE = function(a)
   local sKey, sType, v = a[3], a[4], pv(a[5])

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.7-gm1 - three players and more (fork)
+
+Written from the log of a host with two guests (0.5.5: 24 full reloads in an hour and a half). Tested against a mocked game with three
+players (`sync_test.py`); **not tried in the real game yet**.
+
+- **Only the player who needs the zoo loads it.** Joining, coming back after a crash, asking for a synchronisation, refusing an undo, a
+  fence, a path or a lake: that player alone gets the zoo, the others wait paused and keep theirs. What they do during the save is done after it.
+- **A synchronisation asked for while the zoo is on its way** no longer makes everybody load a second time.
+- **What a guest did and the host could not do** makes that guest take the host's zoo (that action is lost) instead of everybody loading.
+- **A load the game refuses because another is pending** is asked again; one that failed is sent again twice, then the players are told.
+  That player used to go on alone in a zoo nobody updated.
+- **An action the game never finishes** is given up after 40 s, and that player gets the zoo again. It used to block everything after it, then
+  close the connection after 45 s as if the other player had crashed.
+- **A session that stopped working** (what the others did was read and thrown away in silence) starts again and synchronises.
+- **An open tool that blocks the others' actions** is put down after 300 frames.
+- **Staff hired by two guests** no longer get the same name in the messages (the second one was refused everywhere).
+- "Stop waiting" asks for a second click: it disconnects the players still loading.
+
 ## 0.5.7 - lakes cut or joined without a reload
 
 - **New: joining two lakes, or cutting a lake in two, no longer reloads the zoo of the others.** These are the two marks the

@@ -2,7 +2,7 @@
 of the game's staff / research functions, linked by a fake network. It checks the module's own logic (keys, messages,
 no echo, refusals); it says nothing about how the real game functions behave.
   python offline_test.py"""
-import os, sys
+import os, re, sys
 import lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOCK = r'''
@@ -157,11 +157,12 @@ H.eval('function(e) %s:CancelResearch(e) end' % RS)(E(H, 's3')); pump(); check('
 e = H.eval('MPZ.Hire')('Keeper', 42); w = pump()
 check('embauche hote : message HIRE avec cle h1', w and w[0].startswith('STAFF|HIRE|h1|Keeper|42.000,0.000,2.000') and w[1].startswith('OK|STAFF|HIRE|h1'), str(w))
 check('embauche : nouvel employe des deux cotes', 'h1:Keeper' in same('embauche hote : listes identiques'))
-G.eval('MPZ.Hire')('Vet', 43); w = pump(); check('embauche invite : cle g1', 'g1:Vet' in same('embauche invite : listes identiques'), str(w[:1]))
+G.eval('MPZ.Hire')('Vet', 43); w = pump(); check('embauche invite : cle g<tag>-1', re.search(r'g\w+-1:Vet', same('embauche invite : listes identiques')) is not None, str(w[:1]))
+KV = G.eval('(function() for k in pairs(MPZ.StaffSync.tByKey) do if k:match("^g%w+%-1$") then return k end end end)()')
 G.eval('function(e) %s:SetSalary(e, 1700) end' % ST)(E(G, 'h1')); pump(); check('action sur un employe embauche par l\'autre', 'h1:Keeper:pay=1700' in same('salaire du nouvel employe'))
-H.eval('function(e) local W = api.world.GetWorldAPIs() W.staff:SetStaffMemberSuspended(e, true) W.transform:SetPosition(e, require("Vector3"):new(9, 8, 7)) W.staff:SetStaffMemberSuspended(e, false) end')(E(H, 'g1')); w = pump()
+H.eval('function(e) local W = api.world.GetWorldAPIs() W.staff:SetStaffMemberSuspended(e, true) W.transform:SetPosition(e, require("Vector3"):new(9, 8, 7)) W.staff:SetStaffMemberSuspended(e, false) end')(E(H, KV)); w = pump()
 check('deplacement : LIFT puis MOVE', [x.split('|')[1] for x in w if x.startswith('STAFF|')] == ['LIFT', 'MOVE'], str(w))
-check('deplacement applique', G.eval('MPZ.StaffSync.Pos("g1")') == '9.000,8.000,7.000', G.eval('MPZ.StaffSync.Pos("g1")'))
+check('deplacement applique', G.eval('MPZ.StaffSync.Pos("%s")' % KV) == '9.000,8.000,7.000', G.eval('MPZ.StaffSync.Pos("%s")' % KV))
 r = G.eval('MPZ.Deliver')('STAFF|CALL|staff|SetSalary|s99|n5'); check('employe inconnu : refuse', r.startswith('REFUSED|'), r)
 r = G.eval('MPZ.Deliver')('STAFF|CALL|staff|GetAllStaffEntities|s1|'); check('fonction hors liste : refusee', r.startswith('REFUSED|'), r)
 r = G.eval('MPZ.Deliver')('STAFF|HIRE|h1|Keeper|1,2,3|z'); check('cle deja prise : refusee', r.startswith('REFUSED|'), r)
