@@ -2006,9 +2006,9 @@ local function commitVol(clh, tCheckpoint)
     if bApprox then break end
     coroutine.yield()
   end
-  clh:BeginVolumeModificationsBlock()
+  -- (no block of volume changes around this, as the game's path tool: a block opened while a preview is shown crashed the game about once in
+  -- 250 fences in the tests)
   clh:SetPerformTerrainModificationsModifyVolumes(true)
-  clh:EndVolumeModificationsBlock()
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then

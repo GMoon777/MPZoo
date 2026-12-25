@@ -42,9 +42,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(cl) end
     while not api.undo.IsOperationComplete(wt) do Y() end
-    h:BeginVolumeModificationsBlock()
     h:SetPerformTerrainModificationsModifyVolumes(true)
-    h:EndVolumeModificationsBlock()
     local b, n = api.undo.CanCommitPreview(pt), 0
     while b == nil and n < 600 do Y() n = n + 1 b = api.undo.CanCommitPreview(pt) end
     if not b then
