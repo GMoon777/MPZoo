@@ -16,9 +16,12 @@
   eight at most. Tried in the game on one PC, with messages like those of the tool (a shape and its automatic paint): 40
   edits made in 0.45 s instead of 3.4 s, the same ground at 615 points, one undo for the whole stroke. Edits tied to a lake
   are made one by one as before.
-- **Fixed: an object in hand when the zoo is sent again.** If another player had just built something, the game kept showing
-  the object under a name nobody knew any more. The guest's game then stopped at the first action after the load (three
-  times out of three in the logs of our tests), and the host's game no longer received anything. Replayed without the game.
+- **Fixed: the guest's game stopped just after the zoo was sent again, with an object in hand** (tried on two PCs). About seven
+  loads out of ten did it in our tests. The mod kept objects of the old zoo until its next session started, just after the
+  load; they were then destroyed in a zoo that was gone. They are now given back before the zoo is left, by the host too when
+  it takes the zoo of a guest back from the hub. Ten loads in a row with a plant in hand: no stop.
+- **Fixed: an open tool forgotten when the session starts again.** If another player had just built something, the game kept
+  showing the object in hand under a name nobody knew any more, and could receive nothing after that.
 
 ## 0.5.6 - paths edited or moved without a reload
 

@@ -2796,6 +2796,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           local ba = HD.tBat
           HD.tBat = nil
           sHeld, kHeld = s, k
+          if type(s) == "string" and s:sub(1, 4) == "SIM|" and not MPZ.bSimInOrder and MPZ.SimSync then MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1 end   -- (read after that change: no longer fresh)
           s, bGot = nil, true
           coFrom, coA, coBat = ba.k, ba.tA[1], ba
           MPZ.Coop.bBusy = true
@@ -2921,6 +2922,8 @@ MPZ.Coop.Uninstall = function()
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
   for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end
   MPZ.bCoop = nil
+  -- (the tasks end at their next frame: what they would hold until then is let go now)
+  tLoc, HD.tBat, HD.tPlus = nil, nil, {}
 end
 MPZ.Coop.tInject = tInject
 MPZ.bCoop = true

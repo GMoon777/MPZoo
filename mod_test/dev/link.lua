@@ -96,7 +96,37 @@ M.StopSession = function(sWhy)
   if not MPZ.bSession then return end
   L("session stop (" .. tostring(sWhy) .. ")")
   MPZ.bSession = false
+  M.tStopped = now()
   if MPZ.SessionStop then local ok, err = pcall(MPZ.SessionStop) if not ok then L("session stop error " .. tostring(err)) end end
+end
+-- An object of a zoo (a preview, a change list, an object that was in hand...) must be destroyed while that zoo is still
+-- there. The table of the stopped session kept some of them until the next session took its place, just after the load: Lua
+-- then destroyed them in a zoo that was gone, and the game stopped (seven reports of the game with the same calls, 23-25/12/2026).
+-- Called once the session is stopped, before the zoo is unloaded. What is read between two sessions is kept.
+M.DropWorld = function()
+  if MPZ.bSession then return false end
+  local c = MPZ.Coop
+  if MPZ.bCoop and c and c.Uninstall then pcall(c.Uninstall) end   -- (a session that failed half way through its start)
+  if c then MPZ.Coop = { H = {}, N = c.N, tInject = {}, tStats = c.tStats, bStopped = true } c = nil end   -- (c: it would keep them itself)
+  MPZ.PartSet, MPZ.tPrevLeft = nil, nil
+  if M.tStopped and now() - M.tStopped > 1 then MPZ.tTasks = {} end   -- (all ended by then: they end at their next frame)
+  global.collectgarbage() global.collectgarbage()   -- (twice: what a destroyed object held goes with the second)
+  return true
+end
+-- The tasks of a session end at their next frame and hold its objects until then. When the zoo is left in the very frame that
+-- stopped the session, it is done again three frames later, if that zoo is still there.
+local function zooNow() local ok, s = pcall(function() local w = api.world.GetActive() return tostring(w) .. " " .. tostring(api.world.GetScript(w)) end) return ok and s or nil end
+M.LeaveWorld = function()
+  local ok, r = pcall(M.DropWorld)
+  L("objects of the zoo given back before it is left -> " .. tostring(ok) .. " " .. tostring(r))
+  M.tDrop = { nTick = (MPZ.nTicks or 0) + 3, sZoo = zooNow() }
+end
+M.DropAgain = function()
+  local d = M.tDrop
+  if not d or (MPZ.nTicks or 0) < d.nTick then return false end
+  M.tDrop = nil
+  if not d.sZoo or zooNow() ~= d.sZoo then return false end
+  return (pcall(M.DropWorld))
 end
 local function startSession()
   MPZ.sCoopPeer = M.sRole == "guest" and M.sPeer or nil
@@ -114,6 +144,7 @@ if not MPZ.fnRequestTransition then
     MPZ.bLeavingZoo = true
     if MPZ.Link then
       pcall(MPZ.Link.StopSession, "world transition")
+      pcall(MPZ.Link.LeaveWorld)
       MPZ.Link.tReady = nil
       if MPZ.Link.sState ~= "loading" then MPZ.Link.bAsked = false end   -- back in a zoo later: ask the host for the current one
     end
@@ -172,7 +203,7 @@ if not MPZ.fnRequestReturnToStart and api.game.RequestReturnToStart then
   global.rawset(api.game, "RequestReturnToStart", function(...)
     MPZ.log("LINK return to the main menu requested")
     MPZ.bLeavingZoo = true
-    if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
+    if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") pcall(MPZ.Link.LeaveWorld) MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
     return MPZ.fnRequestReturnToStart(...)
   end)
 end
@@ -504,7 +535,7 @@ M.HandoffAbort = function(sWhy)
   L("handoff given up: " .. tostring(sWhy))
   local k = M.nHandoffFrom
   M.nHandoffFrom, M.tHandoffStart = nil, nil
-  if M.sState == "handoff" then M.sState = "idle" end
+  if M.sState == "handoff" or M.sState == "hostwaiting" then M.sState = "idle" end
   M.bHostSyncing = false
   M.ResumeAfterSync()
   if k and M.tPeers[k] then sendTo(k, "HANDOFF|ABORT|" .. tostring(sWhy):gsub("[|%c]", " ")) end
@@ -616,7 +647,7 @@ M.ShareZoo = function(sWhy, nDelay)
   if M.sRole == "guest" and t - (M.tSaidPlacing or -99) > 20 then M.tSaidPlacing = t send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
 end
 M.StillBuilding = function() if M.tShareAt and now() - (M.tShareFirst or now()) < 300 then M.tShareAt = global.math.max(M.tShareAt, now() + 20) end end
-M.Handing = function() return M.sHandoff == "sending" or M.sHandoff == "sent" or M.sState == "handoff" or M.sState == "hostloading" end
+M.Handing = function() return M.sHandoff == "sending" or M.sHandoff == "sent" or M.sState == "handoff" or M.sState == "hostwaiting" or M.sState == "hostloading" end
 M.ArrivalsMine = function()
   if M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") elseif M.sRole == "host" then M.tHostBring = now() end
 end
@@ -652,9 +683,14 @@ end
 M.HandoffLoad = function(a)
   local nGot = N.file_done()
   if nGot ~= M.nFileSize then M.HandoffAbort("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) return end
+  -- (as a guest does: the tool in hand is put down, the session stopped, and the load waits for the tool to be closed)
+  pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
+  M.StopSession("handoff")
+  M.sState = "hostwaiting" M.tClosedAt = nil M.tLoadAt = now() + 0.5
+end
+local function hostLoad()
   local sMode = M.GameMode()
   if sMode then pcall(function() api.game.GetEnvironment():RequireInterface("Interfaces.INextWorldDataManager"):SetGameMode(sMode) end) end
-  M.StopSession("handoff")
   local ok, r = pcall(function() return lsm():RequestLoadParkFromFile(sFileVfs) end)
   L("host loads the guest's zoo -> " .. tostring(ok) .. " " .. tostring(r))
   if not ok or r ~= true then M.HandoffAbort("the host could not load it") return end
@@ -724,6 +760,7 @@ M.State = function()
 end
 local nGen = M.nGen
 M.Tick = function()
+  if M.tDrop then M.DropAgain() end
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
   -- The load of a zoo that was sent waits for the guest's open tool to be really closed (asked in guestBegin): the game's mode is
@@ -747,7 +784,7 @@ M.Tick = function()
     if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + 15 then
       L("load starts (mode " .. tostring(okM and sMode) .. ", preview " .. tostring(okP and bPrev) .. ", waited " .. string.format("%.1f", t - M.tLoadAt + 0.5) .. " s)")
       M.tLoadAt, M.tClosedAt = nil, nil
-      if M.sState == "receiving" then guestLoad() end
+      if M.sState == "receiving" then guestLoad() elseif M.sState == "hostwaiting" then hostLoad() end
     end
   end
   for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end

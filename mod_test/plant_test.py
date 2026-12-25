@@ -79,6 +79,20 @@ elif 'hand6' in sys.argv:
         if not ok or not alive(2): break
         a0, b0 = cnt(1), cnt(2); r = UNDO(); time.sleep(8)
         check('rechargement %d : annuler par l\'invite, retire chez les deux, les jeux tiennent' % n, alive(1) and alive(2) and cnt(1) == a0 - 1 and cnt(2) == b0 - 1, '%s PC1 %d->%d PC2 %d->%d' % (r, a0, cnt(1), b0, cnt(2)))
+elif 'hand8' in sys.argv:
+    # The guest's zoo loaded again six times in the same game with a plant in hand, every other time after an action of the host.
+    # About seven loads out of ten stopped the guest's game (23-25/12/2026): the objects of the old zoo were destroyed after it was gone.
+    for n in range(1, 7):
+        hand(2)
+        if n % 2 == 0: place(1, 'Plant_Candelabra_Aloe_Medium_01', 57 + 3 * n, -388, 4)
+        n0 = val(2, 'MPZ.Link.nSyncs'); lua(2, "MPZ.Link.Resync() return 'asked'", 4); t = time.time()
+        while time.time() - t < 120:
+            time.sleep(3); a, b = both('MPZ.Link.State()')
+            if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
+            if time.time() - t > 45 and not alive(2): break
+        dt = time.time() - t; time.sleep(8)
+        if not check('rechargement %d sur 6, plante en main : les jeux tiennent' % n, alive(2) and alive(1) and val(2, 'MPZ.Link.nSyncs') != n0, '%.0f s, apercu %s' % (dt, val(2, PREV) if alive(2) else 'jeu arrete')): break
+        if not place(2, 'Plant_Candelabra_Aloe_Large_01', 57 + 3 * n, -384, 4): break
 elif 'hand3' in sys.argv or 'hand7' in sys.argv:
     # issue 1, read again: every crash or freeze of the host came after the guest (re)joined while the host was already building.
     # The host has a plant in hand, THEN the zoo is sent again (the session restarts in the host's game), then the guest places.

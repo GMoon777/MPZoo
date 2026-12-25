@@ -54,6 +54,8 @@ return function(G)
   local tPkgMade, tTrk = {}, {}
   local function lakeNear() return 7 end
 """ + handler + """
+  MPZ.SimSync = {}
+  H.SIM = function() log("sim " .. tostring(MPZ.SimSync.bLate)) MPZ.SimSync.bLate = nil return "OK|SIM" end
   H.UNDO = function() wait(function() return true end) log("undo") return "OK|UNDO" end
   MPZ.Coop.H = H
   local function uncovered() end
@@ -122,4 +124,7 @@ for i in range(3): w.feed(1, 1, T('dig', i))
 w.run(1); w.hold(True); w.feed(1, 1, T('dig', 9)); w.run(30)
 check('held link: what was read is made, nothing more is read', ops(w) == 'dig0 dig1 dig2', ops(w))
 w.hold(False); w.run(30); check('released: the rest follows', ops(w) == 'dig0 dig1 dig2 dig9', ops(w))
+# 9. the host's clock read right behind an edit waits for that edit: no longer fresh. Read with nothing before it: fresh
+w = world(); w.run(3); w.feed(4, 1, T('dig', 1)); w.feed(4, 1, 'SIM|1'); w.feed(30, 1, 'SIM|2'); w.run(40)
+check('the clock behind an edit is said to be late, the next one is not', lines(w, 'sim') == ['sim true', 'sim nil'], lines(w, 'sim'))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

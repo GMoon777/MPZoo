@@ -43,6 +43,7 @@ TESTS = {
     'clock':     T(['clock_test.py'], what='the clock of slow and fast PCs'),
     'queue':     T(['queue_test.py'], what='order of the messages about parts'),
     'terbatch':  T(['terbatch_test.py'], what='edits of a brush stroke received together: one change, same order, every message answered'),
+    'dropworld': T(['dropworld_test.py'], what='the objects of a zoo are destroyed before that zoo is left'),
     'preview':   T(['preview_test.py'], what='the preview of an open tool across a restart of the session, with a pretend undo system'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
@@ -60,6 +61,7 @@ TESTS = {
     'planthand5': T(['plant_test.py', 'hand5'], 'session', 10, what='one object then a group in the same frame while the guest has a plant in hand (issue 4)'),
     'planthand4': T(['plant_test.py', 'hand4'], 'session', 15, what='the zoo of the guest loaded again while the guest has a plant in hand, then undo'),
     'planthand7': T(['plant_test.py', 'hand7'], 'session', 15, what='the zoo sent again after the guest built while the host had a plant in hand, then the guest places: nothing waits behind a preview nobody knows'),
+    'planthand8': T(['plant_test.py', 'hand8'], 'session', 15, what='the zoo of the guest loaded again six times with a plant in hand: its game holds'),
     'planthand6': T(['plant_test.py', 'hand6'], 'session', 15, what='the zoo of the guest loaded again after the host built while the guest had a plant in hand: no preview left open, no crash'),
     'planthand2': T(['plant_test.py', 'hand2'], 'session', 15, what='a plant placed while the guest has one in hand (issue 1)'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
@@ -108,11 +110,11 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'terbatch', 'fence', 'clock', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'clock', 'menu', 'lobby', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2', 'lake1', 'lake2'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'terbatch', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2', 'lake1', 'lake2'],
-    'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
+    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'lag1', 'lag2', 'lake1', 'lake2'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'lag1', 'lag2', 'lake1', 'lake2'],
+    'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
 }
