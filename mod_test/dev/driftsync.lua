@@ -233,6 +233,7 @@ local function places(Y)
     end
     if Y() then return nil end
   end
+  if MPZ.FenceSync and MPZ.FenceSync.Still and not MPZ.FenceSync.Still() then return nil end   -- (a fence may be half replaced: another time)
   pcall(function()
     local tSeen = {}
     for _, e in ipairs(W.habitat:GetHabitats() or {}) do

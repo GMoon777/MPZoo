@@ -120,11 +120,13 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       local okL, l = pcall(function() return bcl[k](bcl) end)
       MPZ.log("FENCE lists " .. t.sDo .. " " .. k .. " " .. (okL and kinds(l) or "error " .. tostring(l)))
     end
+    MPZ.log("FENCE step: preview")
     local cl = h:GetFullUndoChangeList()
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(cl) end
     while not api.undo.IsOperationComplete(wt) do Y() end
     h:BeginVolumeModificationsBlock() h:SetPerformTerrainModificationsModifyVolumes(true) h:EndVolumeModificationsBlock()
+    MPZ.log("FENCE step: can it be committed")
     local b, n = api.undo.CanCommitPreview(pt), 0
     while b == nil and n < 600 do Y() n = n + 1 b = api.undo.CanCommitPreview(pt) end
     if not b then
@@ -133,7 +135,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       while not api.undo.IsOperationComplete(wt) do Y() end
       return "REFUSED " .. tostring(b) .. " " .. table.concat(w, " ")
     end
+    if (t.nHold or 0) > 0 then for _ = 1, t.nHold do Y() end end   -- (as a player who looks before the click)
+    MPZ.log("FENCE step: commit")
     wt = api.undo.CommitPreview(pt)
+    MPZ.log("FENCE step: committed")
     while not api.undo.IsOperationComplete(wt) do Y() end
     api.undo.Checkpoint({})
     return "DONE"

@@ -3117,17 +3117,21 @@ HD.fenceChanges = function(b)   -- the text (empty: none), the new objects
   local tNew = {}
   local ok, s = pcall(function()
     local r, n = { P = {}, Q = {} }, 0
-    for c, g in pairs({ P = "GetChangedNewControlPosts", Q = "GetChangedPanels" }) do
+    local tMoves = {}
+    for _, c in ipairs({ "P", "Q" }) do
+      local g = c == "P" and "GetChangedNewControlPosts" or "GetChangedPanels"
       for oOld, o in pairs(b[g](b) or {}) do
         local d, d0 = o:GetAllData(), oOld:GetAllData()
-        local q = { HD.fencePlace(oOld), HD.fenceData(d) }
+        if c == "P" then tMoves[#tMoves + 1] = { d0.vPos, d.vPos } end
+        local q = { c == "P" and { "P", v3t(d0.vPos) } or { "Q", v3t(d0.vBasePosStart), v3t(d0.vBasePosEnd) }, HD.fenceData(d) }
         if c == "Q" then
-          -- (joined to other posts than before: told by their places)
-          for _, x in ipairs({ "oStartControlPost", "oEndControlPost" }) do
-            if d[x] and d0[x] and not fenceAt(d[x]:GetAllData().vPos, d0[x]:GetAllData().vPos) then
+          -- (joined to other posts than before: told by their places. The ends of the panel say where its posts are: the posts a panel names are
+          -- not asked, one that an undo replaced may be gone from the game)
+          for x, s in pairs({ oStartControlPost = "vBasePosStart", oEndControlPost = "vBasePosEnd" }) do
+            if not fenceAt(d[s], d0[s]) then
               local bMoved = false   -- (the same post, moved in this very change)
-              for oP, oN in pairs(b:GetChangedNewControlPosts() or {}) do if fenceAt(oP:GetAllData().vPos, d0[x]:GetAllData().vPos) and fenceAt(oN:GetAllData().vPos, d[x]:GetAllData().vPos) then bMoved = true end end
-              if not bMoved then q[3] = q[3] or {} q[3][x] = HD.fencePlace(d[x]) end
+              for _, m in ipairs(tMoves) do if fenceAt(m[1], d0[s]) and fenceAt(m[2], d[s]) then bMoved = true end end
+              if not bMoved then q[3] = q[3] or {} q[3][x] = { "P", v3t(d[s]) } end
             end
           end
           local g1, g0 = d.oAttachedProp, d0.oAttachedProp

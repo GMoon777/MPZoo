@@ -1,7 +1,7 @@
 """Does an action give the same zoo when another player does it?  One real game, one scripted guest.
 Each action is done by the host with the calls the game's own tools make, and what the guest is told is kept. The host takes it back, the guest
 sends the very same words, and the zoo must look as it did after the host's own action; then the guest takes it back.
-  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated]
+  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated] [<n> [old]: n changes of a fence in a row]
 Same needs as realgame_test.py (token.txt). Nothing is saved: do not save the zoo when the game asks."""
 import sys, time, os, re
 from realgame_test import *
@@ -162,6 +162,19 @@ def main(n, mode, zoo):
     step("drawn: panel raised", fen("raise", 1, ",nHigh=1"), "sFence", "t_fence.lua", True)
     step("drawn: panel of another material", fen("type", 2, ",sType='glass'"), "sFence", "t_fence.lua", True)
     step("drawn: panel curved", fen("curve", 2), "sFence", "t_fence.lua")
+    if STRESS:   # the same changes over and over, while the mod reads the wear of the fences as often as it can
+        n, how = int(STRESS[0]), STRESS[1] if len(STRESS) > 1 else "new"
+        lua("MPZ.FenceSync.nPeriod=0 " + ("MPZ.FenceSync.Still=function() return true end " if how == "old" else "") + "return 'ok'")
+        for i in range(n):
+            do, more = (("curve", ""), ("type", ",sType='glass'"), ("raise", ",nHigh=0.5"), ("type", ",sType='Brick_Red'"), ("raise", ",nHigh=-0.5"))[i % 5]
+            lua("%s return dofile('%st_fence.lua')" % (fen(do, 2 if i % 2 else 1, more + ",nHold=%d" % (i % 4 * 15)), D), 6)
+            until(lambda: val("MPZ.sFence", 3) not in ("running", "NO REPLY"), 20, 0.2); r = val("MPZ.sFence", 3)
+            if i % 3 == 0: lua("api.undo.Undo() return 'ok'"); time.sleep(0.6)
+            if i % 6 == 0: lua("api.undo.Redo() return 'ok'"); time.sleep(0.6)
+            up = val("'up'") == "up"
+            if not up or i % 20 == 0: say("change", i, do, r or "done", "game answers:", up)
+            if not up: break
+        check("the game holds %d changes of a fence (%s)" % (n, how), up)
     step("drawn: panel of another colour", fen("colour", 1), "sFence", "t_fence.lua", True)
     step("drawn: post moved", fen("movepost", 2), "sFence", "t_fence.lua", True)
     step("drawn: panel deleted", fen("delete", 3), "sFence", "t_fence.lua")
@@ -179,4 +192,5 @@ def main(n, mode, zoo):
     G.send("BYE|left"); time.sleep(1); G.stop = True
 if __name__ == "__main__":
     ONLY = [w.strip() for w in sys.argv[4].split(",")] if len(sys.argv) > 4 else []
+    STRESS = sys.argv[5:]
     main(sys.argv[1], sys.argv[2], sys.argv[3])
