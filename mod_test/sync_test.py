@@ -1,7 +1,9 @@
 """Offline test of the synchronisation (dev/link.lua) with the real session core (dev/coop.lua), staffsync.lua and zonesync.lua, the game closed: three Lua
 states (a host, two guests), a small imitation of the game around them and a fake network. It checks who loads the zoo, when, and that nothing is lost in
 silence; it says nothing about how the real game loads or saves.   python sync_test.py"""
-import os, re, sys, lupa
+import os, re, sys
+try: from lupa.lua53 import LuaRuntime as LUA   # (the version of the game)
+except ImportError: from lupa import LuaRuntime as LUA
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = {f: open(os.path.join(HERE, 'dev', f + '.lua'), encoding='utf-8').read() for f in ('link', 'coop', 'staffsync', 'zonesync')}
 MOCK = r'''
@@ -94,7 +96,7 @@ function zonekeys() local r = {} for k, id in pairs(MPZ.ZoneSync.tId) do r[#r + 
 G = {}
 def deep(L, t): return L.table_from({k: L.table_from(dict(v.items())) for k, v in t.items()})
 def game(k):
-    L = lupa.LuaRuntime(unpack_returned_tuples=True, encoding='latin-1'); g = L.globals()
+    L = LUA(unpack_returned_tuples=True, encoding='latin-1'); g = L.globals()
     g.LOAD = lambda f: L.eval('function(s, n) return assert(load(s, n))() end')(SRC[f].encode().decode('latin-1'), f)
     L.eval('function(s, n) assert(load(s, "mock"))(n) end')(MOCK, k)
     g.LOADPARK = lambda: deep(L, G[0].globals().DISK)

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.7-gm2 - build tools, undo, and the same object in two hands (fork)
+
+Found by reading the whole mod and by `random_test.py`: a host and two guests who place, move, delete, undo and crash at random against a
+mocked game that counts what is known to crash the real one. 250 sessions out of 250 end with the same parts at the same places and no
+such crash; with 0.5.7 and 0.5.7-gm1, about 30 out of 125 do. **Not tried in the real game yet.** The mock has no paths, fences, terrain or animals.
+
+- **An open build tool and another player's action.** A part in hand that another player deleted or undid, an object placed at the very
+  moment its preview was being taken away, a session that restarted with a tool open: each gave the game a part or a preview that was gone.
+- **The host puts its tool down before it loads a guest's zoo**, as guests did: a load asked with a tool open never ends.
+- **Undo** says which step it takes back. When another player's action came in between, it took away something else in the other games.
+- **Two players moving the same object** left it in two places for ever. The host's order rules.
+- **A failed move** is noticed. **A multiple deletion** no longer fails as a whole because one of the objects is gone.
+- **The zoo is not saved in the middle of an action**, and late answers no longer mix up the part numbers of a player who just loaded it.
+- **Fences**: every post is looked for before anything is begun (a missing one left the change open in the game). The posts of a fence that
+  closes no habitat are looked for by their place after a load, if the game allows it (to be checked in the real game).
+- A setting can no longer reach the wrong kind of object at the same place; an animal is never sent to a habitat that is not there.
+- The same difference sends the zoo to a player at most 5 times in half an hour; births make guests load it less and less often.
+
 ## 0.5.7-gm1 - three players and more (fork)
 
 Written from the log of a host with two guests (0.5.5: 24 full reloads in an hour and a half). Tested against a mocked game with three

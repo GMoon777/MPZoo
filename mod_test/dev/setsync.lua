@@ -105,18 +105,24 @@ local function posKey(e)
 end
 local function rebuild()
   local seen, all = {}, {}
-  local function add(e) if type(e) == "number" and not seen[e] then seen[e] = true all[#all + 1] = e end end
-  for _, l in ipairs(tLists) do
+  -- The key says which list the object was first found in: two kinds of object at one place (a shop and its inventory) were told apart by
+  -- their entity ids only, whose order is not the same in every game, and a call on the wrong kind crashes the game.
+  local tKind, nKind = {}, 0
+  local function add(e) if type(e) == "number" and not seen[e] then seen[e] = true tKind[e] = nKind all[#all + 1] = e end end
+  for i, l in ipairs(tLists) do
+    nKind = i
     local o = W[l[1]]
     local ok, t = pcall(function() return o[l[2]](o) end)
     if ok and type(t) == "table" then for _, e in pairs(t) do add(e) end end
   end
+  nKind = #tLists + 1
   -- children the lists do not give. Each function is only ever called on the kind of object the game calls it on:
   -- a wrong kind crashed both games (21/12/2026).
   local okS, tShops = pcall(function() return W.facilities:GetAllShopEntityIDs() end)
   if okS and type(tShops) == "table" then
     for _, e in pairs(tShops) do local ok, inv = pcall(function() return W.facilities:GetShopInventoryEntityID(e) end) if ok then add(inv) end end
   end
+  nKind = #tLists + 2
   local okH, tHabs = pcall(function() return W.habitat:GetHabitats() end)
   if okH and type(tHabs) == "table" then
     for _, h in pairs(tHabs) do
@@ -130,8 +136,9 @@ local function rebuild()
   for _, e in ipairs(all) do
     local k = posKey(e)
     if k then
+      k = k .. "#" .. tKind[e] .. "."
       tAt[k] = (tAt[k] or 0) + 1
-      local sKey = k .. "#" .. tAt[k]
+      local sKey = k .. tAt[k]
       tMap[sKey] = e
       tKeyOf[e] = sKey
     end

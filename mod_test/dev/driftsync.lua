@@ -106,7 +106,8 @@ local function ask(sWhy)
   local t = {}
   for _, x in ipairs(M.tAsk) do if now - x < 1800 then t[#t + 1] = x end end
   M.tAsk = t
-  if #t > 0 and now - t[#t] < (sWhy:find("^animals") and 45 or 120) then return end
+  -- (animals: births follow one another in a big zoo, and each made every guest load it again after 45 s; now less and less often)
+  if #t > 0 and now - t[#t] < (sWhy:find("^animals") and (({ 45, 180, 420 })[#t] or 600) or 120) then return end
   if #t >= 4 and not sWhy:find("^animals") then if not M.bGaveUp then M.bGaveUp = true L("NOT ASKED: 4 synchronisations in half an hour already, the difference keeps coming back: " .. sWhy) end return end
   M.bGaveUp = false
   t[#t + 1] = now

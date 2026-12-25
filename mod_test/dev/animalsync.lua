@@ -157,6 +157,8 @@ MPZ.Coop.H.ANIMAL = function(a)
   end
   local t, n = {}, 0
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  -- a destination this game does not have must not reach it: it was called with nothing instead
+  if sKind == "et" and t[1] == nil then return "REFUSED|ANIMAL|" .. sFn .. "|no destination " .. tostring(a[5]):sub(1, 60) end
   -- boxing and carrying are reserved first, as the game's own screens do; two players on the same animal: the second is refused
   if sFn == "BoxAnimal" or sFn == "UnboxAnimal" or sKind == "et" or sFn == "AttemptRequestToTransportAnimalToPosition" then
     local okC, bMine = pcall(A.ClaimBoxing, A, x)
