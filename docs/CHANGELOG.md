@@ -7,7 +7,7 @@ run cannot show a difference between two zoos. What is not tried in the real gam
 
 - **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
 - **A player who comes back while still loading** is recognised: no second zoo in the middle of the first.
-- **Exit to desktop** (*): the mod says goodbye, closes its connection and ends its own task.
+- **Exit to desktop** no longer stays on a black screen: the mod says goodbye, closes its connection and ends its own task.
 - **Undo** (*): nothing is taken back during the second when a zoo is saved for a joining player; an object two players moved no longer has
   one step more in one game than in the others; an undo no longer makes the mod forget the fences.
 - **Gates, windows, pillars and nets of the fences** (*) are shared. **Rides** (*): open, close, test, price, name, trains, speed and colours.
