@@ -190,7 +190,6 @@ MPZ.Quit = function(sWhy)
   if NQ.steamnet then pcall(NQ.steamnet, 3) pcall(NQ.steamnet, 4) end
   if NQ.steam then pcall(NQ.steam, 5, "") end
   MPZ.bQuitting = true   -- (nothing of the mod runs any more: see MPZ.Tick)
-  if MPZ.KeepLibrary then pcall(MPZ.KeepLibrary) end
   MPZ.log("LINK everything is stopped, the game may close")
 end
 if not MPZ.fnGameQuit and api.game.Quit then

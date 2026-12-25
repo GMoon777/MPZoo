@@ -1,6 +1,6 @@
 -- Which part of the mod keeps the game from closing? Installed as boot.lua for the test, next to the real one named boot_real.lua.
 -- quit_case.txt (same folder) holds the case; 90 s after the start the game is told to close, as its own menu does.
---   1 nothing of the mod runs    2 all but the hook in the interface    3 all but the console    4 all    5 all, asked from the game's own frame
+--   1 nothing of the mod runs    2 all but the hook in the interface    3 all but the console    4 all 
 --   6 neither the hook nor the console
 local global = _G
 local fnDir = global.package.loadlib(global.MPZ_DLL, "mpz_dir_len")
@@ -42,7 +42,7 @@ if nCase == 5 then
     if due(t0) then quit("the frame of the game") end
   end
 else
-  api.task.Spawn(function()
+  global.MPZ_QUITTEST_TASK = api.task.Spawn(function()   -- (a task whose handle nobody keeps is collected, and stops)
     t0 = api.time.GetTotalTimeUnscaled()
     while not bDone and not api.task.YieldFrame() do if due(t0) then quit("a task") end end
     log("QUITTEST task over")
