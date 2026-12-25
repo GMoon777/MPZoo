@@ -16,7 +16,7 @@ return function(G)
   local LOG = {}
   local function log(s) LOG[#LOG + 1] = s end
   local function L(s) end
-  local HD, H = {}, {}
+  local HD, H = { ticketWatch = function() end }, {}
   local tStats, tInject, bLink, bStop, bRemote, nFrom = { nRecv = 0 }, {}, true, false, false, 1
   local nPumpGen = 1
   local FR, TODO, nF = {}, {}, 0

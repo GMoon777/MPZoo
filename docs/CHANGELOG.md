@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.8 - a crash when building while another player acts
+
+- **Fixed: the game stopped when a player took a blueprint or a building in hand while a long series of actions of another
+  player was being applied** (seen by hand: the guest, during fifty undos of the host). Every action of another player takes
+  the undo system of the game for a moment, up to a second on a slow PC. A tool that asked for its preview then was told
+  "nothing yet", and some tools of the game do not expect that answer. The tool now waits and gets its preview once the
+  actions leave it room; during a long series that can take a few seconds.
+- **Fixed: the same tool could also stop the game when its preview was taken away just after it was made.** Found while
+  testing the first fix, with the game's own blueprint tool on one PC: it stopped at the first blueprint before, and 38
+  blueprints in a row held after.
+- **Fixed: Ctrl+Z with nothing left to undo was still sent to the others**, whose game could then go one step further back.
+  Ctrl+Z pressed in the middle of an action of another player is now done as soon as that action is over.
+- Fixed: leaving a co-op game with a building in hand, then closing the tool, could leave its preview open and block the
+  building tools until the zoo was loaded again.
+
 ## 0.5.7 - lakes cut or joined without a reload
 
 - **New: joining two lakes, or cutting a lake in two, no longer reloads the zoo of the others.** These are the two marks the

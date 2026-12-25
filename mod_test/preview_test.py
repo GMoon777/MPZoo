@@ -6,36 +6,52 @@ waits for ever behind a preview nobody knows.   Run: python preview_test.py"""
 import os, sys, re, lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
+grd = src[src.index('MPZ.tUndoNil = MPZ.tUndoNil or {}'):src.index('local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList')]
+und = src[src.index('local function undoRedo(sWhat, prev)'):src.index('---------------------------------------------------------------- incoming: apply peer actions')]
 blk = src[src.index('local tAlias = setmetatable({}, weakK)'):src.index('-- the safety net: a change this file cannot describe')]
 m = re.search(r'^\s*MPZ\.tPrevLeft = \(tLoc and[^\n]*\n[^\n]*$', src, re.M)   # (what Uninstall leaves for the next session)
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
 L.execute("""
-MPZ = {}
-OPEN, NEXT, STALE, COMMITS = nil, 0, 0, 0
+MPZ = { nTicks = 1 }
+OPEN, NEXT, STALE, COMMITS, BUSY, STEPS, SENT = nil, 0, 0, 0, false, 0, {}
 RAW = {
-  PreviewChangeList = function(cl) if OPEN then return nil, nil end NEXT = NEXT + 1 OPEN = "T" .. NEXT return "w", OPEN end,
+  PreviewChangeList = function(cl) if OPEN or BUSY then return nil, nil end NEXT = NEXT + 1 OPEN = "T" .. NEXT return "w", OPEN end,
   CancelPreview = function(pt) if pt == OPEN then OPEN = nil else STALE = STALE + 1 end return "w" end,
   CanCommitPreview = function(pt) if pt == OPEN then return true end return nil end,
+  IsOnlyTooExpensiveReason = function(pt) if type(pt) ~= "string" then error("THE GAME STOPS") end return true end,
   CanCommitPreviewApprox = function(pt) if pt == OPEN then return true end return nil end,
   GetCommitFailReasons = function(pt) return {} end,
   IsPreviewingChangeList = function() return OPEN ~= nil end,
+  -- (the real game stops when it is asked about nothing)
+  IsOperationComplete = function(w) if w == nil then error("THE GAME STOPS") end return true end,
+  IsBusy = function() return BUSY end,
+  Undo = function() if STEPS == 0 then return nil end STEPS = STEPS - 1 return "w" end,
+  Redo = function() return nil end,
   CommitPreview = function(pt) if pt == OPEN then OPEN = nil COMMITS = COMMITS + 1 end return "w" end,
 }
 undo = {}
 WORLD = "zoo 1"
 HD = {}
-api = { world = { GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = { IsOperationComplete = function() return true end } }
+PUP = { PlacementIDToAllEntityIDs = function(self, id) if OPEN then return { id } end return nil end }
+api = { world = { GetWorldAPIs = function() return { scenery_puppets = PUP } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo }
 -- a session of coop.lua: the part of the file that minds the tool's preview, as it is
 function session()
   for k, f in pairs(RAW) do undo[k] = f end   -- (what Uninstall puts back)
   local weakK = { __mode = "k" }
   local function L(s) end
   local tStats = {}
-  local bRemote = false
-  local prevPreview, prevCommit = undo.PreviewChangeList, undo.CommitPreview
+  local bRemote, bStop, bTerOpen = false, false, false
+  MPZ.Coop = {}
+  local function out(m) SENT[#SENT + 1] = m end
+""" + grd + """
+  local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo.CommitPreview, undo.Undo, undo.Redo
   local function afterPreview(cl, wt, pt, ...) return wt, pt, ... end
   local function clearUncovered() end
 """ + blk + """
+""" + und + """
+  WATCH = function() MPZ.nTicks = MPZ.nTicks + 1 HD.ticketWatch() end
+  RELEASE = function() local co = coroutine.create(release) return function() bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end return coroutine.status(co) end end
+  HOLD = function(b) if b then bRemote = true acquire() bRemote = false else bRemote = true release() bRemote = false end end
   -- another player's action: the preview is taken, something is previewed and committed, the tool gets its own back.
   -- Returns the number of frames it took, or nil when it never ended.
   ACTION = function()
@@ -56,7 +72,7 @@ function session()
     end
     return nil
   end
-  STOP = function() """ + (m.group(0).strip() if m else '') + """ end
+  STOP = function() bStop = true """ + (m.group(0).strip() if m else '') + """ end
 end
 """)
 g = L.globals(); ok = n = 0
@@ -121,4 +137,66 @@ check('no tool open: nothing is left, nothing waits', lua('MPZ.tPrevLeft') is No
 # 8. the same tool, never disturbed, across the restart: its preview is known under its own name
 reset(); g.session(); w, t1 = lua('undo.PreviewChangeList("cl1")'); g.STOP(); g.session(); L.execute('TOOLASKS = "%s"' % t1); r = g.ACTION()
 check('a tool never disturbed, across the restart: the action of another player ends', isinstance(r, int) and lua('STALE') == 0, (r, lua('STALE')))
+# 9. a tool takes something in hand while an action of another player is being applied, and does not check the answer, as the one
+#    that takes a building in hand (_SetupPreview): the game stopped (25/12/2026). It must wait, then get its preview.
+L.execute("""
+SETUP = coroutine.create(function()
+  local w, p = undo.PreviewChangeList("building")
+  while not undo.IsOperationComplete(w) do coroutine.yield() end
+  GOT = p or "nothing"
+end)
+function STEP() if coroutine.status(SETUP) == "dead" then return "dead" end local ok, e = coroutine.resume(SETUP) return ok and "ok" or tostring(e) end
+""")
+reset(); g.session(); g.HOLD(True)
+r = [g.STEP() for _ in range(5)]
+check('a tool that takes a building in hand during an action of another player waits', r == ['ok'] * 5 and lua('GOT') is None, (r, lua('GOT')))
+g.HOLD(False); r = g.STEP()
+check('... and has its preview as soon as the action is over', r == 'ok' and lua('GOT ~= nil and GOT ~= "nothing"') and lua('OPEN') is not None and lua('undo.CanCommitPreview(GOT)') is True, (r, lua('GOT')))
+L.execute('TOOLASKS = GOT'); r = g.ACTION(); check('... which the next action takes away and gives back', isinstance(r, int) and lua('undo.CanCommitPreview(GOT)') is True, r)
+check('asked about nothing, the game is not disturbed', lua('undo.IsOperationComplete(nil)') is True and lua('undo.CanCommitPreview(nil)') is False)
+# the tool is closed before the action is over: nothing is previewed for it afterwards
+reset(); g.session(); L.execute('GOT = nil'); g.HOLD(True); w, t = lua('undo.PreviewChangeList("b2")')
+L.execute('T2W, T2P = nil, nil'); L.globals().T2W = w; L.globals().T2P = t
+check('the ticket is not complete, and says "not known yet"', lua('undo.IsOperationComplete(T2W)') is False and lua('undo.CanCommitPreview(T2P)') is None)
+L.execute('undo.CancelPreview(T2P)'); g.HOLD(False)
+check('a tool closed meanwhile gets no preview, and nothing waits', lua('OPEN') is None and lua('undo.IsOperationComplete(T2W)') is True, lua('OPEN'))
+r = g.ACTION(); check('... and the actions of the others go on', isinstance(r, int), r)
+# the session stops while the tool holds a ticket: it must not wait for ever, nor give the ticket to the game
+reset(); g.session(); g.HOLD(True); w, t = lua('undo.PreviewChangeList("b3")'); L.globals().T2W = w; L.globals().T2P = t
+g.STOP(); L.execute('for k, f in pairs(RAW) do if not MPZ.tUndoNil[k] then undo[k] = f end end for k, f in pairs(MPZ.tUndoNil) do undo[k] = f end')
+check('the session stops: the ticket does not wait for ever, the game never sees it', lua('undo.IsOperationComplete(T2W)') is True and lua('undo.CanCommitPreview(T2P)') is False and lua('undo.CancelPreview(T2P)') is None and lua('STALE') == 0)
+# 10. Ctrl+Z with nothing left to undo, or in the middle of an action of another player: nothing is told to the others
+reset(); L.execute('STEPS, SENT = 2, {}'); g.session()
+for _ in range(4): L.execute('undo.Undo()')
+check('four Ctrl+Z with two steps left: the others are told two', lua('table.concat(SENT, " ")') == 'UNDO UNDO', lua('table.concat(SENT, " ")'))
+L.execute('STEPS, SENT = 5, {}'); g.HOLD(True); L.execute('BUSY = true UW = undo.Undo()'); a = (lua('STEPS'), lua('undo.IsOperationComplete(UW)'))
+L.execute('BUSY = false'); g.HOLD(False); b = lua('undo.IsOperationComplete(UW)'); lua('undo.IsOperationComplete(UW)')
+check('Ctrl+Z in the middle of an action of another player: done and told once, when it is over', a == (5, False) and b is True and lua('STEPS') == 4 and lua('#SENT') == 1, (a, b, lua('STEPS'), lua('#SENT')))
+# 11. the tool is left while it waits, and forgets its ticket without a word (the selection does)
+reset(); g.session(); g.HOLD(True); L.execute('undo.PreviewChangeList("lost") MPZ.nTicks = MPZ.nTicks + 100'); g.HOLD(False)
+check('a ticket nobody waits for any more: no preview is made for it', lua('OPEN') is None, lua('OPEN'))
+w, t = lua('undo.PreviewChangeList("next")'); check('... and the next tool gets its own', t is not None and lua('OPEN') == t, t)
+reset(); g.session(); g.HOLD(True); L.execute('undo.PreviewChangeList("lost")'); g.HOLD(False); a = lua('OPEN')
+for _ in range(60): g.WATCH()
+check('left just before the preview is made: it is taken away soon after', a is not None and lua('OPEN') is None and lua('STALE') == 0, (a, lua('OPEN')))
+reset(); g.session(); g.HOLD(True); L.execute('T2W, T2P = undo.PreviewChangeList("kept")'); g.HOLD(False); lua('undo.IsOperationComplete(T2W)')
+for _ in range(200): g.WATCH()
+check('a tool that has seen its preview keeps it for as long as it stays still', lua('OPEN') is not None and lua('undo.CanCommitPreview(T2P)') is True)
+check('the game is never given a ticket, whatever it is asked about a preview', lua('undo.IsOnlyTooExpensiveReason(T2P)') is True and lua('undo.IsOnlyTooExpensiveReason({})') is False)
+# 12. the player leaves the co-op with the tool in hand, then closes it: the real preview goes away
+g.STOP(); L.execute('for k, f in pairs(MPZ.tUndoNil) do undo[k] = f end undo.CancelPreview(T2P)')
+check('the co-op is left, then the tool is closed: nothing stays previewed', lua('OPEN') is None and lua('MPZ.tPrevLeft') is None, lua('OPEN'))
+# 13. the tool lets go of its preview and asks for another while the first is being given back
+reset(); g.session(); w, t1 = lua('undo.PreviewChangeList("A")'); g.HOLD(True); L.execute('BUSY = true'); step = g.RELEASE(); step()
+L.execute('undo.CancelPreview("%s") T2W, T2P = undo.PreviewChangeList("B") BUSY = false' % t1)
+for _ in range(5):
+    if step() == 'dead': break
+    L.execute('undo.IsOperationComplete(T2W)')
+check('another preview asked while the first is being given back: it is made', lua('OPEN') is not None and lua('undo.IsOperationComplete(T2W)') is True and lua('undo.CanCommitPreview(T2P)') is True, lua('OPEN'))
+# 14. a tool that has just been given a preview has it taken away while it waits for it: it must wait on, or it finds no part
+#     (the tool of the blueprints, "attempt to get length of a nil value", 25/12/2026)
+reset(); g.session(); L.execute('PW, PP = undo.PreviewChangeList("C")'); g.HOLD(True)
+check('its preview was taken away while the tool waits for it: not complete', lua('OPEN') is None and lua('undo.IsOperationComplete(PW)') is False)
+g.HOLD(False); check('... complete once it is back', lua('undo.IsOperationComplete(PW)') is True and lua('OPEN') is not None)
+L.execute('undo.CancelPreview(PP)'); check('asked for the parts of a preview that is not there: none, never nil', lua('OPEN') is None and lua('#PUP:PlacementIDToAllEntityIDs(3)') == 0)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
