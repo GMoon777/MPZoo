@@ -57,7 +57,8 @@ MPZ.Coop.H.SIM = function(a)
   if k ~= M.nRate then api.time.SetTimeScaler(M.ts, k) M.nRate = k end
   local w = tonumber(a[3])
   -- (tHold: this player has just chosen another weather in the panel, the host does not know yet; skysync.lua)
-  if w and w ~= M.nWeather and not (M.tHold and api.time.GetTotalTimeUnscaled() < M.tHold) then W.weather:SetWeatherOverride(w) M.nWeather = w M.nWeatherSet = M.nWeatherSet + 1 end
+  -- (not overridden any more: "random weather" was pressed here, which gives this game a weather of its own)
+  if w and (w ~= M.nWeather or W.weather.IsWeatherOverriden and not W.weather:IsWeatherOverriden()) and not (M.tHold and api.time.GetTotalTimeUnscaled() < M.tHold) then W.weather:SetWeatherOverride(w) M.nWeather = w M.nWeatherSet = M.nWeatherSet + 1 end
   local bU = a[5] == "1"
   if W.money:HasUnlimitedCash() ~= bU then W.money:SetUnlimitedCash(bU) end
   local c = tonumber(a[4])

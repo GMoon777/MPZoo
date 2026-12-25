@@ -246,6 +246,11 @@ for what in ('CancelPreview',):   # (CommitPreview is not in the part of the fil
     a = step(); L.execute('MAKING = 0 undo.%s(P1)' % what); st = [step() for _ in range(2) if lua('coroutine.status(CO)') != 'dead']
     check('%s by the tool while a peer action waits for that preview: not cancelled again' % what, a == 'suspended' and lua('STALE') == 0 and lua('OPEN') is None and lua('coroutine.status(CO)') == 'dead', (a, lua('STALE'), lua('OPEN')))
     g.HOLD(False)
+# (an action received waits for its object before it takes the undo system: Ctrl+Z waits as well; and is forgotten when its tool was left long ago)
+modes(); L.execute('STEPS, SENT = 5, {} MPZ.Coop.bBusy = true UW = undo.Undo()'); a = (lua('STEPS'), lua('#SENT')); L.execute('MPZ.Coop.bBusy = nil HD.undoNow()')
+check('Ctrl+Z while an action received waits for its object: not before it is over', a == (5, 0) and lua('STEPS') == 4 and lua('#SENT') == 1, (a, lua('STEPS')))
+L.execute('STEPS, SENT = 5, {} MPZ.Coop.bBusy = true UW = undo.Undo() MPZ.Coop.bBusy = nil MPZ.nTicks = MPZ.nTicks + 4000 HD.undoNow() HD.undoNow()')
+check('Ctrl+Z asked long ago by a tool that was left: forgotten', lua('STEPS') == 5 and lua('#SENT') == 0)
 # 17. the tool closes while the preview given back to it is still being made: closed once it is made, never before
 for how in ('on its own', 'a peer action arrives'):
     modes(); L.execute('W1, P1 = undo.PreviewChangeList("T")'); g.HOLD(True); g.HOLD(False); L.execute('MAKING = 5 WC = undo.CancelPreview(P1)')

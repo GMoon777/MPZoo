@@ -1605,6 +1605,8 @@ HD.undoNow = function()
   if not x or bSusp or not x.bGone and api.undo.IsBusy() then return end
   table.remove(HD.tUndoAsk, 1)
   if x.bGone then return end
+  -- (nobody asked whether it was done for a while: the tool was left. Not a minute later, on whatever is the last step then.)
+  if MPZ.nTicks - x.nAsk >= 300 or MPZ.bFrozen then x.bGone = true L("undo asked during a peer action: given up, too late") return end
   -- (another tool was opened since: not under its preview)
   if tUndoPrev.IsPreviewingChangeList() then x.bGone = true L("undo asked during a peer action: given up, a tool is previewing") return end
   x.go()
@@ -1618,7 +1620,8 @@ local function undoRedo(sWhat, prev)
   end
   return function(...)
     if bRemote then return prev(...) end
-    if not bSusp or not (api.undo.IsBusy() or tUndoPrev.IsPreviewingChangeList()) then return go(...) end
+    -- (bBusy: an action of another player is under way, even while it waits for an object before it takes the undo system)
+    if not (bSusp or MPZ.Coop.bBusy or HD.tBat) then return go(...) end
     local x = { nAsk = MPZ.nTicks }
     x.go = function() x.bGone = true x.wt = go() end
     HD.tUndoAsk[#HD.tUndoAsk + 1] = x
@@ -3121,7 +3124,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           end
         end
       end
-      if not co and not bGot and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
+      if not co and not bGot and not bHoldNow and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
       if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end
     if api.task.YieldFrame() then break end

@@ -550,6 +550,11 @@ local function handoffSend()
     if (M.nHubSpentCc or 0) ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + M.nHubSpentCc) end
   end)
   M.nHubSpent, M.nHubSpentCc = nil, nil
+  -- (the weather of the host is imposed on this game: not kept in the zoo it sends, or it would stay for ever)
+  pcall(function()
+    local h = api.world.GetScript(api.world.GetActive()):GetHUD()
+    if MPZ.SimSync and MPZ.SimSync.nWeather and h.sSelectedWeather == "shuffle" then api.world.GetWorldAPIs().weather:ClearWeatherOverride() MPZ.SimSync.nWeather = nil end
+  end)
   N.mkdir(MPZ.sGame .. "MPZoo")
   local okS = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)
   local nSize = N.fsize(sFileOs())

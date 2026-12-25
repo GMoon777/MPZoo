@@ -1,6 +1,7 @@
 -- The hour, the season and the weather a player chooses in the small panel of the clock. They are not the game's own clock (simsync.lua
 -- keeps that one): the sun, the light, the season's look and the weather follow what is chosen there, and each game had its own.
 --   SKY|minutes of the day or -1|season 0..4 or -1|weather chosen      -1: not chosen, the zoo's own clock
+--   "=" instead of a value: this guest did not touch it (two players may change two things at once)
 -- A guest that changes one sends it to the host; the host sends its own to everybody when it changes, and every 5 s.
 -- The weather itself comes with the clock (SIM): here only what was chosen, so that a guest's choice becomes the host's.
 if MPZ.SkySync and MPZ.SkySync.Uninstall then pcall(MPZ.SkySync.Uninstall) end
@@ -40,9 +41,13 @@ local function text(x) return string.format("SKY|%d|%.3f|%s", x.tod, x.season, x
 local tLater   -- the newest message left aside while this player was changing something
 local tLast, tLocal, tSent = nil, -100, -100   -- what both games are known to have; when this player changed something; when it was sent
 local function send(x)
+  local s = text(x)
+  if not bHost and tLast then
+    s = string.format("SKY|%s|%s|%s", sameTod(x, tLast) and "=" or x.tod, sameSeason(x, tLast) and "=" or string.format("%.3f", x.season), x.sky == tLast.sky and "=" or x.sky)
+  end
   tLast, tSent = x, now()
   M.nSent = M.nSent + 1
-  MPZ.Coop.N.send(text(x))
+  MPZ.Coop.N.send(s)
 end
 -- the panel's own functions: its sliders and buttons show what was chosen by the other player
 local function apply(x)
@@ -67,7 +72,9 @@ local function apply(x)
   return true
 end
 MPZ.Coop.H.SKY = function(a)
-  local nT, nS, sW = tonumber(a[2]), tonumber(a[3]), a[4]
+  local me = bHost and state()
+  local function of(s, v) if s == "=" and me then return v end return s end
+  local nT, nS, sW = tonumber(of(a[2], me and me.tod)), tonumber(of(a[3], me and me.season)), of(a[4], me and me.sky)
   if not nT or not nS or nT ~= nT or nS ~= nS or nT < -1 or nT > 1439 or nS > 4 or not tKnown[sW] then return "REFUSED|SKY|text" end
   M.nRecv = M.nRecv + 1
   -- (this player is moving a slider: what comes now is older than what is seen here, and would pull it back)
