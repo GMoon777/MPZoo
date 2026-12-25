@@ -1,7 +1,7 @@
 """Does an action give the same zoo when another player does it?  One real game, one scripted guest.
 Each action is done by the host with the calls the game's own tools make, and what the guest is told is kept. The host takes it back, the guest
 sends the very same words, and the zoo must look as it did after the host's own action; then the guest takes it back.
-  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated] [<n> [old|off|marks] [<frames>]: n changes of a fence in a row]
+  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated] [<n> [old|off|marks|guest] [<frames>]: n changes of a fence in a row]
 Same needs as realgame_test.py (token.txt). Nothing is saved: do not save the zoo when the game asks."""
 import sys, time, os, re
 from realgame_test import *
@@ -170,6 +170,18 @@ def main(n, mode, zoo):
             lua("MPZ.Link.bHold=true MPZ.Link.StopSession('test without the mod') return 'ok'"); time.sleep(8)
             check("the mod's session stays off", val("MPZ.bSession") == "false")
         else: lua("MPZ.FenceSync.nPeriod=0 " + ("MPZ.FenceSync.Still=function() return true end " if how == "old" else "") + "return 'ok'")
+        if how == "guest":   # the changes come from the other player: made by the mod itself, one after the other, with undo between them
+            M = []
+            for do, side, more in (("curve", 1, ""), ("type", 2, ",sType='glass'"), ("raise", 1, ",nHigh=0.5"), ("type", 2, ",sType='Brick_Red'"), ("raise", 1, ",nHigh=-0.5")):
+                k = len(G.got); act(fen(do, side, more), "sFence", "t_fence.lua", k); M += [x for x in G.built(k) if x.startswith("BARRIER|")]
+            say(len(M), "changes to repeat"); bad = 0; up = True
+            for i in range(n):
+                a = tell(M[i % len(M)], 20); bad += not a.startswith("OK")
+                if i % 3 == 0: lua("api.undo.Undo() return 'ok'"); time.sleep(0.1 * (i % 7))
+                up = a != "no answer" or any(val("'up'") == "up" for _ in range(5))
+                if not up or i % 50 == 0: say("change", i, a[:80], "game answers:", up)
+                if not up: break
+            check("the guest's changes are all made", not bad, bad); n = 0
         for i in range(n):
             do, more = (("curve", ""), ("type", ",sType='glass'"), ("raise", ",nHigh=0.5"), ("type", ",sType='Brick_Red'"), ("raise", ",nHigh=-0.5"))[i % 5]
             lua("%s return dofile('%st_fence.lua')" % (fen(do, 2 if i % 2 else 1, more + ",nHold=%d" % (i % 4 * 15)), D), 6)
@@ -179,7 +191,7 @@ def main(n, mode, zoo):
             up = any(val("'up'") == "up" for _ in range(5))
             if not up or i % 20 == 0: say("change", i, do, r or "done", "game answers:", up)
             if not up: break
-        check("the game holds %d changes of a fence (%s)" % (n, how), up)
+        check("the game holds these changes of a fence (%s)" % how, up)
     step("drawn: panel of another colour", fen("colour", 1), "sFence", "t_fence.lua", True)
     step("drawn: post moved", fen("movepost", 2), "sFence", "t_fence.lua", True)
     step("drawn: panel deleted", fen("delete", 3), "sFence", "t_fence.lua")
