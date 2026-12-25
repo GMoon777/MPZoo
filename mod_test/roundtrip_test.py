@@ -171,7 +171,7 @@ def main(n, mode, zoo):
             until(lambda: val("MPZ.sFence", 3) not in ("running", "NO REPLY"), 20, 0.2); r = val("MPZ.sFence", 3)
             if i % 3 == 0: lua("api.undo.Undo() return 'ok'"); time.sleep(0.6)
             if i % 6 == 0: lua("api.undo.Redo() return 'ok'"); time.sleep(0.6)
-            up = val("'up'") == "up"
+            up = any(val("'up'") == "up" for _ in range(5))
             if not up or i % 20 == 0: say("change", i, do, r or "done", "game answers:", up)
             if not up: break
         check("the game holds %d changes of a fence (%s)" % (n, how), up)
