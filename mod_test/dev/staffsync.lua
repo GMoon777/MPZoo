@@ -133,6 +133,16 @@ end
 for sApi, t in pairs(tWatch) do
   for _, sFn in ipairs(t) do
     wrap(sApi, sFn, function(n, ...)
+      if sFn == "SetVendorSingleAssignmentFacilityPartID" then
+        -- the shop is told by its part, which every game knows by its own number:  VENDOR|key|part (0: any shop)
+        local e, id = ...
+        local sKey = M.tKeyOf[e]
+        if sKey and MPZ.Coop.Out and (type(id) ~= "number" or id == 0 or MPZ.Coop.Exists(id)) then
+          M.nSent = M.nSent + 1
+          MPZ.Coop.Out("VENDOR|" .. sKey .. "|" .. (type(id) == "number" and id ~= 0 and MPZ.Coop.Pid(id) or tostring(id == 0 and 0 or "nil")))
+          return
+        end
+      end
       local a = {}
       for i = 1, n do a[i] = tostring((select(i, ...))) end
       M.nNotSent = M.nNotSent + 1
@@ -216,6 +226,14 @@ A.HIRE = function(a)
   if M.bHireName ~= false and type(sName) == "string" and sName ~= "" then apply(function() M.tPrev["staff:SetStaffUIName"](S, e, sName) end) end
   return "OK|STAFF|HIRE|" .. sKey .. "|" .. tostring(e) .. "|" .. nFrames
 end
+MPZ.Coop.H.VENDOR = function(a)
+  local e, id = M.tByKey[a[2]], tonumber(a[3])
+  local prev = M.tPrev["staff:SetVendorSingleAssignmentFacilityPartID"]
+  if not e or not prev then return "REFUSED|VENDOR|unknown staff " .. tostring(a[2]) end
+  if id and id ~= 0 and not MPZ.Coop.Exists(id) then return "REFUSED|VENDOR|no such shop" end
+  local ok, err = apply(function() prev(S, e, id) end)
+  return (ok and "OK" or "ERROR") .. "|VENDOR|" .. a[2] .. (ok and "" or "|" .. tostring(err))
+end
 A.LIFT = function(a)
   local e = M.tByKey[a[3]]
   if not e then return "REFUSED|STAFF|LIFT|unknown staff " .. tostring(a[3]) end
@@ -278,7 +296,7 @@ M.Uninstall = function()
     local sApi, sFn = sName:match("([^:]+):(.+)")
     rawset(tApi[sApi], sFn, prev)
   end
-  MPZ.Coop.H.STAFF = nil
+  MPZ.Coop.H.STAFF, MPZ.Coop.H.VENDOR = nil, nil
 end
 local nAll, nNew = scan()
 return "staffsync ready, staff=" .. nAll

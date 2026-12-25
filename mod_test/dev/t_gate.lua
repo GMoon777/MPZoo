@@ -28,7 +28,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         nTopRelativeHeight = t.nHigh or 2, nTopWorldHeight = t.y + (t.nHigh or 2), bTopHeightWorldRelative = false, bBottomHeightWorldRelative = false, vPlacePoint = v, bUseHeightDeadZones = false,
         nDeadZoneRange = 0.1, bAlignMultiSelectHeights = false, sBoundaryType = t.sFence or "Brick_Red", sHabitatType = "Standard" })
     elseif t.sDo == "pillar" then
-      bcl:AddRoofPillar(hb:CreateNewRoofPillar({ vBasePos = v, vYawPitchRoll = Vector3:new(0, 0, 0), nConnectHeight = t.nHigh or 11, sPillarType = t.sName or "Aviary_Netting_01",
+      bcl:AddRoofPillar(hb:CreateNewRoofPillar({ vBasePos = v, vYawPitchRoll = Vector3:new(0, math.rad(-90), 0), nConnectHeight = t.nHigh or 11, sPillarType = t.sName or "Aviary_Netting_01",
         tFlexiColours = hb:NewFlexiColourDataForRoofPillarType("Standard", t.sName or "Aviary_Netting_01") }))
     else
       local e = W.habitat:GetHabitatContainingPoint(v, true, 0.01)

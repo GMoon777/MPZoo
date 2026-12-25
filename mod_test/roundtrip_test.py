@@ -50,7 +50,13 @@ def act(setup, var, file, n):
         if len(G.built(last)): last = len(G.got); q = time.time()
     return ""
 NEXT = [950000]
+def theirs(n):
+    """the guest names a part of the host by the host's number, and was told of it by its own"""
+    return val("(function() local k=MPZ.Link.Guests()[1] for t,m in pairs(MPZ.Coop.IdsOf(k)) do if m==%s then return t end end return %s end)()" % (n, n))
 def fresh(m):
+    m = re.sub(r"^(MOVE\|)(\d+)", lambda x: x.group(1) + theirs(x.group(2)), m)
+    if m.startswith("DELETE|"): m = re.sub(r"(\d+)(~)", lambda x: theirs(x.group(1)) + x.group(2), m)
+    m = re.sub("(MOVE\x1d)(\\d+)", lambda x: x.group(1) + theirs(x.group(2)), m)
     def one(x): NEXT[0] += 1; return x.group(1) + str(NEXT[0])
     if m.startswith("PLACE|"): return re.sub(r"^(PLACE\|)\d+", one, m)
     return re.sub("(PLACE\x1d)\\d+", one, m)
@@ -144,10 +150,13 @@ def main(n, mode, zoo):
     step("fence closed", "MPZ.Coop.LocalBarrier('%s')" % fence(x - 6, y, z + 14, 6), None, None, True)
     gate = "MPZ.tGate={sDo='%s',x=%s,y=%s,z=%s,fx=1,fz=0}"
     step("fence gate", gate % ("gate", x - 6, y, z + 8), "sGate", "t_gate.lua", True)
-    step("fence pillar", gate % ("pillar", x - 6, y, z + 14), "sGate", "t_gate.lua", True)
-    step("fence net over it", gate % ("roof", x - 6, y, z + 14), "sGate", "t_gate.lua", True)
-    step("fence net removed", gate % ("noroof", x - 6, y, z + 14), "sGate", "t_gate.lua")
-    step("blueprint placed", "MPZ.tBp={sPath='/run/Blueprints/Habitats/HAB_Afri_SemiAqua_M.blueprint',x=%s,z=%s,fx=1,fz=0}" % (x + 60, z), "sBp", "t_bp2.lua")
+    step("fence pillar", gate % ("pillar", x - 6, y, z + 14), "sGate", "t_gate.lua")
+    bp = "MPZ.tBp={sPath='/run/Blueprints/Habitats/HAB_Afri_SemiAqua_M.blueprint',x=%s,z=%s,fx=1,fz=0}" % (x + 60, z)
+    SITE[0] = x + 60
+    step("blueprint placed", bp, "sBp", "t_bp2.lua", True)
+    step("blueprint net over it", gate % ("roof", x + 60, y, z), "sGate", "t_gate.lua", True)
+    step("blueprint net removed", gate % ("noroof", x + 60, y, z), "sGate", "t_gate.lua")
+    SITE[0] = x
     check("the game still answers", val("'up'") == "up"); check("the zoo was never sent again", G.zoos == 1, G.zoos)
     say("RESULT %d / %d" % (sum(RES), len(RES)))
     for i, l in enumerate(open(os.path.join(HERE, "guests.log"), encoding="utf8").read().split("RESULT")[-2].split("\n")):

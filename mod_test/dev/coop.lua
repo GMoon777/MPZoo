@@ -3344,7 +3344,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, RIDEOP = true, PNAME = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, RIDEOP = true, PNAME = true, VENDOR = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 -- Two players move the same part at the same moment: each made its own move first and the other's after it, and the part stood in two
 -- places for ever. The order in which the host did them rules: the one whose move came second is told the host's last word again.
 HD.tEcho = {}
@@ -3404,6 +3404,7 @@ local function forward(a, res, nFromK)
     out("DELETE|" .. table.concat(t, ","), nFromK)
   elseif c == "ZONE" and a[2] == "PART" then
     out("ZONE|PART|" .. tostring(a[3]) .. "|" .. pid(a[4]), nFromK)
+  elseif c == "VENDOR" then out("VENDOR|" .. a[2] .. "|" .. ((tonumber(a[3]) or 0) ~= 0 and pid(a[3]) or tostring(a[3])), nFromK)
   elseif c == "PNAME" then out("PNAME|" .. pid(a[2]) .. "|" .. sRest(3), nFromK)
   elseif c == "BARRIER" or c == "FENCEOP" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
   elseif c == "BLUEPRINT" then
@@ -3533,7 +3534,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               local ok, r = pcall(function()
                 if HD.tBuild[a[1]] then acquire() sStep = HD.stepName(table.concat(a, "|")) end
                 local r = h(a)
-                if HD.tBuild[a[1]] and tostring(r):sub(1, 8) == "REFUSED|" and HD.lend() then
+                if HD.tBuild[a[1]] and tostring(r):sub(1, 8) == "REFUSED|" and not tostring(r):find("missing", 1, true) and HD.lend() then   -- (what is missing is no matter of money)
                   local okR, r2 = pcall(h, a)
                   HD.payBack()
                   if okR then L("refused (" .. tostring(r):sub(1, 60) .. "), tried again with the money it takes -> " .. tostring(r2):sub(1, 60)) r = r2 end
