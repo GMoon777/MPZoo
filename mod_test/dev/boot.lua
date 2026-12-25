@@ -93,11 +93,11 @@ end
 local api = global.api
 local okT, hTask = pcall(api.task.Spawn, function()
   MPZ.log("tick task started on thread " .. tostring(tid()))
-  while not api.task.YieldFrame() do
+  while not api.task.YieldFrame() and not MPZ.bQuitting do
     local ok, err = pcall(MPZ.Tick, "task")
     if not ok then MPZ.log("tick error: " .. tostring(err)) end
   end
-  MPZ.log("tick task cancelled")
+  MPZ.log("tick task ended")
 end)
 MPZ.hTask = hTask
 MPZ.log("api.task.Spawn -> " .. tostring(okT) .. " " .. tostring(hTask))
