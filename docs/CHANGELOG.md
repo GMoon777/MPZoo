@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.7-gm3 - who is in, the third player, and zoos that stay the same (fork)
+
+Tried in the real game with one host and two scripted guests (`realgame_test.py`, 16 checks out of 16). Scripted guests hold no zoo, so that
+run cannot show a difference between two zoos. What is not tried in the real game yet is marked (*).
+
+- **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
+- **A player who comes back while still loading** is recognised: no second zoo in the middle of the first.
+- **Exit to desktop** (*): the mod says goodbye, closes its connection and ends its own task.
+- **Undo** (*): nothing is taken back during the second when a zoo is saved for a joining player; an object two players moved no longer has
+  one step more in one game than in the others; an undo no longer makes the mod forget the fences.
+- **Gates, windows, pillars and nets of the fences** (*) are shared. **Rides** (*): open, close, test, price, name, trains, speed and colours.
+  **Names** (*) of buildings and objects.
+- **Paths taken away** (*) are found from a point inside them, and a refused path change is no longer ignored.
+- **Blueprints** (*): the parts are paired by place. **Little money** (*): what another player built is built here too.
+- **The zoos compare where things stand** (*), not only how many there are; paths and ground are looked at where somebody just built.
+- The library stays loaded until the game is closed, and its test console answers this PC only (needs the new `mpzoo.dll`).
+
 ## 0.5.7-gm2 - build tools, undo, and the same object in two hands (fork)
 
 Found by reading the whole mod and by `random_test.py`: a host and two guests who place, move, delete, undo and crash at random against a
