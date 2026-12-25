@@ -134,7 +134,12 @@ C.after = function(self, name, a1, r1)
   local rec = tHier[self]
   if rec then local ok, err = pcall(onCall, rec, name, a1, r1) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
 end
-C.bcl = function(self, b) local rec = tHier[self] if rec then rec.bcl = b end end
+C.bcl = function(self, b)
+  local rec = tHier[self]
+  if not rec then return end
+  rec.bcl = b
+  if not bRemote and C.fenceList then pcall(C.fenceList, b, rec) end
+end
 local function patch(h)
   local mt = getmetatable(h)
   if type(mt) ~= "table" or rawget(mt, sMark) then return end
@@ -1069,7 +1074,7 @@ HD.payBack = function()
   local ok, err = pcall(function() local W = api.world.GetWorldAPIs() W.money:SetCash(tonumber(tostring(W.money:GetCash())) - n) end)
   if not ok then L("money lent for an action not taken back: " .. tostring(err)) end
 end
-HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true }
+HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, FENCEOP = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true }
 -- Undo takes back the last step of each game, and with several players building at once the last step is not the same one everywhere: an
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
 -- steps (what was placed or moved, and where: the same text in every game; "?" when it cannot be named), the undo says which one it took
@@ -1320,11 +1325,17 @@ do
     if type(prev) == "function" then tVolPrev["st:" .. k] = prev rawset(st, k, function(...) if not bRemote then MPZ.nQuietCommit = MPZ.nTicks end return prev(...) end) end
   end
   local hb = api.world.GetWorldAPIs().habitatboundary
-  for _, k in ipairs({ "PlaceAttachableProp", "DeleteAttachableProp", "CreateNewRoofPillar", "DeleteRoofPillar" }) do
+  for _, k in ipairs({ "PlaceAttachableProp", "DeleteAttachableProp", "CreateNewRoofPillar", "DeleteRoofPillar", "DeleteMultiSelection" }) do
     local prev = hb and hb[k]
     if type(prev) == "function" then
       tVolPrev["hb:" .. k] = prev
-      rawset(hb, k, function(...) if not bRemote then sUncovered = k end return prev(...) end)
+      rawset(hb, k, function(...)
+        if not bRemote and k ~= "CreateNewRoofPillar" then
+          local ok, bTold = pcall(HD.fenceCall, k, ...)
+          if not (ok and bTold) then sUncovered = k if not ok then L("fence record error " .. tostring(bTold)) end end
+        end
+        return prev(...)
+      end)
     end
   end
 end
@@ -1382,9 +1393,24 @@ rawset(undo, "CommitPreview", function(pt, ...)
         else L("commit of path handles the others cannot find again") end
         return
       end
-      if rec.bcl then
+      if rec.bcl and rec.tFence and #rec.tFence > 0 then
+        -- a gate, a window, the pillars and the net of an aviary: told as what the tool asked the game for, each game does it the same
+        local bcl = rec.bcl
+        local ok, s = pcall(HD.fenceText, rec.tFence)
+        if ok then
+          local prevAfter = fnAfterCommit
+          fnAfterCommit = function()
+            if prevAfter then prevAfter() end
+            HD.fenceNote(bcl)
+            MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled()
+            MPZ.sLastFenceOp = "FENCEOP|" .. s   -- (tests read it)
+            out(MPZ.sLastFenceOp)
+          end
+        else sUncovered = "a gate or a roof this game could not describe" L("fence not described: " .. tostring(s)) end
+      elseif rec.bcl then
         local ok, err = pcall(function()
           local b = rec.bcl
+          HD.fenceOdd(b)
           local function data(o)
             local t = {}
             for k, v in pairs(o:GetAllData()) do
@@ -2736,6 +2762,8 @@ HD.fenceSeek = function(v)
       if k:find("Boundary") or k:find("Barrier") or k:find("Fence") then HD.nFenceFlags = HD.nFenceFlags | n end
     end end end end
     pcall(function() read(SPA) local mt = getmetatable(SPA) read(mt) if type(mt) == "table" then read(rawget(mt, "__index")) end end)
+    -- (the game's own fence tool names it; the search above does not list it)
+    pcall(function() HD.nFenceFlags = HD.nFenceFlags | SPA.Flag_HabitatBoundary end)
     table.sort(t)
     L("spatial search: " .. table.concat(t, ",") .. " -> " .. HD.nFenceFlags)
   end
@@ -2792,7 +2820,236 @@ MPZ.Coop.FencePanel = function(a, b)   -- the panel between these two places, { 
     if p and (fenceAt(p, vA) and fenceAt(q, vB) or fenceAt(p, vB) and fenceAt(q, vA)) then return x.o end
   end
 end
+---------------------------------------------------------------- gates, windows, pillars and nets of the fences
+-- FENCEOP|what the fence tool asked the game for, one item after the other. A gate cuts a panel in two and stands between the pieces: which
+-- pieces, how long and where, is worked out by the game from the mouse's line and the settings of the tool, the same in every game.
+-- text <-> value, tables within tables included: z, b0/b1, i5; n1.5; v1,2,3; s3:abc t2<key><value><key><value>
+HD.ser = function(v, n)
+  local ty = type(v)
+  n = n or 0
+  if ty == "nil" then return "z" elseif ty == "boolean" then return v and "b1" or "b0"
+  elseif ty == "number" then return (math.type(v) == "integer" and "i" .. v or "n" .. string.format("%.9g", v)) .. ";"
+  elseif ty == "vector3" then return "v" .. string.format("%.9g,%.9g,%.9g", v:GetX(), v:GetY(), v:GetZ()) .. ";"
+  elseif ty == "string" then if v:find("[|%c]") then error("text") end return "s" .. #v .. ":" .. v
+  elseif ty == "table" and n < 8 then
+    local r, c = {}, 0
+    for k, x in pairs(v) do r[#r + 1] = HD.ser(k, n + 1) .. HD.ser(x, n + 1) c = c + 1 end
+    table.sort(r)
+    return "t" .. c .. ":" .. table.concat(r)
+  end
+  error("a value of type " .. ty)
+end
+HD.unser = function(s)
+  local i = 1
+  local function read(n)
+    if n > 9 then error("too deep") end
+    local c = s:sub(i, i)
+    i = i + 1
+    if c == "z" then return nil
+    elseif c == "b" then i = i + 1 return s:sub(i - 1, i - 1) == "1"
+    elseif c == "i" or c == "n" or c == "v" then
+      local e = s:find(";", i, true) or error("cut")
+      local x = s:sub(i, e - 1)
+      i = e + 1
+      if c == "v" then local p, q, r = x:match("^([^,]+),([^,]+),([^,]+)$") return Vector3:new(tonumber(p), tonumber(q), tonumber(r)) end
+      return c == "i" and math.tointeger(tonumber(x)) or tonumber(x)
+    elseif c == "s" or c == "t" then
+      local e = s:find(":", i, true) or error("cut")
+      local m = tonumber(s:sub(i, e - 1)) or error("cut")
+      i = e + 1
+      if c == "s" then i = i + m return s:sub(i - m, i - 1) end
+      if m > 5000 then error("too many") end
+      local t = {}
+      for _ = 1, m do local k = read(n + 1) local x = read(n + 1) if k ~= nil then t[k] = x end end
+      return t
+    end
+    error("not understood")
+  end
+  return read(0)
+end
+local function v3t(v) return { v:GetX(), v:GetY(), v:GetZ() } end
+HD.near3 = function(v, p, d) return v ~= nil and math.abs(v:GetX() - p[1]) < d and math.abs(v:GetY() - p[2]) < d and math.abs(v:GetZ() - p[3]) < d end
+-- a habitat, told as a place inside it
+HD.habPlace = function(nHabitat)
+  local WA = api.world.GetWorldAPIs()
+  for _, e in ipairs(WA.habitat:GetHabitats() or {}) do
+    if WA.habitat:GetHabitatIDFromEntityID(e) == nHabitat then
+      local t = {}
+      for _, x in pairs(hb:GetBoundaryObjectsForHabitat(nHabitat) or {}) do if type(x) == "table" then for o in pairs(x) do if type(o) ~= "number" and type(o) ~= "string" then
+        local d = o:GetAllData()
+        if d.vPos and d.nWorldHeight then t[#t + 1] = d.vPos end
+      end end end end
+      if #t == 0 then return nil end
+      local c = Vector3:new(0, 0, 0)
+      for _, v in ipairs(t) do c = c + v end
+      c = c / #t
+      local function inside(v) local ok, h = pcall(function() return WA.habitat:GetHabitatContainingPoint(v, true, 0.01) end) return ok and h == e end
+      if inside(c) then return v3t(c) end
+      for i = 1, #t do for j = i + 1, #t do local v = (t[i] + t[j]) / 2 if inside(v) then return v3t(v) end end end
+      for _, v in ipairs(t) do for a = 0, 7 do local w = v + Vector3:new(math.cos(a * math.pi / 4), 0, math.sin(a * math.pi / 4)) if inside(w) then return v3t(w) end end end
+      return nil
+    end
+  end
+end
+HD.habAt = function(p)
+  local WA = api.world.GetWorldAPIs()
+  local e = WA.habitat:GetHabitatContainingPoint(Vector3:new(p[1], p[2], p[3]), true, 0.01)
+  if not e then error("no habitat there") end
+  return WA.habitat:GetHabitatIDFromEntityID(e), e
+end
+-- an object of the fences, told by its kind and place
+HD.fencePlace = function(o)
+  local d = o:GetAllData()
+  if d.vBasePosStart then return { "Q", v3t(d.vBasePosStart), v3t(d.vBasePosEnd) } end
+  if d.vBasePos then return { "R", v3t(d.vBasePos) } end
+  if d.sPropName then return { "A", v3t(d.vPos) } end
+  if d.vPos then return { "P", v3t(d.vPos) } end
+  error("a fence object without a place")
+end
+HD.fenceFind = function(q)
+  local c, p = q[1], q[2]
+  local function ok(o)
+    local d = o:GetAllData()
+    if c == "Q" then return d.vBasePosStart and (HD.near3(d.vBasePosStart, p, 0.05) and HD.near3(d.vBasePosEnd, q[3], 0.05) or HD.near3(d.vBasePosStart, q[3], 0.05) and HD.near3(d.vBasePosEnd, p, 0.05)) end
+    if c == "R" then return d.vBasePos and not d.vBasePosStart and HD.near3(d.vBasePos, p, 0.05) end
+    if c == "A" then return d.sPropName and d.vPos and HD.near3(d.vPos, p, 0.1) end
+    return d.vPos and not d.sPropName and HD.near3(d.vPos, p, 0.05)
+  end
+  local v = Vector3:new(p[1], p[2], p[3])
+  for _, r in ipairs({ 0.6, 4 }) do
+    for _, e in ipairs(SPA:CylinderQuery(v:PlusY(-2), v:PlusY(4), r, SPA.Flag_HabitatBoundary, 0, 200) or {}) do
+      local bOk, bHit, oPanel, oPost, oProp, oPillar = pcall(hb.GetBoundaryObjectFromEntity, hb, e)
+      if bOk and bHit then
+        for _, o in pairs({ oPanel or false, oPost or false, oProp or false, oPillar or false }) do if o and ok(o) then return o end end
+        if c == "A" and oPanel then local x = oPanel:GetAllData().oAttachedProp if x and ok(x) then return x end end
+      end
+    end
+  end
+  for _, x in ipairs(HD.allFences()) do
+    if ok(x.o) then return x.o end
+    if c == "A" and x.d.oAttachedProp and ok(x.d.oAttachedProp) then return x.d.oAttachedProp end
+  end
+  error("no fence object " .. c .. " at " .. string.format("%.2f,%.2f,%.2f", p[1], p[2], p[3]))
+end
+-- what the tool holds besides the list of changes: numbers, switches, places, names
+HD.toolData = function(t)
+  local r = {}
+  for k, v in pairs(t) do local ty = type(v) if ty == "number" or ty == "string" or ty == "boolean" or ty == "vector3" then r[k] = v end end
+  return r
+end
+HD.tListRec = setmetatable({}, { __mode = "k" })   -- list of changes -> record of its hierarchy
+-- the tool asks the game: true when it can be told to the others
+HD.fenceCall = function(k, self, a1, a2, a3)
+  local tEdit = k == "DeleteMultiSelection" and a2 or k == "PlaceAttachableProp" and a2 or a2
+  local rec = type(tEdit) == "table" and HD.tListRec[tEdit.oHabitatBoundaryChangeList]
+  if k == "DeleteMultiSelection" then
+    local bOther = false
+    for _, s in ipairs({ "tAttachableProps", "tRoofPillars", "tRoofs" }) do if type(a1[s]) == "table" and next(a1[s]) ~= nil then bOther = true end end
+    if not bOther then return true end   -- (posts and panels: told by BARRIER)
+    if not rec then return false end
+    local q = { "M", {}, HD.toolData(tEdit), {} }
+    for _, s in ipairs({ "tControlPosts", "tPanels", "tAttachableProps", "tRoofPillars" }) do
+      local t = {} for o, b in pairs(a1[s] or {}) do if b then t[#t + 1] = HD.fencePlace(o) end end
+      q[2][s] = t
+    end
+    for e, b in pairs(a1.tRoofs or {}) do if b then q[4][#q[4] + 1] = HD.habPlace(hb:GetRoofHabitat(e)) or error("no place in the habitat") end end
+    rec.tFence = { q }
+    return true
+  end
+  if not rec then return false end
+  if k == "PlaceAttachableProp" then rec.tFence = { { "P", a1, HD.toolData(tEdit), a3 ~= nil and HD.fencePlace(a3) or false } }
+  else rec.tFence = rec.tFence or {} table.insert(rec.tFence, { k == "DeleteAttachableProp" and "D" or "R", HD.fencePlace(a1), HD.toolData(tEdit) }) end
+  return true
+end
+HD.pillarData = function(o)
+  local d = o:GetAllData()
+  return { vBasePos = d.vBasePos, vYawPitchRoll = d.vYawPitchRoll, nConnectHeight = d.nConnectHeight, sPillarType = d.sPillarType, tFlexiColours = d.tFlexiColours }
+end
+-- the calls the tool makes on the list itself
+C.fenceList = function(b, rec)
+  HD.tListRec[b] = rec
+  local mt = getmetatable(b)
+  if type(mt) ~= "table" or rawget(mt, sMark) then return end
+  rawset(mt, sMark, true)
+  local function wrap(k, f)
+    local fn = rawget(mt, k)
+    if type(fn) ~= "function" then L("the list of fence changes has no " .. k) return end
+    rawset(mt, k, function(self, ...) if C.fenceOp then C.fenceOp(self, f, ...) end return fn(self, ...) end)
+  end
+  for _, k in ipairs({ "Clear", "AddRoofPillar", "ChangeRoofPillar", "AddRoof", "RemoveRoof", "ChangeRoof" }) do wrap(k, k) end
+end
+C.fenceOp = function(b, k, a1, a2)
+  local r = HD.tListRec[b]
+  if bRemote or not r then return end
+  if k == "Clear" then r.tFence = nil return end
+  local ok, q = pcall(function()
+    if k == "AddRoofPillar" then return { "A", a1 } end
+    if k == "ChangeRoofPillar" then return { "C", a2, HD.fencePlace(a1) } end
+    local p = HD.habPlace(a1) or error("no place in the habitat")
+    if k == "RemoveRoof" then return { "V", p } end
+    local t = {} for x, y in pairs(a2 or {}) do local okS = pcall(HD.ser, y) if okS then t[x] = y end end
+    return { k == "AddRoof" and "U" or "W", p, t }
+  end)
+  if not ok then L("fence change not described: " .. tostring(q)) sUncovered = "a roof this game could not describe" return end
+  r.tFence = r.tFence or {}
+  table.insert(r.tFence, q)
+end
+HD.fenceText = function(t)
+  local r = {}
+  for i, q in ipairs(t) do
+    if q[1] == "A" then r[i] = { "A", HD.pillarData(q[2]) } elseif q[1] == "C" then r[i] = { "C", HD.pillarData(q[2]), q[3] } else r[i] = q end
+  end
+  return HD.ser(r)
+end
+-- the posts and panels of a list, once done: where to look for them later
+HD.fenceNote = function(b)
+  for _, g in ipairs({ "GetAddedControlPosts", "GetAddedPanels" }) do
+    pcall(function() for _, o in pairs(b[g](b) or {}) do local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = n end end end)
+  end
+end
+-- a change of the fences that carries a gate or a roof along, made without the calls above (a fence moved with its gate): not described
+HD.fenceOdd = function(b)
+  local ok, s = pcall(function()
+    for _, o in pairs(b:GetAddedPanels() or {}) do if o:GetAllData().oAttachedProp ~= nil then return "a gate that changed with its fence" end end
+    for _ in pairs(b:GetChangedNewRoofPillars() or {}) do return "pillars moved with a selection" end
+    for _ in pairs(b:GetHabitatEntityIDsForChangedRoofs() or {}) do return "a net that changed" end
+  end)
+  if ok and s then sUncovered = s end
+end
+HD.fenceDo = function(bcl, tOps)
+  local V = Vector3
+  local function data(t) t.oHabitatBoundaryChangeList = bcl return t end
+  local fn = function(k) return tVolPrev["hb:" .. k] or hb[k] end
+  -- everything is found before anything is changed
+  for _, q in ipairs(tOps) do
+    if q[1] == "P" and q[4] then q.o = HD.fenceFind(q[4]) elseif q[1] == "D" or q[1] == "R" then q.o = HD.fenceFind(q[2]) elseif q[1] == "C" then q.o = HD.fenceFind(q[3])
+    elseif q[1] == "U" or q[1] == "V" or q[1] == "W" then q.n = HD.habAt(q[2])
+    elseif q[1] == "M" then
+      q.o = {}
+      for s, t in pairs(q[2]) do q.o[s] = {} for _, x in ipairs(t) do q.o[s][HD.fenceFind(x)] = true end end
+      q.o.tRoofs = {}
+      for _, p in ipairs(q[4]) do local _, e = HD.habAt(p) q.o.tRoofs[hb:GetRoof(e) or error("no roof there")] = true end
+    end
+  end
+  for _, q in ipairs(tOps) do
+    local c = q[1]
+    if c == "P" then
+      if q.o then fn("PlaceAttachableProp")(hb, q[2], data(q[3]), q.o) else fn("PlaceAttachableProp")(hb, q[2], data(q[3])) end
+    elseif c == "D" then fn("DeleteAttachableProp")(hb, q.o, data(q[3])) elseif c == "R" then fn("DeleteRoofPillar")(hb, q.o, data(q[3]))
+    elseif c == "M" then fn("DeleteMultiSelection")(hb, q.o, data(q[3]))
+    elseif c == "A" then bcl:AddRoofPillar(fn("CreateNewRoofPillar")(hb, q[2])) elseif c == "C" then bcl:ChangeRoofPillar(q.o, fn("CreateNewRoofPillar")(hb, q[2]))
+    elseif c == "U" then bcl:AddRoof(q.n, q[3]) elseif c == "V" then bcl:RemoveRoof(q.n) elseif c == "W" then bcl:ChangeRoof(q.n, q[3])
+    else error("unknown fence change " .. tostring(c)) end
+  end
+end
+HD.allFences = allFences
 local function applyBarrier(a, bLocal)
+  local tOps
+  if a[1] == "FENCEOP" then
+    tOps = HD.unser(a[2] or "")
+    if type(tOps) ~= "table" or #tOps == 0 then return "REFUSED|FENCEOP|nothing" end
+    a = { "FENCEOP", "", "", "", "" }
+  end
   -- every post and panel that can be reached: those of the habitats, those made in this session, and what is joined to them
   local tAll
   local function all() tAll = tAll or allFences() return tAll end
@@ -2844,6 +3101,10 @@ local function applyBarrier(a, bLocal)
   if not okLL then L("fence: water kept aside -> " .. tostring(errLL)) end
   h:BeginVolumeModificationsBlock()
   local tNew, tNewPanels = {}, {}
+  if tOps then
+    local okO, errO = pcall(HD.fenceDo, bcl, tOps)
+    if not okO then h:EndVolumeModificationsBlock() return "REFUSED|FENCEOP|" .. tostring(errO):gsub("|", "/") end
+  end
   if a[2] ~= "" then
     for _, t in ipairs((decList(a[2]))) do
       local id = t.nEntityID t.nEntityID = nil
@@ -2880,7 +3141,7 @@ local function applyBarrier(a, bLocal)
     local sR = okR and MPZ.dump(tR):sub(1, 600) or tostring(tR)
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
-    return "REFUSED|BARRIER|" .. tostring(b) .. " " .. sR
+    return "REFUSED|" .. a[1] .. "|" .. tostring(b) .. " " .. sR
   end
   wt = fCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
@@ -2891,9 +3152,11 @@ local function applyBarrier(a, bLocal)
     if n then MPZ.Coop.tFences[n] = n end
     if p.id then tBMap[p.id] = n end   -- (the tests name them)
   end end
-  return "OK|BARRIER|posts=" .. #tNew .. " panels=" .. #tNewPanels
+  if tOps then HD.fenceNote(bcl) end
+  return "OK|" .. a[1] .. "|posts=" .. #tNew .. " panels=" .. #tNewPanels
 end
 H.BARRIER = function(a) return applyBarrier(a, false) end
+H.FENCEOP = function(a) return applyBarrier(a, false) end
 -- test helper: plays a barrier message as if the local player had built it (so that it gets sent)
 MPZ.Coop.LocalBarrier = function(sMsg)
   local a = {} for part in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
@@ -2959,7 +3222,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 -- Two players move the same part at the same moment: each made its own move first and the other's after it, and the part stood in two
 -- places for ever. The order in which the host did them rules: the one whose move came second is told the host's last word again.
 HD.tEcho = {}
@@ -3019,7 +3282,7 @@ local function forward(a, res, nFromK)
     out("DELETE|" .. table.concat(t, ","), nFromK)
   elseif c == "ZONE" and a[2] == "PART" then
     out("ZONE|PART|" .. tostring(a[3]) .. "|" .. pid(a[4]), nFromK)
-  elseif c == "BARRIER" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
+  elseif c == "BARRIER" or c == "FENCEOP" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
     local new = HD.placesOf(tostring(res):match("^OK|BLUEPRINT|([^|]*)"))
@@ -3102,9 +3365,9 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80), k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS" or (a[2] == "PATH" or a[2] == "DELVOL" or a[2] == "DELCHUNK" or a[2] == "OUTLINE") and a[1] == "REFUSED" and a[3] ~= "synchronising") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80), k) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then uncovered("a fence the other game could not build: " .. s:sub(1, 80), k) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "BARRIER" or a[2] == "FENCEOP") and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then uncovered("a fence the other game could not build: " .. s:sub(1, 80), k) end
             -- a move, or anything built, that failed there: nothing else compares where things stand, and it stayed different for ever
-            if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k) end
+            if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "FENCEOP" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k) end
             -- (an answer about the zoo that player had before it loaded this one, still on its way: its numbers mean nothing any more. Nothing
             -- that names a part is sent before the numbers are known, so no other answer comes before.)
             if not tMapped[k] then
