@@ -1002,15 +1002,28 @@ local function clearUncovered() sUncovered = nil end
 -- or whose preview was already taken away, does that. Answered here instead: nothing is left to wait for, nothing can be
 -- placed. Stays after the session: a tool may ask later. (A table is a ticket given by HD.ticket: the game does not know it.)
 MPZ.tUndoNil = MPZ.tUndoNil or {}
+-- (previews this mod took away from a tool that may not know it: the game stops when it is given one of them again. The tool
+-- may ask after the co-op was left, when nothing else remembers.)
+MPZ.tDead = MPZ.tDead or setmetatable({}, { __mode = "k" })
+if undo.PreviewChangeList ~= MPZ.tUndoNil.PreviewChangeList then
+  local prev = undo.PreviewChangeList
+  MPZ.tUndoNil.PreviewChangeList = function(...)
+    local wt, pt = prev(...)
+    if pt ~= nil then MPZ.tDead[pt] = nil end
+    return wt, pt
+  end
+  rawset(undo, "PreviewChangeList", MPZ.tUndoNil.PreviewChangeList)
+end
 for k, v in pairs({ IsOperationComplete = true, CanCommitPreview = false, CanCommitPreviewApprox = false, GetCommitFailReasons = 0, CancelPreview = 1, CommitPreview = 1, IsOnlyTooExpensiveReason = false }) do
   if type(undo[k]) == "function" and undo[k] ~= MPZ.tUndoNil[k] then
     local prev = undo[k]
     MPZ.tUndoNil[k] = function(x, ...)
+      -- (the session is over and the tool closes: a preview given back after a peer action has another name for the game)
+      local p = k == "CancelPreview" and x ~= nil and MPZ.tPrevLeft
+      if p and p.ptTool == x and p.ptReal ~= nil then MPZ.tPrevLeft = nil return prev(p.ptReal) end
+      if x ~= nil and MPZ.tDead[x] then x = nil end
       if type(x) == "table" then
         if v == true and x.fnDone then return x.fnDone() end
-        -- (the session is over and the tool that had a ticket closes: the preview it was given is known to the game by its real name)
-        local p = MPZ.tPrevLeft
-        if k == "CancelPreview" and p and p.ptTool == x and p.ptReal ~= nil then MPZ.tPrevLeft = nil return prev(p.ptReal) end
       elseif x ~= nil then return prev(x, ...) end
       if v == 0 then return {} elseif v == 1 then return nil end
       return v
@@ -1050,41 +1063,103 @@ if MPZ.tPrevLeft then
     L("local tool: the preview it had before this session is known again")
   end
 end
+HD.cancel = function(pt)
+  local wt = tUndoPrev.CancelPreview(pt)
+  MPZ.tDead[pt] = true
+  return wt
+end
 -- While an action of another player is applied, a tool that asks for a preview gets a ticket, and its preview when the action
 -- is over, as a tool whose preview was taken away (release() makes it). It used to be answered "nothing", as the game does
 -- when its undo system is busy: the plant and demolition tools ask again, but the ones that take a building or a blueprint
 -- in hand, the selection, the habitats ask at once whether that "nothing" is complete, and the game stops there (seen by
 -- hand on 25/12/2026: a tool used by the guest while a long series of undos was received).
-HD.ticket = function(cl)
-  local sl = { cl = cl, ptTool = {}, bTicket = true, nAsk = MPZ.nTicks }
+-- old: a preview nobody holds any more (HD.gone) that is still open or still to come: the ticket takes its place, the real one is
+-- closed first (sl.bRedo: what is open for the game is not yet what this tool asked for).
+HD.ticket = function(cl, old)
+  local sl = { cl = cl, ptTool = {}, bTicket = true }
+  HD.asked(sl)
+  if old then
+    L("local tool: another tool asks for a preview, the one before was left without a word")
+    tAlias[old.ptTool] = nil
+    sl.ptReal, sl.wtPrev, sl.wtDone, sl.bRedo = old.ptReal, old.wtPrev, old.wtDone, true
+    old.bDropped, old.ptReal = true, nil
+  end
   tLoc = sl
   tAlias[sl.ptTool] = sl
   local wt = { fnDone = function()
     if bStop or sl.bDropped then return true end
-    sl.nAsk = MPZ.nTicks
+    HD.asked(sl)
+    if sl.bRedo then return tLoc ~= sl end
     if not sl.ptReal then return not (bSusp and tLoc == sl) end   -- (still to come; or it could not be made: nothing to wait for)
-    local b = sl.wtPrev == nil or api.undo.IsOperationComplete(sl.wtPrev)
-    if b then sl.bSeen = true end   -- (the tool knows its preview: it will take it away itself)
+    local b = sl.wtPrev == nil or tUndoPrev.IsOperationComplete(sl.wtPrev)
+    if b then sl.bSeen = true end
     return b
   end }
   tStats.nTicket = (tStats.nTicket or 0) + 1
   L("local tool: asks for a preview during a peer action, it will have it after (" .. tStats.nTicket .. ")")
   return afterPreview(cl, wt, sl.ptTool)
 end
--- A tool left while it waits may forget its ticket without a word (the selection, the zones): a tool that waits asks at every
--- frame, so nobody has the ticket any more when nobody asked for a while. A preview made for it would stay open for ever.
-HD.ticketLost = function(sl) return sl.bTicket and not sl.bSeen and MPZ.nTicks - (sl.nAsk or 0) > 30 end
+-- A tool left while it waits may forget its preview without a word (the selection, the zones): one made or given back for it
+-- would stay open for ever, in front of every other tool. Each slot remembers which edit mode of the game asked last, and
+-- when: the mode changed since and nobody asked again, its preview is nobody's. (Time alone does not tell: some tools hold
+-- a preview for minutes without asking anything. It is used only where the mode is not known, for a tool still waiting.)
+-- Only for the previews this session had a hand in: the others are the game's own business.
+HD.mode = function()
+  local ok, m = pcall(function()
+    return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
+  end)
+  return ok and m or nil
+end
+HD.asked = function(sl)
+  if sl.nAsk == MPZ.nTicks then return end
+  sl.nAsk = MPZ.nTicks
+  local m = HD.mode()
+  sl.tMode = m and setmetatable({ m }, { __mode = "v" }) or nil   -- (weak: a mode holds much of the zoo)
+end
+HD.gone = function(sl, bDemand)   -- bDemand: a tool asks for a preview now
+  if sl.bCommit then return false end   -- (already placed or deleted for its tool, and told to the others: it is made here too)
+  if sl.bLost then return true end
+  if not (sl.bTicket or sl.bGiven) or MPZ.bFrozen then return false end
+  local n = MPZ.nTicks - (sl.nAsk or 0)
+  if n <= 2 and not bDemand then return false end
+  local m = sl.tMode and HD.mode()
+  if m and m ~= sl.tMode[1] then return true end
+  if not sl.bTicket or sl.bSeen then return false end
+  if bDemand then return n > 2 end
+  return not m and n > 30
+end
 HD.ticketWatch = function()
   local sl = tLoc
-  if bSusp or not sl or not sl.ptReal or not HD.ticketLost(sl) then return end
-  L("local tool: nobody waits for the preview made after a peer action, it is taken away")
-  sl.bDropped = true
-  tAlias[sl.ptTool] = nil
-  tLoc = nil
-  tUndoPrev.CancelPreview(sl.ptReal)
+  if bSusp or not sl or MPZ.bFrozen or not (sl.bTicket or sl.bGiven or sl.bLost) then return end
+  local bGone = HD.gone(sl)
+  if not bGone and not sl.bRedo then return end
+  if sl.ptReal then
+    -- (never cancelled while it is being made: such a cancellation never ends, see acquire)
+    if sl.wtPrev and not tUndoPrev.IsOperationComplete(sl.wtPrev) then return end
+    L("local tool: a preview nobody holds any more is taken away")
+    sl.wtDone = HD.cancel(sl.ptReal)
+    sl.ptReal, sl.wtPrev = nil, nil
+  end
+  if bGone then
+    sl.bDropped = true
+    tAlias[sl.ptTool] = nil
+    tLoc = nil
+    return
+  end
+  if sl.wtDone and not tUndoPrev.IsOperationComplete(sl.wtDone) then return end
+  local wt, pt = prevPreview(sl.cl)
+  if pt ~= nil then
+    sl.ptReal, sl.wtPrev, sl.bRedo = pt, wt, nil
+    L("local tool: its preview is made")
+    if sl.bCommit then prevCommit(pt) if tLoc == sl then tLoc = nil end end
+  else
+    sl.nTry = (sl.nTry or 0) + 1
+    if sl.nTry > 600 then sl.bRedo = nil L("could not make the local preview") end
+  end
 end
 rawset(undo, "PreviewChangeList", function(cl, ...)
   if bRemote then return prevPreview(cl, ...) end
+  if cl ~= nil and tLoc and not MPZ.bNoTicket and HD.gone(tLoc, true) then return HD.ticket(cl, tLoc) end
   if bSusp then
     if tLoc == nil and cl ~= nil and not MPZ.bNoTicket then return HD.ticket(cl) end
     return nil, nil   -- same answer as when the undo system is busy: the game tries again next frame
@@ -1097,12 +1172,13 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
     local pt = tLoc.ptReal
     tAlias[tLoc.ptTool] = nil
     tLoc = nil
-    tUndoPrev.CancelPreview(pt)
+    HD.cancel(pt)
     return nil, nil
   end
   local wt, pt = prevPreview(cl, ...)
   if pt ~= nil then
     tLoc = { cl = cl, ptReal = pt, ptTool = pt, wtPrev = wt }
+    HD.asked(tLoc)
     tAlias[pt] = tLoc
     if wt ~= nil then HD.tWait[wt] = tLoc end
   end
@@ -1115,6 +1191,7 @@ HD.tWait = setmetatable({}, weakK)   -- what the tool waits on -> its slot
 rawset(undo, "IsOperationComplete", function(wt, ...)
   local sl = not bRemote and wt ~= nil and HD.tWait[wt]
   if not sl or sl.bDropped then return tUndoPrev.IsOperationComplete(wt, ...) end
+  HD.asked(sl)
   if not sl.ptReal and bSusp and tLoc == sl then return false end
   return tUndoPrev.IsOperationComplete(sl.ptReal and sl.wtPrev or wt, ...)
 end)
@@ -1132,8 +1209,21 @@ rawset(undo, "CancelPreview", function(pt, ...)
   local sl = not bRemote and tAlias[pt]
   if not sl then return tUndoPrev.CancelPreview(pt, ...) end
   tAlias[pt] = nil
+  -- What is open is not this tool's (bRedo), or was given back to it and is still being made: the tool does not know, and a
+  -- preview cancelled before it is made stays open for ever, nothing is received any more (two PCs, 25/12/2026: a tool closed
+  -- during a series of undos). ticketWatch or acquire() closes it once it is made, and the tool waits for that.
+  if sl.ptReal and tLoc == sl and (sl.bRedo or sl.wtPrev and not tUndoPrev.IsOperationComplete(sl.wtPrev)) then
+    sl.bLost = true
+    return { fnDone = function()
+      return bStop or sl.bDropped and (sl.wtDone == nil or tUndoPrev.IsOperationComplete(sl.wtDone)) or false
+    end }
+  end
   if tLoc == sl then tLoc = nil end
-  if sl.ptReal then return tUndoPrev.CancelPreview(sl.ptReal, ...) end
+  if sl.ptReal then
+    local ptR = sl.ptReal
+    sl.ptReal = nil   -- (acquire() may be waiting to take this very preview away)
+    return tUndoPrev.CancelPreview(ptR, ...)
+  end
   sl.bDropped = true
   return sl.wtDone   -- already cancelled by the suspension
 end)
@@ -1155,8 +1245,8 @@ for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFai
     local sl = not bRemote and tAlias[pt]
     if not sl and not bRemote and pt ~= nil and type(pt) ~= "table" and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
     if not sl then return tUndoPrev[k](pt, ...) end
-    sl.nAsk = MPZ.nTicks
-    if not sl.ptReal then if sl.bTicket and not (bSusp and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
+    HD.asked(sl)
+    if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
     return tUndoPrev[k](sl.ptReal, ...)
   end) end
 end
@@ -1177,7 +1267,10 @@ local function acquire()
       local n = 0
       while sl.wtPrev and not api.undo.IsOperationComplete(sl.wtPrev) and n < 600 do coroutine.yield() n = n + 1 end
       sl.wtPrev = nil
-      sl.wtDone = tUndoPrev.CancelPreview(sl.ptReal)
+      sl.bGiven = true
+      -- (the tool may have been closed during that wait, and have taken its preview away itself: the game stops when the same
+      -- preview is cancelled twice. Two PCs, 25/12/2026: another tool opened during a series of undos.)
+      if sl.ptReal then sl.wtDone = HD.cancel(sl.ptReal) end
       sl.ptReal = nil
       n = 0
       while sl.wtDone and not api.undo.IsOperationComplete(sl.wtDone) and n < 600 do coroutine.yield() n = n + 1 end
@@ -1193,7 +1286,7 @@ local function release()
   local nTurn = 0
   ::again::
   local sl = tLoc
-  if sl and not sl.ptReal and HD.ticketLost(sl) then
+  if sl and not sl.ptReal and HD.gone(sl) then
     L("local tool: nobody waits for its preview any more")
     sl.bDropped = true
     tAlias[sl.ptTool] = nil
@@ -1205,6 +1298,7 @@ local function release()
   end
   if sl and not sl.ptReal and not sl.bDropped then
     L("local tool: its preview is given back")
+    sl.bRedo = nil
     local wt, pt = prevPreview(sl.cl)
     local n = 0
     while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
@@ -1217,7 +1311,12 @@ local function release()
         prevCommit(pt)
         if tLoc == sl then tLoc = nil end
       end
-    elseif pt ~= nil then tUndoPrev.CancelPreview(pt)
+    elseif pt ~= nil then
+      -- (the tool let go of it meanwhile. Not cancelled before it is made, see acquire)
+      n = 0
+      while wt and not tUndoPrev.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
+      local wtD = HD.cancel(pt)
+      while wtD and not tUndoPrev.IsOperationComplete(wtD) and n < 1200 do coroutine.yield() n = n + 1 end
     else L("could not restore the local preview") end
   end
   -- (the tool let go of its preview while it was being given back, and asked for another: that one is still to be made)
@@ -1470,7 +1569,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
   local sl = not bRemote and tAlias[pt]
   if sl then
     tAlias[pt] = nil
-    if sl.ptReal then pt = sl.ptReal if tLoc == sl then tLoc = nil end
+    if sl.ptReal and not sl.bRedo then pt = sl.ptReal sl.ptReal = nil if tLoc == sl then tLoc = nil end
     else sl.bCommit = true if not fn then return sl.wtDone end pt = nil end
   end
   if not fn then return prevCommit(pt, ...) end
@@ -1497,8 +1596,19 @@ rawset(undo, "Checkpoint", function(...)
   return prevCheckpoint(...)
 end)
 -- Told to the others only when this game did it: with nothing left to undo (the game keeps 49 steps), Ctrl+Z does nothing here
--- and must do nothing there. Asked in the middle of an action of another player, it is done when that action is over: the
--- game waits for the end of an undo by asking whether it is complete, and it is started then.
+-- and must do nothing there. Asked in the middle of an action of another player, it is done once everything that was received
+-- is applied (HD.undoNow, from the task that receives): the message says "undo the last step", and with actions still waiting
+-- here the last step is not the same one in the other games. Given up after 5 s: the tool of the player waits for it.
+HD.tUndoAsk = {}
+HD.undoNow = function()
+  local x = HD.tUndoAsk[1]
+  if not x or bSusp or not x.bGone and api.undo.IsBusy() then return end
+  table.remove(HD.tUndoAsk, 1)
+  if x.bGone then return end
+  -- (another tool was opened since: not under its preview)
+  if tUndoPrev.IsPreviewingChangeList() then x.bGone = true L("undo asked during a peer action: given up, a tool is previewing") return end
+  x.go()
+end
 local function undoRedo(sWhat, prev)
   local function go(...)
     if sWhat == "UNDO" and bTerOpen then bTerOpen = false out("CKPT") end
@@ -1509,14 +1619,17 @@ local function undoRedo(sWhat, prev)
   return function(...)
     if bRemote then return prev(...) end
     if not bSusp or not (api.undo.IsBusy() or tUndoPrev.IsPreviewingChangeList()) then return go(...) end
-    local bGone, wt = false, nil
+    local x = { nAsk = MPZ.nTicks }
+    x.go = function() x.bGone = true x.wt = go() end
+    HD.tUndoAsk[#HD.tUndoAsk + 1] = x
     return { fnDone = function()
       if bStop then return true end
-      if not bGone then
-        if bSusp or api.undo.IsBusy() then return false end
-        bGone, wt = true, go()
+      if not x.bGone then
+        if MPZ.nTicks - x.nAsk < 300 then return false end
+        x.bGone = true
+        L("undo asked during a peer action: given up, too much is still waiting")
       end
-      return wt == nil or api.undo.IsOperationComplete(wt)
+      return x.wt == nil or tUndoPrev.IsOperationComplete(x.wt)
     end }
   end
 end
@@ -2924,7 +3037,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         end
         if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
-          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
@@ -3001,13 +3114,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               if not okF then L("forward error " .. tostring(errF)) end
             end
           else
-          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
+          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" then L("reply " .. tostring(res)) end
           N.send_to(coFrom, tostring(res))
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
           end
         end
       end
+      if not co and not bGot and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
       if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end
     if api.task.YieldFrame() then break end
@@ -3020,6 +3134,10 @@ MPZ.Coop.Forget = function(k) HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil
 MPZ.Coop.Uninstall = function()
   bStop = true
   -- (for the session that follows, or for link.lua before a load: the open tool's preview, by both its names)
+  if tLoc and tLoc.bLost and tLoc.ptReal and (not tLoc.wtPrev or tUndoPrev.IsOperationComplete(tLoc.wtPrev)) then   -- (its tool is closed: nobody else will)
+    HD.cancel(tLoc.ptReal)
+    tLoc.ptReal = nil
+  end
   MPZ.tPrevLeft = (tLoc and tLoc.ptReal ~= nil and tLoc.ptTool ~= nil and tLoc.ptReal ~= tLoc.ptTool)
     and { ptReal = tLoc.ptReal, ptTool = tLoc.ptTool, wtPrev = tLoc.wtPrev, sWorld = HD.worldName() } or nil
   if tLoc and tLoc.bTicket then tLoc.cl, tLoc.ptReal, tLoc.wtPrev = nil, nil, nil end   -- (a ticket still held by a tool must not keep anything of this zoo)
@@ -3041,7 +3159,7 @@ MPZ.Coop.Uninstall = function()
   for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end
   MPZ.bCoop = nil
   -- (the tasks end at their next frame: what they would hold until then is let go now)
-  tLoc, HD.tBat, HD.tPlus = nil, nil, {}
+  tLoc, HD.tBat, HD.tPlus, HD.tUndoAsk = nil, nil, {}, {}
 end
 MPZ.Coop.tInject = tInject
 MPZ.bCoop = true
