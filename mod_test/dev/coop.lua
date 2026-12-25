@@ -1517,7 +1517,10 @@ rawset(undo, "CommitPreview", function(pt, ...)
         if nT1 == nil and rec.comp ~= nil then nT1 = tTerAct[rec.comp] end   -- (the tool that moves a selection tells the group)
         local sT = nT1 ~= nil and ("|T" .. tostring(nT1)) or ""
         if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p) .. sT)
-        elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p) .. sT)
+        elseif known(id) then
+          local sAt = xform(p.obj)
+          HD.tMyMove[id] = sAt
+          out("MOVE|" .. pid(id) .. "|" .. sAt .. partText(p) .. sT)
         else tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
       end end
       if #rec.tChunks > 0 then
@@ -1615,8 +1618,18 @@ rawset(undo, "Checkpoint", function(...)
   nTerOpen = 0   -- (any step marked here, by this player or for another, closes what was open)
   return prevCheckpoint(...)
 end)
-rawset(undo, "Undo", function(...) if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO|" .. HD.stepBack()) end return prevUndo(...) end)
-rawset(undo, "Redo", function(...) if not bRemote then out("REDO|" .. HD.stepBack(true)) end return prevRedo(...) end)
+-- (While the zoo is written for a player who comes back, a step taken back may be in the file or not: nobody could tell that player. Such a
+-- press does nothing for that second, as a placement waits for it.)
+HD.tMyMove = {}
+HD.afterUndo = function()   -- this player (the host) takes a step back just after two players moved the same part: a guest has one step more
+  HD.tMyMove = {}
+  for k, t in pairs(HD.tEcho or {}) do
+    if api.time.GetTotalTimeUnscaled() - t < 15 then HD.tEcho[k] = nil uncovered("an undo just after two players moved the same part", k) end
+  end
+end
+HD.saving = function() return not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() end
+rawset(undo, "Undo", function(...) if HD.saving() then return nil end if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO|" .. HD.stepBack()) HD.afterUndo() end return prevUndo(...) end)
+rawset(undo, "Redo", function(...) if HD.saving() then return nil end if not bRemote then out("REDO|" .. HD.stepBack(true)) HD.afterUndo() end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i, tCtx)
@@ -1766,6 +1779,11 @@ local function exists(id) return id ~= nil and placementAPI:GetPartResourceName(
 MPZ.Coop.Exists = exists
 H.MOVE = function(a)
   if not exists(tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
+  -- The host's last word about a part two players moved is this player's own move, and nothing touched the part since: done again, it was a
+  -- second step here for one in the other games, and the next undo left the part in another place.
+  local sMine = HD.tMyMove[tonumber(a[2])]
+  HD.tMyMove[tonumber(a[2])] = nil
+  if sMine and sMine == table.concat(a, "|", 3, math.min(12, #a)) then return "OK|MOVE|" .. a[2] .. "|SAME" end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
   local c = clh:EditExistingPart(tonumber(a[2]), 0, tok)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
@@ -3192,11 +3210,11 @@ local function idle() return not api.undo.IsBusy() and not api.undo.IsPreviewing
 H.UNDO = function(a) acquire() wait(idle) strokeEnd()
   local bSame, sMine = HD.stepSame(false, a and a[2])
   if not bSame then return "REFUSED|UNDO|the last step here is " .. sMine .. ", not " .. tostring(a[2]) end
-  if not api.undo.CanUndo() then return "REFUSED|UNDO" end HD.stepBack() local t = prevUndo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
+  if not api.undo.CanUndo() then return "REFUSED|UNDO" end HD.stepBack() HD.tMyMove = {} local t = prevUndo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
 H.REDO = function(a) acquire() wait(idle) strokeEnd()
   local bSame, sMine = HD.stepSame(true, a and a[2])
   if not bSame then return "REFUSED|REDO|the next step here is " .. sMine .. ", not " .. tostring(a[2]) end
-  if not api.undo.CanRedo() then return "REFUSED|REDO" end HD.stepBack(true) local t = prevRedo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
+  if not api.undo.CanRedo() then return "REFUSED|REDO" end HD.stepBack(true) HD.tMyMove = {} local t = prevRedo() wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -3359,6 +3377,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
                 if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game", not MPZ.sCoopPeer and k or nil) end
               end)
             end
+            if a[1] == "OK" and a[2] == "MOVE" and a[4] == "SAME" then HD.tEcho[k] = nil end   -- (its steps are the same as here)
             if a[1] == "REFUSED" and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do", k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80), k) end
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
@@ -3415,7 +3434,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
                 end
                 return r
               end)
-              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
+              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
               release() if not ok then error(r, 0) end return r end)
           else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
         end
