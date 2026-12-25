@@ -25,7 +25,7 @@ local tCalls = {
     SetShopItemExtraUsed = "e" },
   habitat = { SetThermostatTemperature = "e", SetThermostatEnabled = "e", SetFoodGrade = "e", SetupHabitatSpeciesFoodGrade = "e",
     SetSpeciesContraceptiveSetting = "e", CallKeeperToInspectHabitat = "e", CallKeeperToRefillHabitat = "e", CallVetToHabitat = "e",
-    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e", RemoveCarcass = "c" },
+    CallMechanicToHabitat = "e", FillAquarium = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e", RemoveCarcass = "c" },
   weather = { SetModifierTargetTemperature = "e", SetModifierRadius = "e", SetModifierEnabled = "e" },
   park = { SetWaterTemperatureRegulatorTemperature = "e", SetWaterTemperatureRegulatorRadius = "e", SetUtilityActive = "e",
     SetSpawnPointOpen = "e", SetSalinity = "e", SetPondFilterTargetTemperature = "e", SetParkOpenForGuests = "-",

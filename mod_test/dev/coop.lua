@@ -866,6 +866,54 @@ local function partList()
   end
   return t
 end
+-- The new parts of a blueprint, each with its place: two of the same kind used to be told apart by the order of their numbers, which is not
+-- the same in every game: moving one of them moved the other one there.
+HD.atPlaces = function(t)   -- id -> name  =>  id -> { s, x, y, z } (no place: a group)
+  local r = {}
+  for id, s in pairs(t) do
+    local ok, p = pcall(function() local e = PU:PlacementIDToEntityID(id) return e and TRF:CalculateWorldPosition(e) end)
+    r[id] = ok and p and { s = s, x = p:GetX(), y = p:GetY(), z = p:GetZ() } or { s = s }
+  end
+  return r
+end
+HD.placesText = function(t)
+  local r = {}
+  for id, p in pairs(t) do r[#r + 1] = id .. "~" .. p.s .. (p.x and string.format("~%.2f~%.2f~%.2f", p.x, p.y, p.z) or "") end
+  return table.concat(r, ",")
+end
+HD.placesOf = function(s)
+  local t = {}
+  for sItem in tostring(s or ""):gmatch("[^,]+") do
+    local b = {} for x in (sItem .. "~"):gmatch("(.-)~") do b[#b + 1] = x end
+    if tonumber(b[1]) and b[2] then t[tonumber(b[1])] = { s = b[2], x = tonumber(b[3]), y = tonumber(b[4]), z = tonumber(b[5]) } end
+  end
+  return t
+end
+-- pairs { my id, their id }, and how many of mine found nobody
+HD.pairPlaces = function(mine, theirs)
+  local g, r, nSkip = {}, {}, 0
+  local function add(t, w) for id, p in pairs(t) do local x = g[p.s] if not x then x = { m = {}, t = {} } g[p.s] = x end x[w][#x[w] + 1] = { id = id, p = p } end end
+  add(mine, "m") add(theirs, "t")
+  for _, x in pairs(g) do
+    -- the nearest ones first, over the whole kind: the ground can put a part a little higher or lower in another game
+    local d = {}
+    for i, a in ipairs(x.m) do for j, b in ipairs(x.t) do
+      if a.p.x and b.p.x then
+        local n = (a.p.x - b.p.x) ^ 2 + (a.p.y - b.p.y) ^ 2 * 0.1 + (a.p.z - b.p.z) ^ 2
+        if n < 4 then d[#d + 1] = { n = n, i = i, j = j } end
+      end
+    end if #d > 200000 then break end end
+    table.sort(d, function(a, b) return a.n < b.n end)
+    local uM, uT = {}, {}
+    for _, c in ipairs(d) do if not uM[c.i] and not uT[c.j] then uM[c.i], uT[c.j] = true, true r[#r + 1] = { x.m[c.i].id, x.t[c.j].id } end end
+    local lM, lT = {}, {}
+    for i, a in ipairs(x.m) do if not uM[i] then lM[#lM + 1] = a.id end end
+    for j, b in ipairs(x.t) do if not uT[j] then lT[#lT + 1] = b.id end end
+    table.sort(lM) table.sort(lT)
+    if #lM == #lT then for i, id in ipairs(lM) do r[#r + 1] = { id, lT[i] } end else nSkip = nSkip + #lM end
+  end
+  return r, nSkip
+end
 HD.tPartsFor = {}   -- the same for a guest that was sent the zoo later than the others
 local tStartParts = partList()   -- the zoo as the session found it: on the host, what the file sent to the guests holds
 local function listText(t)
@@ -923,14 +971,9 @@ local function matchBlueprints(k)
   local tBpMine, tBpTheirs, tPeerId = bpq(tBpMineOf, k), bpq(tBpTheirsOf, k), idsOf(k)
   while #tBpMine > 0 and #tBpTheirs > 0 do
     local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
-    local g, r, nSkip = {}, {}, 0
-    for id, sName in pairs(theirs) do g[sName] = g[sName] or { m = {}, t = {} } table.insert(g[sName].t, id) end
-    for id, sName in pairs(mine) do g[sName] = g[sName] or { m = {}, t = {} } table.insert(g[sName].m, id) end
-    for sName, x in pairs(g) do
-      table.sort(x.m) table.sort(x.t)
-      if #x.m == #x.t then for i, id in ipairs(x.m) do tPeerId[id] = x.t[i] r[#r + 1] = x.t[i] .. ":" .. id end
-      else nSkip = nSkip + #x.m end
-    end
+    local tP, nSkip = HD.pairPlaces(mine, theirs)
+    local r = {}
+    for i, p in ipairs(tP) do tPeerId[p[1]] = p[2] r[i] = p[2] .. ":" .. p[1] end
     L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " (peer " .. k .. ")")
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
     if MPZ.CoopFlush then MPZ.CoopFlush(k) end
@@ -1482,6 +1525,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
+          new = HD.atPlaces(new)
           for _, k in ipairs(peers()) do local q = bpq(tBpMineOf, k) q[#q + 1] = new matchBlueprints(k) end
         end
       end
@@ -1794,9 +1838,9 @@ H.BLUEPRINT = function(a)
   wait(function() return api.undo.IsOperationComplete(wt) end)
   postOps(clh)
   api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
-  local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[#r + 1] = id .. "~" .. sName end end
+  local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[id] = sName end end
   for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
-  return "OK|BLUEPRINT|" .. table.concat(r, ",") .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(tonumber(a[3]) or 0, tonumber(a[5]) or 0)
+  return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(tonumber(a[3]) or 0, tonumber(a[5]) or 0)
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
@@ -2978,7 +3022,7 @@ local function forward(a, res, nFromK)
   elseif c == "BARRIER" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
-    local new = {} for sId, sName in tostring(res):gmatch("(%d+)~([^,]+)") do new[tonumber(sId)] = sName end
+    local new = HD.placesOf(tostring(res):match("^OK|BLUEPRINT|([^|]*)"))
     for _, k in ipairs(tOthers) do local q = bpq(tBpMineOf, k) q[#q + 1] = new end
     out(sRest(1), nFromK)
   else
@@ -3073,7 +3117,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               answered(k, t)
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then
-              local t = {} for sId, sName in (a[3] or ""):gmatch("(%d+)~([^,]+)") do t[tonumber(sId)] = sName end
+              local t = HD.placesOf(a[3])
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
               matchBlueprints(k)
             end
