@@ -14,7 +14,8 @@
 - **Faster: the brush strokes of another player on a slow PC.** A PC that needs 90 ms to make one edit of the ground finished
   a long stroke seconds after the player who made it. The edits of one stroke that already wait are now made in one change,
   eight at most. Tried in the game on one PC, with messages like those of the tool (a shape and its automatic paint): 40
-  edits made in 0.45 s instead of 3.4 s, the same ground at 615 points, one undo for the whole stroke. Edits tied to a lake
+  edits made in 0.45 s instead of 3.4 s, the same ground at 615 points, one undo for the whole stroke.
+  On two PCs, the slower one finished 1.5 s after the player who made a stroke of 80 edits. Edits tied to a lake
   are made one by one as before.
 - **Fixed: the guest's game stopped just after the zoo was sent again, with an object in hand** (tried on two PCs). About seven
   loads out of ten did it in our tests. The mod kept objects of the old zoo until its next session started, just after the
