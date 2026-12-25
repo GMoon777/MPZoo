@@ -4,8 +4,18 @@
 local Vector3 = require("Vector3")
 local W = api.world.GetWorldAPIs()
 local ed, hb, gt = W.editors, W.habitatboundary, W.gameterrain
-local HD, t = MPZ.Coop.HD, MPZ.tFence
+local t = MPZ.tFence
 MPZ.sFence = "running"
+-- MPZ.bMarks: every task of Lua that wakes up while the preview is shown is named in the log, and each call made here: a crash then has a name.
+if MPZ.bMarks and not MPZ.fnYieldReal then
+  MPZ.fnYieldReal = api.task.YieldFrame
+  rawset(api.task, "YieldFrame", function(...)
+    local v = MPZ.fnYieldReal(...)
+    if MPZ.bMark then MPZ.log("MARK woke " .. debug.traceback("", 2):gsub("%s+", " "):sub(18, 260)) end
+    return v
+  end)
+end
+local function mark(k) if MPZ.bMarks then MPZ.log("MARK " .. k) end end
 local function ground(x, z) return hb:GroundPoint(Vector3:new(x, t.y + 1, z), true, t.y + 3) end
 local function post(x, z)
   for _, e in ipairs(W.spatial:CylinderQuery(Vector3:new(x, t.y - 2, z), Vector3:new(x, t.y + 4, z), 0.5, W.spatial.Flag_HabitatBoundary, 0, 200) or {}) do
@@ -122,15 +132,16 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     end
     MPZ.log("FENCE step: preview")
     local cl = h:GetFullUndoChangeList()
+    mark("preview") MPZ.bMark = MPZ.bMarks
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(cl) end
     while not api.undo.IsOperationComplete(wt) do Y() end
     -- (as TryCommit does: no block of volume changes is opened while the preview is shown, the game crashed now and then in the next frames)
-    hb:AddCashDeltaOperation(bcl, false)
-    h:SetPerformTerrainModificationsModifyVolumes(true)
+    mark("cash") hb:AddCashDeltaOperation(bcl, false)
+    mark("terrain") h:SetPerformTerrainModificationsModifyVolumes(true) mark("first question")
     MPZ.log("FENCE step: can it be committed")
     local b, n = api.undo.CanCommitPreview(pt), 0
-    while b == nil and n < 600 do Y() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+    while b == nil and n < 600 do Y() n = n + 1 mark("question") b = api.undo.CanCommitPreview(pt) mark("answer " .. tostring(b)) end
     if not b then
       local w = {} for k, x in pairs(api.undo.GetCommitFailReasons(pt) or {}) do if x then w[#w + 1] = tostring(k) end end
       wt = api.undo.CancelPreview(pt)
@@ -140,11 +151,12 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if (t.nHold or 0) > 0 then for _ = 1, t.nHold do Y() end end   -- (as a player who looks before the click)
     MPZ.log("FENCE step: commit")
     wt = api.undo.CommitPreview(pt)
-    MPZ.log("FENCE step: committed")
+    MPZ.log("FENCE step: committed") MPZ.bMark = nil
     while not api.undo.IsOperationComplete(wt) do Y() end
     api.undo.Checkpoint({})
     return "DONE"
   end)
+  MPZ.bMark = nil
   MPZ.sFence = ok and tostring(r) or ("ERROR " .. tostring(r))
   MPZ.log("FENCE " .. tostring(t.sDo) .. " " .. MPZ.sFence)
 end)

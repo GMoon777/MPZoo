@@ -1,7 +1,7 @@
 """Does an action give the same zoo when another player does it?  One real game, one scripted guest.
 Each action is done by the host with the calls the game's own tools make, and what the guest is told is kept. The host takes it back, the guest
 sends the very same words, and the zoo must look as it did after the host's own action; then the guest takes it back.
-  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated] [<n> [old]: n changes of a fence in a row]
+  py roundtrip_test.py <save number> <mode> <expected zoo name> [only these words, comma separated] [<n> [old|off|marks]: n changes of a fence in a row]
 Same needs as realgame_test.py (token.txt). Nothing is saved: do not save the zoo when the game asks."""
 import sys, time, os, re
 from realgame_test import *
@@ -164,7 +164,11 @@ def main(n, mode, zoo):
     step("drawn: panel curved", fen("curve", 2), "sFence", "t_fence.lua")
     if STRESS:   # the same changes over and over, while the mod reads the wear of the fences as often as it can
         n, how = int(STRESS[0]), STRESS[1] if len(STRESS) > 1 else "new"
-        lua("MPZ.FenceSync.nPeriod=0 " + ("MPZ.FenceSync.Still=function() return true end " if how == "old" else "") + "return 'ok'")
+        if how in ("off", "marks"): lua("MPZ.bMarks=true return 'ok'")
+        if how == "off":   # the session of the mod stops and stays stopped: none of its hooks is left on the game
+            lua("MPZ.Link.bHold=true MPZ.Link.StopSession('test without the mod') return 'ok'"); time.sleep(8)
+            check("the mod's session stays off", val("MPZ.bSession") == "false")
+        else: lua("MPZ.FenceSync.nPeriod=0 " + ("MPZ.FenceSync.Still=function() return true end " if how == "old" else "") + "return 'ok'")
         for i in range(n):
             do, more = (("curve", ""), ("type", ",sType='glass'"), ("raise", ",nHigh=0.5"), ("type", ",sType='Brick_Red'"), ("raise", ",nHigh=-0.5"))[i % 5]
             lua("%s return dofile('%st_fence.lua')" % (fen(do, 2 if i % 2 else 1, more + ",nHold=%d" % (i % 4 * 15)), D), 6)
