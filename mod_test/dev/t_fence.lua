@@ -11,7 +11,7 @@ if MPZ.bMarks and not MPZ.fnYieldReal then
   MPZ.fnYieldReal = api.task.YieldFrame
   rawset(api.task, "YieldFrame", function(...)
     local v = MPZ.fnYieldReal(...)
-    if MPZ.bMark then MPZ.log("MARK woke " .. debug.traceback("", 2):gsub("%s+", " "):sub(18, 260)) end
+    if MPZ.bMark then local t = {} for i = 3, 6 do t[#t + 1] = select(2, pcall(error, "", i)) end MPZ.log("MARK woke " .. table.concat(t, " ")) end
     return v
   end)
 end
@@ -50,6 +50,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local ok, r = pcall(function()
     local Y = api.task.YieldFrame
     while api.undo.IsPreviewingChangeList() or api.undo.IsBusy() do Y() end
+    for _ = 1, (MPZ.nSettle or 0) // 2 do Y() end
     local h = ed:CreateUndoOperationsHierarchy()
     h:SetBoundaryEditPreviewModeModifyVolumes(true)
     h:SetPerformTerrainModificationsModifyVolumes(false)
@@ -136,6 +137,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     local wt, pt = api.undo.PreviewChangeList(cl)
     while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(cl) end
     while not api.undo.IsOperationComplete(wt) do Y() end
+    for _ = 1, MPZ.nSettle or 0 do Y() end   -- (the frames a player takes between the preview and the click)
     -- (as TryCommit does: no block of volume changes is opened while the preview is shown, the game crashed now and then in the next frames)
     mark("cash") hb:AddCashDeltaOperation(bcl, false)
     mark("terrain") h:SetPerformTerrainModificationsModifyVolumes(true) mark("first question")

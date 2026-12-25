@@ -1991,13 +1991,18 @@ end
 local function pv(s) local x, y, z = s:match("([^,]+),([^,]+),([^,]+)") return Vector3:new(tonumber(x), tonumber(y), tonumber(z)) end
 local function decList(s) local r, n = {}, 0 for part in (s .. "~"):gmatch("(.-)~") do n = n + 1 r[n] = dec(part) end return r, n end
 -- preview + commit for hierarchies that modify volumes (paths, blueprints): the Lua side must feed the approx result back
+-- A player looks before the click: between a preview and the commit, and between two changes, the game's tools always leave the engine some
+-- frames. Without them the engine's own jobs on the fences and the ground crashed now and then (seen in the real game, a panel of another player).
+HD.rest = function(n) for _ = 1, n or MPZ.nRest or 15 do coroutine.yield() end end
 local function commitVol(clh, tCheckpoint)
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
+  wait(function() return not api.undo.IsBusy() end)
   local cl = clh:GetFullUndoChangeList()
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  HD.rest()
   local bApprox
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
@@ -3218,6 +3223,10 @@ local function applyBarrier(a, bLocal)
     if not bHit then error("no boundary object for id " .. tostring(id) .. " -> " .. tostring(tBMap[id])) end
     return oPost or oPanel
   end
+  -- (what was taken back or built a moment ago is finished first, and nothing of it is still being shown when the fences are read)
+  if bLocal then wait(function() return not api.undo.IsPreviewingChangeList() end) else acquire() end
+  wait(function() return not api.undo.IsBusy() end)
+  HD.rest(8)
   -- Every fence the message counts on is looked for before anything is begun: one that was missing stopped the action between the beginning
   -- and the end of a change of the paths and fences, which was then left open in the game.
   do
@@ -3291,6 +3300,7 @@ local function applyBarrier(a, bLocal)
   local wt, pt = fPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = fPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  HD.rest()
   hb:AddCashDeltaOperation(bcl, false)
   h:SetPerformTerrainModificationsModifyVolumes(true)
   local b, n = api.undo.CanCommitPreview(pt), 0
