@@ -33,7 +33,23 @@ MPZ.sVersion = fnVer and fnVer() or "?"
 local console = lib("mpz_console")
 MPZ.log("mod version " .. tostring(MPZ.sVersion) .. ", console -> " .. tostring(console and console(47801)))
 local nLast = poll()
+-- When the game closes, Lua unloads the libraries it loaded. The game's interface runs on another thread and still calls mpzoo.dll at the end
+-- of each script: once the library is gone, that call goes nowhere and the game never closes (black screen). The library is left loaded, Windows
+-- takes it away with the rest of the game.
+MPZ.KeepLibrary = function()
+  local dbg = global.debug
+  if type(dbg) ~= "table" or type(dbg.getregistry) ~= "function" then MPZ.log("library: cannot be kept (no registry)") return false end
+  local n = 0
+  for _, v in pairs(dbg.getregistry()) do
+    if type(v) == "table" and global.rawget(v, sDll) ~= nil and type(global.getmetatable(v)) == "table" and global.rawget(global.getmetatable(v), "__gc") then
+      global.setmetatable(v, nil) n = n + 1
+    end
+  end
+  MPZ.log("library: kept until the game is closed -> " .. n)
+  return n > 0
+end
 MPZ.Tick = function(source)
+  if MPZ.bQuitting then return end
   MPZ.nTicks = MPZ.nTicks + 1
   local n = poll()
   if n ~= nLast then

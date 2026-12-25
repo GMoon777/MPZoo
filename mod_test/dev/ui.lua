@@ -235,6 +235,12 @@ function playersInto(box, title) {
     if (p.host) r.appendChild(h('span', 'mpz-tag', T('hôte', 'host')));
     if (p.me) r.appendChild(h('span', 'mpz-tag', T('vous', 'you')));
     if (!p.host && S.phase.indexOf('lobby') === 0) r.appendChild(h('span', 'mpz-tag ' + (p.ready ? 'mpz-ok' : 'mpz-no'), p.ready ? T('prêt', 'ready') : T('pas prêt', 'not ready')));
+    var inZoo = S.phase === 'game' && !p.me && p.up !== false;
+    if (inZoo && p.st === 'p') r.appendChild(h('span', 'mpz-tag mpz-ok', T('dans le zoo', 'in the zoo')));
+    if (inZoo && p.st === 'l') r.appendChild(h('span', 'mpz-tag', T('charge le zoo…', 'loading the zoo…')));
+    if (inZoo && p.st === 'h') r.appendChild(h('span', 'mpz-tag', T('dans le hub', 'in the hub')));
+    if (inZoo && p.st === 's') r.appendChild(h('span', 'mpz-tag mpz-no', T('ne répond plus', 'not responding')));
+    if (inZoo && p.st === 'u') r.appendChild(h('span', 'mpz-tag mpz-no', T('inconnu', 'unknown')));
     if (!p.me && p.up === false) r.appendChild(h('span', 'mpz-tag mpz-no', T('connexion perdue', 'connection lost')));
     box.appendChild(r);
   });
@@ -344,7 +350,7 @@ function paint() {
     panTitle.textContent = 'MPZoo · ' + (host ? T('vous hébergez', 'you host') : T('invité', 'guest'));
     playersInto(panPlayers, T('Joueurs', 'Players'));
     panState.textContent = S.wait || linkText();
-    show(bStopWait, host && !!S.wait);
+    show(bStopWait, host && !!S.wait && !S.waitplay);
     show(bResync, true); show(bInvite2, host && S.steam);
     bQuit.textContent = Date.now() - quitArmed < 4000 ? T('Confirmer ?', 'Confirm?') : T('Quitter', 'Leave');
   }

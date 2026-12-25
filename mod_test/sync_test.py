@@ -137,7 +137,7 @@ G[0].execute('''PARK.parts[3] = 30 PARK.staff[102] = 9 MPZ.StaffSync.tByKey.h1 =
   local S = api.world.GetWorldAPIs().staff local id = S:CreatePatrolZone() S:SetPatrolZoneName(id, "New")''')
 G[1].execute('PARK.parts[7] = 30 MPZ.StaffSync.tByKey.h1 = 555 PARK.staff[555] = 77'); G[0].execute('MPZ.Coop.IdsOf(1)[3] = 7')
 frames(30); nStart = host('STARTS')
-join(2); frames(40); check('second guest joins: the first one is paused, not reloaded', G[1].eval('HUD.bPaused') is True and host('HUD.bPaused') is True)
+join(2); frames(40); check('second guest joins: the others play on, nobody is paused', G[1].eval('HUD.bPaused') is False and host('HUD.bPaused') is False and host('MPZ.Link.Status(2)') == 'l' and host('MPZ.Link.Status(1)') == 'p')
 frames(500)
 check('second guest joins: it alone loads the zoo', loads() == [1, 1] and state() == [IDLE] * 3, (loads(), state()))
 check('the host kept its session and what it knew of the first guest', host('STARTS') == nStart and host('MPZ.Coop.IdsOf(1)[3]') == 7)
@@ -180,4 +180,15 @@ G[0].execute('KILL = true'); frames(1200); check('the same on the host: everybod
 G[2].execute('MPZ.Link.Resync()'); frames(60); UP.discard(2); FROZEN.add(2); G[0].execute('EV[#EV + 1] = -2'); frames(100)
 check('a guest that crashes while loading: the others go on', host('MPZ.Link.sState') == 'idle' and host('HUD.bPaused') is False and G[1].eval('HUD.bPaused') is False)
 FROZEN.clear(); join(2); a = loads()[0]; frames(700); check('it comes back: it alone loads', loads() == [a, 1] and state() == [IDLE] * 3, (loads(), state()))
+# the connection of a player is lost while it loads, and comes back at once in the middle of that load
+n = loads()[1]; G[2].execute('MPZ.Link.Resync()'); i = 0
+while G[2].eval('LOADING') is None and i < 400: frames(1); i += 1
+G[2].execute('LOADING = 400 EV[1] = -1'); G[0].execute('EV[#EV + 1] = -2'); frames(5)
+G[2].execute('EV[#EV + 1] = 1'); G[0].execute('EV[#EV + 1] = 2'); frames(60)
+check('back in the middle of a load: not told to begin another one', G[2].eval('MPZ.Link.sState') == 'loading' and host('MPZ.Link.Status(2)') == 'l' and host('MPZ.Link.sState') == 'idle', (state(), host('MPZ.Link.Status(2)')))
+frames(1200); check('... it gets the zoo of now afterwards', loads()[1] == n + 2 and state() == [IDLE] * 3, (n, loads(), state()))
+# the same player on a new connection, the old one not known to be dead: one place, not two
+G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
+h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)
+check('the same player connects again: its old place is closed', host('#MPZ.Link.Guests()') == 2 and host('MPZ.Link.tPeers[2] == nil and MPZ.Link.tPeers[3] ~= nil'), host('#MPZ.Link.Guests()'))
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

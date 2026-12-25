@@ -80,9 +80,9 @@ api.database = any() api.database.GetAllResults = function() return { 1 } end   
 -- the player
 local T
 local ask0 = LSM.RequestLoadParkFromFile
-LSM.RequestLoadParkFromFile = function(...) if T or CUR_PT then CRASHES[#CRASHES + 1] = "a zoo loaded with a tool open" LOADING = 1e9 return true end return ask0(...) end   -- (such a load never ends)
+LSM.RequestLoadParkFromFile = function(...) if LOADING then return false, "RequestPending" end if T or CUR_PT then CRASHES[#CRASHES + 1] = "a zoo loaded with a tool open" LOADING = 1e9 return true end return ask0(...) end   -- (such a load never ends)
 local function drop() local t = T T = nil if t and t.pt then api.undo.CancelPreview(t.pt) end end
-package.preload["Editors.Shared.BaseEditMode"] = function() return { SetNewMode = function(s) MODE = s SETMODE = (SETMODE or 0) + 1 drop() end, GetModeHelperEntity = function() return 1 end } end
+package.preload["Editors.Shared.BaseEditMode"] = function() return { SetNewMode = function(s) if LOADING then CRASHES[#CRASHES + 1] = "a tool touched during a load" end MODE = s SETMODE = (SETMODE or 0) + 1 drop() end, GetModeHelperEntity = function() return 1 end } end
 local NAMES = { "bench", "tree", "lamp", "rock" }
 local function at(v) return { q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = v } end
 local function place() return V:new(rnd(0, 4000) / 10, 0, rnd(0, 4000) / 10) end
@@ -128,7 +128,7 @@ end
 function zoo() local r = {} for _, s in pairs(PARK.parts) do r[#r + 1] = s end table.sort(r) return table.concat(r, " ") end
 '''
 GL = game
-def run(seed, secs, undos, hot, crash, share=0):
+def run(seed, secs, undos, hot, crash, share=0, flaky=0):
     global G, WIRE, UP, FROZEN, MOCK
     rng = random.Random(seed)
     G.clear(); WIRE.clear(); UP.clear(); FROZEN.clear()
@@ -168,6 +168,12 @@ def run(seed, secs, undos, hot, crash, share=0):
         setall(cfg)
         for i in range(int(secs)):
             frames(20)
+            if flaky and i % 12 == 5 or flaky and i % 12 == 6 and rng.random() < 0.5:   # a connection lost and made again, a load going on or not
+                k = rng.randint(1, 2)
+                for q in list(Q):
+                    if k in q: Q[q] = []
+                G[0].execute('IN2 = {} for _, e in ipairs(IN) do if e[1] ~= %d then IN2[#IN2 + 1] = e end end IN = IN2 EV[#EV + 1] = %d EV[#EV + 1] = %d' % (k, -k, k))
+                G[k].execute('IN = {} FILELEFT = nil EV[#EV + 1] = -1 EV[#EV + 1] = 1')
             if share and i % 60 == 20: G[1 + i // 60 % 2].execute('MPZ.Link.ShareZoo("test", 3)')
             if crash and i == int(secs) // 2:
                 l1 = loads(); UP.discard(2); FROZEN.add(2); G[0].execute('EV[#EV + 1] = -2')
@@ -186,9 +192,9 @@ if __name__ == '__main__':
     a = [int(x) for x in sys.argv[1:]] + [None] * 3
     first, n, secs = a[0] or 1, a[1] or 4, a[2] or 120
     ok = tot = 0
-    for name, undos, hot, crash, share in (('build', 0, 0, 0, 0), ('build, with undo', 1, 0, 0, 0), ('same few objects', 0, 6, 0, 0), ('one crashes and comes back', 1, 0, 1, 0), ('guests share their zoo', 0, 0, 0, 1)):
+    for name, undos, hot, crash, share, flaky in (('build', 0, 0, 0, 0, 0), ('build, with undo', 1, 0, 0, 0, 0), ('same few objects', 0, 6, 0, 0, 0), ('one crashes and comes back', 1, 0, 1, 0, 0), ('guests share their zoo', 0, 0, 0, 1, 0), ('connections come and go', 0, 0, 0, 0, 1)):
         for s in range(first, first + n):
-            r = run(s, secs, undos, hot, crash, share); good = not any(r['diff']) and not r['crashes'] and all(x == 'idletrue' for x in r['state'])
+            r = run(s, secs, undos, hot, crash, share, flaky); good = not any(r['diff']) and not r['crashes'] and all(x == 'idletrue' for x in r['state'])
             tot += 1; ok += good
             print('%-4s %s, seed %d: %d actions, %d parts, loads %s   %s' % ('PASS' if good else 'FAIL', name, s, r['acts'], r['parts'], r['loads'], '' if good else (r['crashes'][:3], len(r['crashes']), [len(d) for d in r['diff']], r['state'])), flush=True)
     print('%d / %d' % (ok, tot)); sys.exit(0 if ok == tot else 1)

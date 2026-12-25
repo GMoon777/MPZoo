@@ -126,7 +126,7 @@ end
 C.remVol = function(self, id)
   local rec = tHier[self]
   if rec and not bRemote then
-    if tLastRay.nVol == id and tLastRay.sHit then rec.tVolDel[#rec.tVolDel + 1] = tLastRay.sHit
+    if tLastRay.nVol == id and tLastRay.sHit then rec.tVolDel[#rec.tVolDel + 1] = C.volPoint(tLastRay.sHit, id)
     else L("NOT SENT: removal of volume " .. tostring(id) .. ", no cursor hit known for it") end
   end
 end
@@ -1003,6 +1003,29 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
   end
 end
 MPZ.CoopFlush = flush
+-- What another player built was paid for in that player's game. Two players who spend the last of the money at the same moment, or the host's
+-- cash told just before the action, left too little here: the action was refused, and the zoos differed. It is done all the same, the
+-- shared money only goes down by its price (below zero if it must).
+MPZ.nCashLoan = 0
+HD.lend = function()
+  local W = api.world.GetWorldAPIs()
+  local ok, b = pcall(function()
+    if MPZ.nCashLoan ~= 0 or W.money:HasUnlimitedCash() then return false end
+    local n = tonumber(tostring(W.money:GetCash()))
+    if not n or n > 5e6 then return false end
+    W.money:SetCash(n + 1e7)
+    MPZ.nCashLoan = 1e7
+    return true
+  end)
+  return ok and b
+end
+HD.payBack = function()
+  local n = MPZ.nCashLoan
+  if n == 0 then return end
+  MPZ.nCashLoan = 0
+  local ok, err = pcall(function() local W = api.world.GetWorldAPIs() W.money:SetCash(tonumber(tostring(W.money:GetCash())) - n) end)
+  if not ok then L("money lent for an action not taken back: " .. tostring(err)) end
+end
 HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true }
 -- Undo takes back the last step of each game, and with several players building at once the last step is not the same one everywhere: an
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
@@ -1208,6 +1231,7 @@ local function release()
     local wt, pt = prevPreview(sl.cl)
     local n = 0
     while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
+    HD.ptRemote = nil   -- (this one is this player's: taken for the peer's, it was cancelled under the tool when the session ended)
     if pt ~= nil and tLoc == sl then
       sl.ptReal = pt
       sl.wtPrev = wt
@@ -1521,8 +1545,8 @@ rawset(undo, "Checkpoint", function(...)
   nTerOpen = 0   -- (any step marked here, by this player or for another, closes what was open)
   return prevCheckpoint(...)
 end)
-rawset(undo, "Undo", function(...) if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO|" .. HD.stepBack()) MPZ.Coop.tFences = {} end return prevUndo(...) end)
-rawset(undo, "Redo", function(...) if not bRemote then out("REDO|" .. HD.stepBack(true)) MPZ.Coop.tFences = {} end return prevRedo(...) end)
+rawset(undo, "Undo", function(...) if not bRemote then if bTerOpen then bTerOpen = false out("CKPT") end out("UNDO|" .. HD.stepBack()) end return prevUndo(...) end)
+rawset(undo, "Redo", function(...) if not bRemote then out("REDO|" .. HD.stepBack(true)) end return prevRedo(...) end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i, tCtx)
@@ -1589,12 +1613,20 @@ local function partGround(obj, a)
 end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
+HD.tNow = { ANIM = true, APOS = true, SIM = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, DRIFT = true, SPEED = true, TOUR = true }
 local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local NP = setmetatable({ send = function(s)
   if tAct[s:match("^[^|]*")] then
     local bAll = true
     for _, k in ipairs(peers()) do if not tMapped[k] or tQueue[k] then bAll = false end end
     if not bAll then out(s) return #s end
+  end
+  -- One player loads the zoo while the others play: what is only worth something now (places of the animals, clock, comparisons) is not sent
+  -- to it. Its game reads little or nothing during a load: that filled the connection, and the library stops the host's game to wait for it.
+  if MPZ.Link and MPZ.Link.sRole == "host" and MPZ.Link.bPartial and MPZ.Link.tTargets then
+    local c = s:match("^[^|]*")
+    for _, k in ipairs(MPZ.Link.Guests()) do if not (HD.tNow[c] and MPZ.Link.Loading(k)) then N.send_to(k, s) end end
+    return #s
   end
   return N.send(s)
 end }, { __index = N })
@@ -1885,7 +1917,7 @@ end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
 local SPA, PIH = api.world.GetWorldAPIs().spatial, api.world.GetWorldAPIs().PlayerInteractionHandler
 local function chunkAt(v)
-  local best, bestD
+  local best, bestD, next2
   for _, id in ipairs(SPA:CylinderQuery(v:PlusY(-1), v:PlusY(2), 0.6, SPA.Flag_Path, 0, 32) or {}) do
     local e = id
     for _ = 1, 6 do
@@ -1895,9 +1927,19 @@ local function chunkAt(v)
       if not okP or par == nil or par == e then e = nil break end
       e = par
     end
-    if e then local d = (TRF:CalculateWorldPosition(e) - v):Length() if not bestD or d < bestD then best, bestD = e, d end end
+    if e and e ~= best then
+      local d = (TRF:CalculateWorldPosition(e) - v):Length()
+      if not bestD or d < bestD then best, bestD, next2 = e, d, bestD elseif not next2 or d < next2 then next2 = d end
+    end
   end
-  return best, bestD
+  return best, bestD, next2
+end
+-- The middle of a chunk is not at the very same place in every game (it depends on how the path was cut into pieces there): 0.46 m and
+-- 1.32 m apart in a host's log. A piece a little further is taken when no other one could be meant.
+HD.chunkNear = function(v)
+  local id, d, d2 = chunkAt(v)
+  if id and (d <= 0.3 or d <= 1 and (not d2 or d2 > d * 2 and d2 > 1)) then return id, d end
+  return nil, d
 end
 MPZ.Coop.ChunkAt = chunkAt
 MPZ.Coop.DecList, MPZ.Coop.Pv = decList, pv
@@ -1905,8 +1947,8 @@ MPZ.Coop.DecList, MPZ.Coop.Pv = decList, pv
 H.DELCHUNK = function(a)
   local ids, seen = {}, {}
   for sPos in a[2]:gmatch("[^;]+") do
-    local id, d = chunkAt(pv(sPos))
-    if not id or d > 0.3 then return "REFUSED|DELCHUNK|no chunk at " .. sPos .. " (nearest " .. tostring(d) .. ")" end
+    local id, d = HD.chunkNear(pv(sPos))
+    if not id then return "REFUSED|DELCHUNK|no chunk at " .. sPos .. " (nearest " .. tostring(d) .. ")" end
     if not seen[id] then seen[id] = true ids[#ids + 1] = id end
   end
   local clh = volHier()
@@ -1932,8 +1974,8 @@ H.CHUNKS = function(a)
   for sPos in tostring(a[2]):gmatch("[^;]+") do
     n = n + 1
     if n > 300 then return "REFUSED|CHUNKS|too many" end
-    local id, d = chunkAt(HD.pt(sPos))
-    if not id or d > 0.3 then return "REFUSED|CHUNKS|no chunk at " .. sPos:sub(1, 40) .. " (nearest " .. tostring(d) .. ")" end
+    local id, d = HD.chunkNear(HD.pt(sPos))
+    if not id then return "REFUSED|CHUNKS|no chunk at " .. sPos:sub(1, 40) .. " (nearest " .. tostring(d) .. ")" end
     if not seen[id] then seen[id] = true ids[#ids + 1] = id end
   end
   if #ids == 0 then return "REFUSED|CHUNKS|nothing" end
@@ -1986,10 +2028,46 @@ H.CHUNKS = function(a)
   return "OK|PARTS|" .. table.concat(r, ",")
 end
 -- DELVOL|x,y,z  point of the path the sender removed whole (right click with a path tool)
+-- the path under a place: { volume, height }, or nil
+HD.volUnder = function(x, y, z)
+  local ok, nDist, nVol = pcall(tVolPrev.Raycast, vol, Vector3:new(x, y + 3, z), Vector3:new(0, -1, 0))
+  if ok and nDist and nVol and vol:IsEditableVolume(nVol) then return nVol, y + 3 - nDist end
+end
+-- The place a player clicks to remove a path is often on its very edge: a hair further and the other games found no path there, kept
+-- theirs, and nobody noticed. What is sent is a place well inside the same path: the middle of what was found of it around the click.
+HD.volPoint = function(sHit, id)
+  local ok, s = pcall(function()
+    local v = HD.pt(sHit)
+    local x, y, z = v:GetX(), v:GetY(), v:GetZ()
+    local sx, sz, n = 0, 0, 0
+    for i = -4, 4 do for j = -4, 4 do
+      local nVol, h = HD.volUnder(x + i * 0.5, y, z + j * 0.5)
+      if nVol == id and math.abs(h - y) < 0.8 then sx, sz, n = sx + i, sz + j, n + 1 end
+    end end
+    if n == 0 then return sHit end
+    local mx, mz = x + sx / n * 0.5, z + sz / n * 0.5
+    local nVol, h = HD.volUnder(mx, y, mz)
+    if nVol ~= id or math.abs(h - y) >= 0.8 then return sHit end   -- (a bend: the middle is outside)
+    return f9(mx) .. "," .. f9(h) .. "," .. f9(mz)
+  end)
+  return ok and s or sHit
+end
+C.volPoint = HD.volPoint
+HD.volAt = function(v)
+  local x, y, z = v:GetX(), v:GetY(), v:GetZ()
+  local nVol = HD.volUnder(x, y, z)
+  if nVol then return nVol end
+  for _, r in ipairs({ 0.05, 0.2, 0.5 }) do   -- (somebody else's path is never that near without touching this one)
+    for i = 0, 7 do
+      local n, h = HD.volUnder(x + r * math.cos(i * math.pi / 4), y, z + r * math.sin(i * math.pi / 4))
+      if n and math.abs(h - y) < 0.8 then return n end
+    end
+  end
+end
 H.DELVOL = function(a)
   local v = pv(a[2])
-  local nDist, nVol = tVolPrev.Raycast(vol, v:PlusY(3), Vector3:new(0, -1, 0))
-  if not nVol or not vol:IsEditableVolume(nVol) then return "REFUSED|DELVOL|no path under " .. a[2] end
+  local nVol = HD.volAt(v)
+  if not nVol then return "REFUSED|DELVOL|no path under " .. a[2] end
   local clh = volHier()
   clh:RemoveVolume(nVol, false)
   clh:EndVolumeModificationsBlock()
@@ -2863,6 +2941,7 @@ local function forward(a, res, nFromK)
   for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
   if #tOthers == 0 and a[1] ~= "MOVE" and a[1] ~= "PARTS" or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
   local c = a[1]
+  if c == "BLUEPRINT" then tBpSent = nil end   -- (the answers about this one are not about the one this player placed before)
   local sRest = function(i) return table.concat(a, "|", i) end
   -- the rest of a PLACE or MOVE: the part ids its settings name (field n) are this game's, marked again for each guest
   local function withIds(i, n)
@@ -2978,7 +3057,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
             if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80), k) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80), k) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS" or (a[2] == "PATH" or a[2] == "DELVOL" or a[2] == "DELCHUNK" or a[2] == "OUTLINE") and a[1] == "REFUSED" and a[3] ~= "synchronising") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80), k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and MPZ.sLastBarrier and api.time.GetTotalTimeUnscaled() - MPZ.sLastBarrier < 10 then uncovered("a fence the other game could not build: " .. s:sub(1, 80), k) end
             -- a move, or anything built, that failed there: nothing else compares where things stand, and it stayed different for ever
             if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k) end
@@ -3019,7 +3098,16 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- frames, then use it, and this player could have deleted it meanwhile.
             co = coroutine.create(function()
               local sStep
-              local ok, r = pcall(function() if HD.tBuild[a[1]] then acquire() sStep = HD.stepName(table.concat(a, "|")) end return h(a) end)
+              local ok, r = pcall(function()
+                if HD.tBuild[a[1]] then acquire() sStep = HD.stepName(table.concat(a, "|")) end
+                local r = h(a)
+                if HD.tBuild[a[1]] and tostring(r):sub(1, 8) == "REFUSED|" and HD.lend() then
+                  local okR, r2 = pcall(h, a)
+                  HD.payBack()
+                  if okR then L("refused (" .. tostring(r):sub(1, 60) .. "), tried again with the money it takes -> " .. tostring(r2):sub(1, 60)) r = r2 end
+                end
+                return r
+              end)
               if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
               release() if not ok then error(r, 0) end return r end)
           else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
@@ -3038,6 +3126,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if pt ~= nil and tUndoPrev.IsPreviewingChangeList() then local okP, errP = pcall(tUndoPrev.CancelPreview, pt) L("its preview is taken away -> " .. tostring(okP) .. (okP and "" or " " .. tostring(errP))) end
           local bWasRelease = HD.bGivingUp
           HD.bGivingUp = true
+          HD.payBack()
           co = coroutine.create(function() if bWasRelease then bSusp = false else release() end error("given up, the game never finished it", 0) end)
           HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
         end
@@ -3086,6 +3175,7 @@ MPZ.Coop.Rejoin = function(k)
 end
 MPZ.Coop.Forget = function(k) HD.tPartsFor[k] = nil tTerPend[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
 MPZ.Coop.Uninstall = function()
+  HD.payBack()
   -- The open tool holds the name of a preview this session took away, or gave back under another name: only this session knows which one it
   -- is now. Left to the bare game, that name crashed it as soon as the tool moved. (A tool nobody disturbed stays open, as before.)
   if tLoc and tLoc.ptReal ~= tLoc.ptTool then
