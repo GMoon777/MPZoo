@@ -21,6 +21,9 @@ game were not compared. What is not tried in the real game yet is marked (*).
 - **Paths taken away** are found from a point inside them, and a refused path change is no longer ignored.
 - **Blueprints**: the parts are paired by place. **Little money**: what another player built is built here too.
 - **The zoos compare where things stand** (*), not only how many there are; paths and ground are looked at where somebody just built.
+- **Paths made by another player** follow the steps of the game's own tool: no edit is opened while a preview is on screen. Fences are not read
+  while something is being edited.
+- **Known problem**: a rare crash while an existing fence is changed (5 in about 2,200 scripted changes), cause not known yet.
 - The test console answers this PC only (needs a new `mpzoo.dll`) (*).
 
 ## 0.5.7-gm2 - build tools, undo, and the same object in two hands (fork)
