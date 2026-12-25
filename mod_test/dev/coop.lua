@@ -480,6 +480,51 @@ for _, x in ipairs({ { api.world.GetWorldAPIs().flatrides, "MoveFlatRide", 2 }, 
     if okS then HD.tRide[#HD.tRide + 1] = { o, k, prev } end
   end
 end
+-- A ride's settings that are an edit of the zoo (number of trains, their speed, the colours): each game does the same edit.
+--   RIDEOP|place of the ride;function;arguments...
+HD.tRideOps = { SetNumTrains = true, SetPoweredTrainsSpeed = true, SetMaterialFlexiColourForTrack = true, SetMaterialFlexiColourForCarsOnTrack = true, SetPatternTextureForCarsOnTrack = true }
+HD.ridePrev = {}
+HD.rideKey = function(ride)   -- a ride stands where its stations are: the first of them in the order of the places
+  local t = {}
+  for _, e in pairs(api.world.GetWorldAPIs().rides:GetStationsForRide(ride) or {}) do
+    local p = api.world.GetWorldAPIs().transform:CalculateWorldPosition(e)
+    t[#t + 1] = string.format("%.2f,%.2f,%.2f", p:GetX(), p:GetY(), p:GetZ())
+  end
+  table.sort(t)
+  return t[1]
+end
+HD.rideAt = function(s) for _, n in pairs(api.world.GetWorldAPIs().rides:GetAllRides() or {}) do if s ~= nil and HD.rideKey(n) == s then return n end end end
+HD.rideOf = function(holder) return api.track.GetTrackEntity(holder) end
+for _, x in ipairs({ { api.world.GetWorldAPIs().track, 1 }, { api.track, 0 } }) do
+  local o, nSelf = x[1], x[2]
+  for k in pairs(HD.tRideOps) do
+    local okF, prev = pcall(function() return o[k] end)
+    if okF and type(prev) == "function" then
+      local okS = pcall(rawset, o, k, function(...)
+        if not bRemote and not HD.bRideIn then
+          local h = (select(nSelf + 1, ...))
+          local rec = h ~= nil and tHier[h]
+          if rec then
+            local a = table.pack(select(nSelf + 2, ...))
+            local ok, s = pcall(function()
+              local t = { HD.rideKey(HD.rideOf(a[1])) or error("no station"), k, a.n - 1 }
+              for i = 2, a.n do t[i + 2] = HD.ser(a[i]) end
+              return HD.ser(t)
+            end)
+            rec.tRideOps = rec.tRideOps or {}
+            if ok then table.insert(rec.tRideOps, s) else rec.bRideOdd = true L("ride setting not described: " .. tostring(s)) end
+          end
+        end
+        HD.bRideIn = true   -- (one of the two may call the other)
+        local r = table.pack(pcall(prev, ...))
+        HD.bRideIn = false
+        if not r[1] then error(r[2], 0) end
+        return table.unpack(r, 2, r.n)
+      end)
+      if okS then HD.tRide[#HD.tRide + 1] = { o, k, prev } HD.ridePrev[k] = HD.ridePrev[k] or { prev, nSelf == 1 and o or nil } end
+    end
+  end
+end
 -- tKinds: the kinds the others can redo. Not the paint brush (it applies the tool's whole style), and not yet the rounding of
 -- corners (no test could make one: until one does, the whole zoo goes, as before).
 for _, k in ipairs({ "SurfaceAndSplitEdge", "SurfaceAndMoveEdge", "Expand", "DeletePaths" }) do
@@ -1074,7 +1119,7 @@ HD.payBack = function()
   local ok, err = pcall(function() local W = api.world.GetWorldAPIs() W.money:SetCash(tonumber(tostring(W.money:GetCash())) - n) end)
   if not ok then L("money lent for an action not taken back: " .. tostring(err)) end
 end
-HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, FENCEOP = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true }
+HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, FENCEOP = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true, RIDEOP = true }
 -- Undo takes back the last step of each game, and with several players building at once the last step is not the same one everywhere: an
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
 -- steps (what was placed or moved, and where: the same text in every game; "?" when it cannot be named), the undo says which one it took
@@ -1448,6 +1493,10 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local okR, sNow = pcall(xform, rec.tRideAt[1])
         if not okR or sNow ~= rec.tRideAt[2] then rec.bRide = true end
       end
+      if rec.tRideOps then
+        if rec.bRideOdd then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a setting of a ride") end
+        for _, s in ipairs(rec.tRideOps) do out("RIDEOP|" .. s) end
+      end
       if rec.bRide then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a ride moved with the selection") end
       -- path chunks moved or copied with a selection: described here, sent below with the parts of the same selection
       local sChunkMsg, sChunkPts, bChunkStill
@@ -1713,7 +1762,7 @@ local NP = setmetatable({ send = function(s)
   end
   return N.send(s)
 end }, { __index = N })
-MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase }
+MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, RideKey = HD.rideKey, RideAt = HD.rideAt, tStats = tStats, nBase = nBase }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -3175,6 +3224,55 @@ local function applyBarrier(a, bLocal)
 end
 H.BARRIER = function(a) return applyBarrier(a, false) end
 H.FENCEOP = function(a) return applyBarrier(a, false) end
+H.RIDEOP = function(a)
+  local ok, t = pcall(HD.unser, a[2] or "")
+  local fn = ok and type(t) == "table" and HD.tRideOps[t[2]] and HD.ridePrev[t[2]]
+  if not fn or type(t[3]) ~= "number" or t[3] > 6 then return "REFUSED|RIDEOP|not understood" end
+  local ride = HD.rideAt(t[1])
+  local holder = ride and api.track.GetTrackHolder(ride)
+  if not holder then return "REFUSED|RIDEOP|no ride at " .. tostring(t[1]) end
+  local v = {}
+  for i = 1, t[3] do v[i] = HD.unser(t[i + 3]) end
+  local clh = newHier()
+  if fn[2] then fn[1](fn[2], clh, holder, table.unpack(v, 1, t[3])) else fn[1](clh, holder, table.unpack(v, 1, t[3])) end
+  return (commit(clh) and "OK" or "REFUSED") .. "|RIDEOP|" .. t[2]
+end
+-- PNAME|part|G or P|name: the name a player gives to a building (a group of parts, told by one of its parts) or to one object
+do
+  local W = api.world.GetWorldAPIs()
+  local g, s = W.scenery_group, W.scenery
+  local function tell(id, sKind, sName)
+    if type(id) ~= "number" or type(sName) ~= "string" then return end
+    if known(id) then out("PNAME|" .. pid(id) .. "|" .. sKind .. "|" .. sName:gsub("[|%c]", "/"):sub(1, 200))
+    else L("NOT SENT: the name of part " .. tostring(id)) end
+  end
+  local function hook(o, k, f)
+    local okF, prev = pcall(function() return o[k] end)
+    if not okF or type(prev) ~= "function" then return end
+    if pcall(rawset, o, k, function(self, id, sName, ...)
+      if not bRemote then local ok, err = pcall(f, id, sName) if not ok then L("name not told: " .. tostring(err)) end end
+      return prev(self, id, sName, ...)
+    end) then HD.tRide[#HD.tRide + 1] = { o, k, prev } end
+    return prev
+  end
+  local fnG = hook(g, "SetGroupName", function(id, sName)
+    local n
+    for _, m in pairs(g:GetGroupMembers(id) or {}) do if type(m) == "number" and exists(m) and (not n or m < n) then n = m end end
+    tell(n, "G", sName)
+  end)
+  local fnP = hook(s, "OverridePropName", function(id, sName) tell(id, "P", sName) end)
+  H.PNAME = function(a)
+    local id = tonumber(a[2])
+    if not exists(id) then return "REFUSED|PNAME|missing" end
+    if a[3] == "G" then
+      id = g:TryGetBuildingGroupForPart(id)
+      if not id or not fnG then return "REFUSED|PNAME|no building" end
+      fnG(g, id, a[4] or "")
+    elseif a[3] == "P" and fnP then fnP(s, id, a[4] or "")
+    else return "REFUSED|PNAME" end
+    return "OK|PNAME"
+  end
+end
 -- test helper: plays a barrier message as if the local player had built it (so that it gets sent)
 MPZ.Coop.LocalBarrier = function(sMsg)
   local a = {} for part in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
@@ -3240,7 +3338,7 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, FENCEOP = true, RIDEOP = true, PNAME = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 -- Two players move the same part at the same moment: each made its own move first and the other's after it, and the part stood in two
 -- places for ever. The order in which the host did them rules: the one whose move came second is told the host's last word again.
 HD.tEcho = {}
@@ -3300,6 +3398,7 @@ local function forward(a, res, nFromK)
     out("DELETE|" .. table.concat(t, ","), nFromK)
   elseif c == "ZONE" and a[2] == "PART" then
     out("ZONE|PART|" .. tostring(a[3]) .. "|" .. pid(a[4]), nFromK)
+  elseif c == "PNAME" then out("PNAME|" .. pid(a[2]) .. "|" .. sRest(3), nFromK)
   elseif c == "BARRIER" or c == "FENCEOP" then MPZ.sLastBarrier = api.time.GetTotalTimeUnscaled() out(sRest(1), nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
