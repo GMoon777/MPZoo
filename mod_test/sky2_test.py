@@ -7,7 +7,7 @@ for pc in (1, 2):
 H = "api.world.GetScript(api.world.GetActive()):GetHUD()"
 SHOW = ("(function() local W=api.world.GetWorldAPIs() local p=W.park local h,m=p:GetApparentTimeOfDay() local o=p:GetApparentTimeOfMonth() "
         "return string.format('%s %02d:%02d %s season=%.1f weather=%s state=%s over=%s panel=%s', p:IsApparentTimeOfDayOverridden() and 'hour chosen' or 'zoo hour', p:IsApparentTimeOfDayOverridden() and tonumber(tostring(h)) or 0, p:IsApparentTimeOfDayOverridden() and tonumber(tostring(m)) or 0, "
-        "p:IsApparentTimeOfMonthOverridden() and 'season chosen' or 'zoo season', tonumber(tostring(o:Season()))+tonumber(tostring(o:SeasonProp())), tostring(W.weather:GetHUDData()), tostring(W.weather:GetCurrentStateName()), tostring(W.weather:IsWeatherOverriden()), tostring(%s.sSelectedWeather)) end)()" % H)
+        "p:IsApparentTimeOfMonthOverridden() and 'season chosen' or 'zoo season', tonumber(tostring(o:Season()))+tonumber(tostring(o:SeasonProp())), tostring(W.weather:GetHUDData()), tostring(W.weather:GetCurrentStateName()), tostring(W.weather:IsWeatherOverriden()), tostring(HUDX.sSelectedWeather)) end)()").replace('HUDX', H)
 def cut(s): return s.split(' state=')[0], s.split('panel=')[-1]
 def wait(name, want, sec=20):
     t = time.time()
