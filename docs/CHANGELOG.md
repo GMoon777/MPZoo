@@ -2,20 +2,26 @@
 
 ## 0.5.7-gm3 - who is in, the third player, and zoos that stay the same (fork)
 
-Tried in the real game with one host and two scripted guests (`realgame_test.py`, 16 checks out of 16). Scripted guests hold no zoo, so that
-run cannot show a difference between two zoos. What is not tried in the real game yet is marked (*).
+Tried in the real game with one real host and two scripted guests: `realgame_test.py` (joining, list, leaving), `roundtrip_test.py` (each kind of
+build done by the host, taken back, done again by a guest: the same zoo) and `challenge_test.py` (money of a 50k zoo). Two real copies of the
+game were not compared. What is not tried in the real game yet is marked (*).
 
 - **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
 - **A player who comes back while still loading** is recognised: no second zoo in the middle of the first.
 - **Exit to desktop** no longer stays on a black screen: the mod says goodbye, closes its connection and ends its own task.
-- **Undo** (*): nothing is taken back during the second when a zoo is saved for a joining player; an object two players moved no longer has
-  one step more in one game than in the others; an undo no longer makes the mod forget the fences.
-- **Gates, windows, pillars and nets of the fences** (*) are shared. **Rides** (*): open, close, test, price, name, trains, speed and colours.
+- **Changes to a fence that stands** (height, material, curve, a post moved, colours (*)) are shared. The game keeps them in lists the mod never read,
+  and everybody loaded the whole zoo again for each of them; also for the first post of a new fence, which turned unseen.
+- **Undo**: nothing is taken back during the second when a zoo is saved for a joining player (*); after two players moved or deleted the same
+  object, a zoo is sent only when undo reaches that very step; an undo no longer makes the mod forget the fences.
+- **Numbers used again** (*): the answer about a deleted object was taken for the one of the new object with its number, and a delete then took
+  away something else in that player's game. **Moves that cross** (*) several times in a row end in the same place.
+- **A zoo is no longer kept back** (*) up to five minutes after a guest that wanted to share its own and got the host's.
+- **Gates, windows, pillars and nets of the fences** are shared. **Rides** (*): open, close, test, price, name, trains, speed and colours.
   **Names** (*) of buildings and objects.
-- **Paths taken away** (*) are found from a point inside them, and a refused path change is no longer ignored.
-- **Blueprints** (*): the parts are paired by place. **Little money** (*): what another player built is built here too.
+- **Paths taken away** are found from a point inside them, and a refused path change is no longer ignored.
+- **Blueprints**: the parts are paired by place. **Little money**: what another player built is built here too.
 - **The zoos compare where things stand** (*), not only how many there are; paths and ground are looked at where somebody just built.
-- The library stays loaded until the game is closed, and its test console answers this PC only (needs the new `mpzoo.dll`).
+- The test console answers this PC only (needs a new `mpzoo.dll`) (*).
 
 ## 0.5.7-gm2 - build tools, undo, and the same object in two hands (fork)
 

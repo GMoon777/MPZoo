@@ -1866,6 +1866,8 @@ H.DELETE = function(a)
     ids[#ids + 1] = id tKept[#tKept + 1] = s
     else sGone = sId end
   end
+  -- (that player deleted it too, before or after: its steps for undo are no longer in the order of the others)
+  if sGone and MPZ.Link and MPZ.Link.sRole == "host" then HD.echo(nFrom) if #ids > 0 then HD.tEcho[nFrom].n = HD.tEcho[nFrom].n + 1 end end
   if #ids == 0 then return "REFUSED|DELETE|" .. tostring(sGone) .. "|missing " .. tostring(sGone) end
   if sGone then a[2] = table.concat(tKept, ",") end   -- (what the host tells the other guests)
   local clh = newHier()

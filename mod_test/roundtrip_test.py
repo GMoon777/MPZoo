@@ -11,7 +11,8 @@ BUILD = ("PLACE", "PARTS", "MOVE", "DELETE", "BLUEPRINT", "PATH", "DELCHUNK", "D
 class Player(Guest):
     def on(self, f):
         super().on(f)
-        c = f.split("|")[0]
+        c, a = f.split("|")[0], f.split("|")
+        if c == "MOVE" and getattr(self, "mine", None) == a[2:12]: self.mine = None; self.send("OK|MOVE|%s|SAME" % a[1]); return   # (its own move, told again: as the mod answers)
         if c in BUILD and c not in ("PLACE", "BLUEPRINT", "CKPT") or c in ("HPRINT", "LPRINT", "UNDO", "REDO"): self.send("OK|" + c)
     def built(self, n): return [x for x in self.got[n:] if x.split("|")[0] in BUILD]
 SITE = [0, 0, 0]
@@ -61,7 +62,7 @@ def fresh(m):
     if m.startswith("PLACE|"): return re.sub(r"^(PLACE\|)\d+", one, m)
     return re.sub("(PLACE\x1d)\\d+", one, m)
 def tell(m, sec=60):
-    n = len(G.got); c = m.split("|")[0]; G.send(m)
+    n = len(G.got); c = m.split("|")[0]; G.mine = m.split("|")[2:12] if c == "MOVE" else None; G.send(m)
     if c == "CKPT": time.sleep(1); return "OK"
     until(lambda: any(x.startswith(("OK|" + c, "REFUSED|" + c, "ERROR|" + c)) for x in G.got[n:]), sec, 0.3)
     r = [x for x in G.got[n:] if x.startswith(("OK|" + c, "REFUSED|" + c, "ERROR|" + c))]
