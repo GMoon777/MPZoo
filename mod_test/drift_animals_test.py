@@ -48,4 +48,11 @@ L.execute('''MPZ.bLoadForAnimals = nil ASKED = 0 SAID = {} MPZ.Link.OnTheirWay =
 check('new animals of the host: the player is told once, nothing is loaded', L.eval('ASKED') == 0 and L.eval('#SAID') == 1 and '2 of the host' in L.eval('SAID[1]'), (L.eval('ASKED'), L.eval('#SAID')))
 check('... one the host no longer has goes all the same', zoo() == 'a', zoo())
 L.execute('NOW = NOW + 20 host({ a = 1, b = 1, c = 1, d = 1 })'); check('... one more: told again', L.eval('#SAID') == 2, L.eval('#SAID'))
+# the staff differs: its list is asked for, the zoo never
+L.execute('''ASKED = 0 SENT = {} MPZ.Link.Auto = function() ASKED = ASKED + 1 end MPZ.Link.Resync = MPZ.Link.Auto MPZ.Coop.N.send = function(s) SENT[#SENT + 1] = s end
+  MPZ.Drift.tMine = { parts = "1/1", animals = "0/0", staff = "4/7", zones = "0/0", exhibits = "0/0" }
+  function drift(s) MPZ.Coop.H.DRIFT({ "DRIFT", "1/1", "0/0", s, "0/0", "0/0", "1" }) end drift("4/7") FIRST = table.concat(SENT, " ") SENT = {}
+  for _ = 1, 3 do NOW = NOW + 10 drift("4/7") end CALM = #SENT for _ = 1, 12 do NOW = NOW + 10 drift("5/9") end''')
+check('the staff list is looked at once after a load', L.eval('FIRST') == 'STAFFQ' and L.eval('CALM') == 0, (L.eval('FIRST'), L.eval('CALM')))
+check('a lasting difference of the staff: the list again, never the zoo', L.eval('ASKED') == 0 and L.eval('table.concat(SENT, " ")') == 'STAFFQ STAFFQ', (L.eval('ASKED'), L.eval('table.concat(SENT, " ")')))
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

@@ -75,7 +75,8 @@ end
 local function staff()
   if not (MPZ.StaffSync and MPZ.StaffSync.Roster) then return "-" end
   local r = {}
-  for s in MPZ.StaffSync.Roster():gmatch("[^;]+") do r[#r + 1] = (s:match("^([^:]*:[^:]*)") or s) end
+  -- (who was fired walks out of each zoo in its own time)
+  for s in MPZ.StaffSync.Roster():gmatch("[^;]+") do if not s:find(":fired=true", 1, true) then r[#r + 1] = (s:match("^([^:]*:[^:]*)") or s) end end
   table.sort(r)
   return #r .. "/" .. hash(table.concat(r, ";"))
 end
@@ -139,6 +140,8 @@ MPZ.Coop.H.DRIFT = function(a)
   local mine = M.tMine
   if not mine then return "OK|DRIFT" end
   local tHost, tWhy = { parts = a[2], animals = a[3], staff = a[4], zones = a[5] or "-", exhibits = a[6] or "-" }, {}
+  -- (once after each load: two employees whose names were exchanged make the same summary, and the wrong one would be dismissed)
+  if not M.bStaffSeen then M.bStaffSeen = true MPZ.Coop.N.send("STAFFQ") end
   local sActHost, nActMine = a[7], activity()   -- (a host of an older version sends none: as before)
   local bQuiet = sActHost == M.sSeenActHost and nActMine == M.nSeenActMine
   M.sSeenActHost, M.nSeenActMine = sActHost, nActMine
@@ -150,7 +153,9 @@ MPZ.Coop.H.DRIFT = function(a)
       M.tBad[k] = bStill and ((M.tBad[k] or 0) + 1) or 1
       M.nDiff = M.nDiff + 1
       if k == "animals" and M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") end
-      if M.tBad[k] >= 3 and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
+      -- (the staff is put right one by one, staffsync.lua: never a reason to load the zoo)
+      if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") MPZ.Coop.N.send("STAFFQ") end
+      if M.tBad[k] >= 3 and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
   if #tWhy > 0 then

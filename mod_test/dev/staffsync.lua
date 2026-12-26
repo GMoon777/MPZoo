@@ -201,6 +201,87 @@ A.KEYS = function(a)
   for sKey, e in pairs(t) do register(sKey, e) end   -- (all taken away first: a name may have belonged to another)
   return "OK|STAFF|KEYS|" .. n
 end
+-- The host's staff as it is, to a guest whose own list differs (driftsync.lua):  STAFFQ -> STAFFA|key~type~x,y,z~name~gone~salary;...
+-- A difference used to be put right by loading the whole zoo, which did not cure it: the same load again every two and a half minutes
+-- after somebody was hired (26/12/2026). Names are given again, who is missing is hired, who is one too many leaves.
+local function gone(e) return try(function() return S:WasStaffMemberFired(e) end) == true or try(function() return S:HasStaffMemberQuit(e) end) == true end
+M.Gone = gone
+local function flat(s) return (tostring(s):gsub("[|~;]", "/")) end
+M.List = function()
+  local r = {}
+  for sKey, e in pairs(M.tByKey) do
+    if try(function() return S:GetStaffMemberType(e) end) ~= nil then
+      local sPos = try(pos, e)
+      if sPos then r[#r + 1] = sKey .. "~" .. staffType(e) .. "~" .. sPos .. "~" .. flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z") .. "~" .. (gone(e) and "1" or "0") .. "~" .. string.format("%.9g", try(function() return num(S:GetSalary(e)) end) or 0) end
+    end
+  end
+  table.sort(r)
+  return table.concat(r, ";")
+end
+MPZ.Coop.H.STAFFQ = function() if MPZ.sCoopPeer then return "REFUSED|STAFFQ|guest" end return "STAFFA|" .. M.List() end
+MPZ.Coop.H.STAFFA = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|STAFFA|host" end
+  local tHost, tLeft, tPair = {}, {}, {}
+  for s in tostring(a[2] or ""):gmatch("[^;]+") do
+    local sKey, sType, sPos, sName, sGone, sPay = s:match("^(.-)~(.-)~(.-)~(.-)~(%d)~(.*)$")
+    if sKey then tHost[#tHost + 1] = { k = sKey, t = sType, p = sPos, n = sName, g = sGone == "1", pay = tonumber(sPay) } end
+  end
+  -- (only those that have a name here: an employee this player holds in hand has none yet)
+  for sKey, e in pairs(M.tByKey) do
+    if try(function() return S:GetStaffMemberType(e) end) ~= nil then
+      local v = try(function() return T:CalculateWorldTransform(e):Pos() end)
+      tLeft[#tLeft + 1] = { e = e, k = sKey, t = staffType(e), v = v, n = flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z"), g = gone(e) }
+    end
+  end
+  table.sort(tLeft, function(x, y) return x.k < y.k end)
+  -- the same person: by the mod's name and the game's, by the game's name alone, by the mod's alone, then the nearest of the same trade
+  local function pair(fSame)
+    for _, h in ipairs(tHost) do
+      if not tPair[h] then
+        local iBest, nBest
+        for i, m in ipairs(tLeft) do
+          local n = m.t == h.t and fSame(h, m)
+          if n and (not nBest or n < nBest) then iBest, nBest = i, n end
+        end
+        if iBest then tPair[h] = table.remove(tLeft, iBest) end
+      end
+    end
+  end
+  pair(function(h, m) return h.k == m.k and h.n == m.n and 0 end)
+  pair(function(h, m) return h.n ~= "z" and h.n == m.n and h.g == m.g and 0 end)
+  pair(function(h, m) return h.k == m.k and 0 end)
+  pair(function(h, m)
+    if h.g ~= m.g or not m.v then return nil end
+    local v = pv(h.p)
+    return (v:GetX() - m.v:GetX()) ^ 2 + (v:GetZ() - m.v:GetZ()) ^ 2
+  end)
+  local nName, nNew, nLeft, nState = 0, 0, 0, 0
+  for h, m in pairs(tPair) do if h.k ~= m.k and M.tByKey[m.k] == m.e then M.tByKey[m.k] = nil nName = nName + 1 L("the host calls " .. m.k .. " " .. h.k .. " (" .. h.t .. ")") end end
+  for h, m in pairs(tPair) do register(h.k, m.e) end
+  for h, m in pairs(tPair) do
+    if h.g ~= m.g then
+      nState = nState + 1
+      apply(function() M.tPrev[h.g and "staff:FireStaffMember" or "staff:RehireStaffMember"](S, m.e) end)
+    end
+  end
+  for _, m in ipairs(tLeft) do
+    if M.tByKey[m.k] == m.e then M.tByKey[m.k] = nil end
+    M.tKeyOf[m.e] = nil
+    if not m.g then nLeft = nLeft + 1 apply(function() M.tPrev["staff:FireStaffMember"](S, m.e) end) end
+  end
+  for _, h in ipairs(tHost) do
+    if not tPair[h] and not h.g and not M.tByKey[h.k] then
+      nNew = nNew + 1
+      L("missing here: " .. A.HIRE({ "STAFF", "HIRE", h.k, h.t, h.p, h.n }))
+    end
+  end
+  for _, h in ipairs(tHost) do
+    local e = M.tByKey[h.k]
+    if e and not h.g and h.pay and h.pay > 0 and try(function() return num(S:GetSalary(e)) end) ~= h.pay then apply(function() M.tPrev["staff:SetSalary"](S, e, h.pay) end) end
+  end
+  L(string.format("put right with the host's list: %d named again, %d hired, %d left, %d fired or taken back", nName, nNew, nLeft, nState))
+  return "OK|STAFFA|" .. nName .. "|" .. nNew .. "|" .. nLeft .. "|" .. nState
+end
 A.HIRE = function(a)
   local sKey, sType, v = a[3], a[4], pv(a[5])
   if M.tByKey[sKey] then return "REFUSED|STAFF|HIRE|" .. sKey .. "|key already used" end
@@ -300,7 +381,7 @@ M.Uninstall = function()
     local sApi, sFn = sName:match("([^:]+):(.+)")
     rawset(tApi[sApi], sFn, prev)
   end
-  MPZ.Coop.H.STAFF, MPZ.Coop.H.VENDOR = nil, nil
+  MPZ.Coop.H.STAFF, MPZ.Coop.H.VENDOR, MPZ.Coop.H.STAFFQ, MPZ.Coop.H.STAFFA = nil, nil, nil, nil
 end
 local nAll, nNew = scan()
 return "staffsync ready, staff=" .. nAll

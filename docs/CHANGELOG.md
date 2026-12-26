@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8-gm23 - the staff is put right without a load (fork)
+
+- **A difference between two lists of employees no longer loads the zoo.** After somebody was hired, a guest's game asked for the whole zoo about 30 s after each
+  load (host's log of 26/12/2026: twice, with a hired employee in the zoo; its reason is in the guest's log, not read yet). The guest now asks for the
+  host's list of employees: names are given again, who is missing is hired, who is one too many leaves, a salary is corrected. Also once after each load.
+- Employees who were dismissed no longer count in the comparison: they walk out of each zoo in their own time.
+
 ## 0.5.8-gm22 - no load during play that the player did not ask for (fork)
 
 - **A difference between two zoos no longer loads the zoo of a guest by itself.** The guest is told, and clicks Resynchronise when it suits them. Such a
