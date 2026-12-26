@@ -46,6 +46,10 @@ TESTS = {
     'terbatch':  T(['terbatch_test.py'], what='edits of a brush stroke received together: one change, same order, every message answered'),
     'dropworld': T(['dropworld_test.py'], what='the objects of a zoo are destroyed before that zoo is left'),
     'preview':   T(['preview_test.py'], what='the preview of an open tool across a restart of the session, with a pretend undo system'),
+    'sync':      T(['sync_test.py'], what='who loads the zoo and when, a host and two guests simulated'),
+    'where':     T(['where_test.py'], what='the comparison of where things stand'),
+    'random':    T(['random_test.py'], what='three simulated players who build, undo and crash at random'),
+    'conflict':  T(['conflict_test.py'], what='three simulated players on the same few objects'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'nine':      T(['nine_test.py'], 'menu', 25, what='nine players: one PC and seven scripted ones besides the host'),
@@ -114,10 +118,10 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'sync', 'where', 'random', 'conflict', 'report'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
     'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'sync', 'where', 'random', 'conflict', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],
     'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
