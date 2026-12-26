@@ -2148,6 +2148,12 @@ local function setXform(obj, a, i, tCtx)
   else obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {}) end
   local s = n(9)
   if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
+  -- (once more, should the game refuse it: see commit)
+  local bSurface, vUp = HD.bSurface, Vector3:new(n(6), n(7), n(8))
+  HD.tDown = HD.tDown or {}
+  HD.tDown[#HD.tDown + 1] = function()
+    if bSurface then obj:SetTransformForSurfacePlacement(vPos, vUp, q, true, tCtx or {}) else obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {}) end
+  end
   return vPos
 end
 -- what the game's own tool does after its commit (SingleFeatureUndoablePlacementModeBase._CommitPreview)
@@ -2180,7 +2186,9 @@ HD.whyNot = function(pt)
       if type(x) == "table" and n < 3 then for k, v in pairs(x) do if type(k) == "string" then r[#r + 1] = k .. "=" end add(v, n + 1) end
       else r[#r + 1] = tostring(x) .. (tName[x] and "(" .. tName[x] .. ")" or "") end
     end
-    add(api.undo.GetCommitFailReasons(pt), 0)
+    local tAll, tTrue = api.undo.GetCommitFailReasons(pt), {}
+    if type(tAll) == "table" then for k, v in pairs(tAll) do if v ~= false then tTrue[k] = v end end tAll = tTrue end   -- (all the false ones too made it too long to read)
+    add(tAll, 0)
   end)
   return #r > 0 and table.concat(r, " "):sub(1, 300) or "no reason given"
 end
@@ -2201,6 +2209,8 @@ HD.onGround = function(f)
   end
 end
 local function commit(clh, vPos)
+  local tDown = HD.tDown
+  HD.tDown = nil
   if vPos then clh:SetCashPos(vPos) end
   acquire()
   local cl = clh:GetFullUndoChangeList()
@@ -2211,6 +2221,18 @@ local function commit(clh, vPos)
   pcall(function() local P, n = api.world.GetWorldAPIs().scenery_puppets, 0 while P:HasPartsRequiringUpdate() and n < 300 do coroutine.yield() n = n + 1 end end)
   local b, nWait = api.undo.CanCommitPreview(pt), 0
   while b == nil and nWait < 300 do coroutine.yield() nWait = nWait + 1 b = api.undo.CanCommitPreview(pt) end
+  -- The entrance of a burrow digs a hole in the ground of the preview, and was judged by the ground as it was before: "obstructed", every time. The
+  -- game's own tool sets the object down again in every frame. Done here only for what is refused; it takes one or two frames.
+  if b == false and tDown then
+    local n = 0
+    while b ~= true and n < 20 do
+      for _, f in ipairs(tDown) do pcall(f) end
+      coroutine.yield()
+      n = n + 1
+      b = api.undo.CanCommitPreview(pt)
+    end
+    if b then L("allowed once it was set down again, after " .. n .. " frame(s)") end
+  end
   if not b then
     L("the game does not allow it: " .. HD.whyNot(pt))
     wt = api.undo.CancelPreview(pt)
@@ -2227,6 +2249,7 @@ end
 -- does when it makes its hierarchy (SingleFeatureUndoablePlacementModeBase.PreviewAddNew, BaseEditMode...): left on, a white
 -- grid stayed over the ground of a blueprint placed by another player (seen by hand, 24/12/2026).
 local function newHier()
+  HD.tDown = nil
   local h = prevCreate(ed)
   pcall(function() gt:SetTerrainEditOpGridRenderingEnabled(h:GetTerrainEditOperation(), false) end)
   return h
@@ -3645,7 +3668,18 @@ HD.fenceOdd = function(b)
   local ok, s = pcall(function()
     for _, o in pairs(b:GetAddedPanels() or {}) do if o:GetAllData().oAttachedProp ~= nil then return "a gate that changed with its fence" end end
     for _ in pairs(b:GetChangedNewRoofPillars() or {}) do return "pillars moved with a selection" end
-    for _ in pairs(b:GetHabitatEntityIDsForChangedRoofs() or {}) do return "a net that changed" end
+    for _ in pairs(b:GetHabitatEntityIDsForChangedRoofs() or {}) do
+      -- (a net follows the posts and panels it hangs on, by the game itself, here and in the other games: when they are told, so is the net. It
+      -- was taken for a change by itself, and a guest loaded the whole zoo for it three seconds after another load, 26/12/2026)
+      local n = 0
+      for _, g in ipairs({ "GetAddedControlPosts", "GetAddedPanels", "GetChangedNewControlPosts", "GetChangedPanels", "GetRemovedControlPosts", "GetRemovedPanels" }) do
+        local okG, t = pcall(function() return b[g](b) end)
+        if okG and type(t) == "table" then for _ in pairs(t) do n = n + 1 end end
+      end
+      if n == 0 then return "a net that changed" end
+      L("a net follows its fence (" .. n .. " posts and panels)")
+      return
+    end
   end)
   if ok and s then sUncovered = s end
 end
@@ -3992,6 +4026,26 @@ HD.echoUndone = function(s)   -- s: the step just taken back
   local n, t = #HD.tSteps + 1, {}
   for k, e in pairs(HD.tEcho) do if n <= e.n or s == e.s then t[#t + 1] = k end end
   for _, k in ipairs(t) do HD.tEcho[k] = nil uncovered("an undo of a move that two players made of the same part", k) end
+end
+-- One part of this (the host's) zoo given to the guest whose message is being answered, as if it had just been placed; or, without a part,
+-- the ones too many in that guest's game taken away there ("id~name,...", that game's own numbers). See WHEREF in driftsync.lua.
+HD.unanswered = function(k) k = k or 1 return tQueue[k] ~= nil or next(tPend[k] or {}) ~= nil end
+HD.fixPart = function(p, sGone)
+  local k, s = nFrom, nil
+  if sGone then s = "DELETE|" .. sGone:gsub("[^%w_,~%-. ]", "")
+  else
+    -- (its size can only be read from an edit of it, which is then left undone: tried in the real game, 26/12/2026)
+    local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
+    local c = clh:EditExistingPart(p.id, 0, tok)
+    wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+    if PL:GetPartResourceName(p.id) ~= p.sName then error("no longer there", 0) end
+    local sAt = xform(clh:StartEditingPart_Scenery(c))
+    p.obj = { GetPlacementPartID = function() return p.id end }
+    if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, p.id) end
+    s = "PLACE|" .. p.id .. "|" .. p.sName .. "|" .. sAt .. partText(p)
+  end
+  local q = tQueue[k]
+  if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
 end
 HD.movedBy = function(id, k)
   if not id then return false end
@@ -4423,6 +4477,9 @@ MPZ.Coop.Uninstall = function()
   MPZ.bCoop = nil
   -- (the tasks end at their next frame: what they would hold until then is let go now)
   tLoc, HD.tBat, HD.tPlus, HD.tUndoAsk = nil, nil, {}, {}
+  -- (the last preview's list of changes, and by it the piece that was in hand: they lived on into the next zoo, where Lua destroyed them a second
+  -- or two after the load, and the game stopped. Made to happen every time in the real game, 26/12/2026.)
+  HD.clLast, HD.tDown = nil, nil
 end
 MPZ.Coop.tInject = tInject
 MPZ.bCoop = true

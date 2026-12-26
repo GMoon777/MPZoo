@@ -30,9 +30,20 @@
 - **Habitats have one name for everybody** (the host's), so animals go to the habitat that was chosen. **Pinned species** are compared and put right.
 - **Another player's brush strokes** are gathered into fewer changes of the ground.
 - **What the host's game refuses is tried once more** (parts that only go on the ground, collision checks off for that one action); if it is still refused, that object
-  is taken away from the guest's game instead of the whole zoo loaded again. *In progress: the entrance of a burrow is not checked in the game yet.*
+  is taken away from the guest's game instead of the whole zoo loaded again. The entrance of a burrow is set down again as the game's own tool does, and accepted.
 - **The version of the mod** is shown in the Multiplayer window, and a refused join names both versions.
-- **In progress**: with several players a guest's game sometimes stops right after a load of the zoo during play. The cause is still being looked for.
+- **A guest's game no longer stops right after a load**: the mod kept the last object in hand when a zoo was left, and it was destroyed in the next one.
+- **No load during play that the player did not ask for.** Objects, animals and staff that differ are put right one by one. For the rest the player is told, and
+  clicks Resynchronise when it suits them.
+- **New animals appear in every game without a load**, whoever brings them, with their species, sex, name, colours, genes and age. The game cannot set the last two, so
+  a small library, `mpzgene.dll`, writes them into the copy. **Exhibit animals** too; there the age, colours and genes come right with the next load.
+- **An invisible group that holds a building together** was counted as an object: the zoos never matched and guests loaded again and again.
+- **The fence of an aviary** can be changed without a load: each game moves the net itself.
+- **The staff** is compared by name and put right, never a reason for a load. A new employee is told once it has a place.
+- **A load waits for the tool in hand** and says so, instead of never ending.
+- **Escape** closes the Multiplayer window and the panel, and the **Multiplayer card** is there at once.
+- **The chat says who was disconnected and why**, and who came back.
+- **In progress**: play with three real players on the latest of these changes. Paths and ground that differ are only told.
 - The test console answers this PC only, unless `MPZOO_CONSOLE_LAN` is set (needs a new `mpzoo.dll`).
 - **Known problem**: a rare crash of the game while an existing fence is changed by a script thousands of times. It also happens with the mod's session off.
 

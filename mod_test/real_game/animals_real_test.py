@@ -41,7 +41,7 @@ def main(n, mode, zoo):
     # 1. an animal in a crate, another at home: is it in the zoo a guest gets?
     s = buy(); n0 = A.zoos
     check("the game tells that it is in a crate or on its way", "box=true" in s or "job=true" in s, s)
-    # a zoo written now, as gm4 did, kept for step 4
+    # a zoo written now, kept for step 4
     say("a zoo saved with the crate:", lua("MPZ.T=coroutine.create(function() return MPZ.Lobby and api.game.GetEnvironment():RequireInterface('Interfaces.IParkLoadSaveManager'):SaveParkToFile('/run/MPZoo/crate.bin') end) coroutine.resume(MPZ.T) return coroutine.status(MPZ.T)", 8))
     for _ in range(40):
         if lua("if coroutine.status(MPZ.T) ~= 'dead' then coroutine.resume(MPZ.T) end return coroutine.status(MPZ.T)", 3) == "dead": break

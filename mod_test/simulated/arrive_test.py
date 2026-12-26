@@ -4,7 +4,7 @@ The small game and network are those of sync_test.py; it says nothing about how 
 import os, sys
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src = open(os.path.join(HERE, 'simulated', 'sync_test.py'), encoding='utf8').read()
-src = src.replace('MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.Lobby = { tPeers')
+src = src.replace('MPZ.bAutoLoad = true MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.bNoGuestLook = true MPZ.bLoadForAnimals = true MPZ.bAutoLoad = true MPZ.Lobby = { tPeers')
 src = src[:src.index("game(0); G[0].execute('PARK")]
 # animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game
 src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} if MPZ.Link and MPZ.Link.InHub() then return r end for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }
@@ -106,6 +106,18 @@ back(0); frames(900); check('... and gets the zoo when the host is back', G[2].g
 hub(1); send(1, 'c3'); arrive(1, 'fox3'); G[1].execute('MPZ.Link.tReady = nil'); back(1); G[0].execute('MPZ.Link.tPeers[1].bJoins = true MPZ.Link.Need(1)'); frames(60); G[1].execute('PLACING = nil'); n, m = host('LOADS'), host('api.world.GetWorldAPIs().money.c'); G[1].execute('api.world.GetWorldAPIs().money.c = 100')
 frames(3000)
 check('the zoo comes before the animals a guest brings: the host does not load for nothing, its money stays', host('LOADS') == n and host('api.world.GetWorldAPIs().money.c') == m and state() == [IDLE] * 3, (host('LOADS') - n, m, host('api.world.GetWorldAPIs().money.c'), zoos(), state()))
+# nobody loads the zoo for the host's animals
+G[0].execute('MPZ.Link.Resync()'); frames(900)
+for k in G: G[k].execute('MPZ.bLoadForAnimals = nil')
+n = [G[k].globals().LOADS for k in G]; hub(0); send(0, 'd1'); arrive(0, 'gnu1'); back(0); frames(100); home(0, 'gnu1'); frames(2500)
+check('the host brings an animal: nobody loads', [G[k].globals().LOADS for k in G] == n and 'gnu1' in zoo(0) and state() == [IDLE] * 3 and host('MPZ.Link.ArrivalsTaken()') is None, ([G[k].globals().LOADS for k in G], n, zoos(), state()))
+G[1].execute('MPZ.Link.Resync()'); frames(900); check('... a player who asks for it has the animal, that one alone loaded', 'gnu1' in zoo(1) and [G[k].globals().LOADS for k in (0, 2)] == [n[0], n[2]], (zoos(), n))
+# nor for a guest's (driftsync.lua makes them at the host, see drift_animals_test.py; here: when it is called, and that no zoo moves)
+G[1].execute("""MPZ.bNoGuestLook = nil MPZ.Drift = MPZ.Drift or {} TICKS = 0 MPZ.Drift.Give = function(t, set, c) GAVE = "" for g in pairs(t) do GAVE = GAVE .. g end BEFORE, SPENT = MPZ.Link.tBefore, c MPZ.Link.tGive = { rec = {} } return true end
+  MPZ.Drift.GiveTick = function() TICKS = TICKS + 1 if TICKS == 3 then MPZ.Link.tGive = nil MPZ.Link.GiveDone() end end""")
+frames(300); n = [G[k].globals().LOADS for k in G]; WIRE.clear(); hub(1); frames(30); send(1, 'e1'); G[1].execute('api.world.GetWorldAPIs().money.c = 700'); arrive(1, 'kiwi1'); back(1); frames(150); home(1, 'kiwi1'); frames(1500)
+check('a guest brings an animal: told one by one, nobody loads', G[1].globals().GAVE == 'kiwi1' and G[1].globals().TICKS == 3 and [G[k].globals().LOADS for k in G] == n and state() == [IDLE] * 3, (G[1].globals().GAVE, G[1].globals().TICKS, [G[k].globals().LOADS for k in G], n))
+check('... with what it had before the hub and what it spent, and its turn is over', G[1].eval('BEFORE and BEFORE.hare1 and not BEFORE.kiwi1') is True and G[1].globals().SPENT is not None and host('MPZ.Link.ArrivalsTaken()') is None and any(s == 'HANDOFF|HUB|1|?' for _, _, s in WIRE), (G[1].globals().SPENT, host('MPZ.Link.ArrivalsTaken()')))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

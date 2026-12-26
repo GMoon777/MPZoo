@@ -6,14 +6,14 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SRC = open(o
 MOCK = r"""NOW, SENT, ASKED, DIFF, PARTS, PICT = 0, {}, 0, {}, {}, "p"
 local function V(x, y, z) return { GetX = function() return x end, GetY = function() return y end, GetZ = function() return z end } end
 local any any = function() return setmetatable({}, { __index = function(_, k) return function() return {} end end }) end
-local W = setmetatable({ placement = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id][1] end },
+local W = setmetatable({ placement = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id][1] end, HasCommittedData = function(_, id) return PARTS[id][5] ~= "hand" end },
   scenery_puppets = { PlacementIDToEntityID = function(_, id) return id end },
-  transform = { CalculateWorldPosition = function(_, id) local p = PARTS[id] return V(p[2], p[3], p[4]) end } }, { __index = function() return any() end })
+  transform = { CalculateWorldPosition = function(_, id) local p = PARTS[id] return p[2] and V(p[2], p[3], p[4]) end } }, { __index = function() return any() end })
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end },
   undo = { IsBusy = function() return false end }, task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) return 1 end, YieldFrame = function() coroutine.yield() return false end } }
 TASKS = {}
 MPZ = { log = function() end, sCoopPeer = PEER, tTasks = {}, Coop = { H = {}, tStats = { nSent = 0, nRecv = 0 }, HD = { volPrint = function(s) return PICT end }, N = { send = function(s) SENT[#SENT + 1] = s end } },
-  Link = { sRole = PEER and "guest" or "host", Resync = function() ASKED = ASKED + 1 end, Differs = function(k, s) DIFF[#DIFF + 1] = k .. " " .. s end } }
+  Link = { sRole = PEER and "guest" or "host", Resync = function() ASKED = ASKED + 1 end, Auto = function(s) ASKED = ASKED + 1 if s:find("^parts") then FORPARTS = (FORPARTS or 0) + 1 end end, Differs = function(k, s) DIFF[#DIFF + 1] = k .. " " .. s end } }
 function frame() NOW = NOW + 0.1 for _, c in ipairs(TASKS) do if coroutine.status(c) ~= "dead" then local ok, e = coroutine.resume(c) if not ok then error(e) end end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end local h = MPZ.Coop.H[a[1]] return h and h(a) end
 """
@@ -42,10 +42,18 @@ Z = [('tree', i * 3.3 + .1, 0.0, i * 1.7) for i in range(60)] + [('bench', i * 2
 p = Pair(Z, list(reversed(Z))); p.play(400); check('the same zoo, numbered otherwise: nothing asked', p.G.globals().ASKED == 0 and any(m.startswith('WHERE|') for m in p.all))
 p = Pair(Z, [(s, x + .02 * (-1) ** i, y, z + .015) for i, (s, x, y, z) in enumerate(Z)]); p.play(600); check('roundings: looked at, nothing asked', p.G.globals().ASKED == 0, p.G.globals().ASKED)
 k = sum(m.startswith('WHEREQ') for m in p.all); p.play(600); check('... and not looked at again', sum(m.startswith('WHEREQ') for m in p.all) == k, k)
-Y = list(Z); Y[7] = ('tree', 80.0, 0.0, 80.0); p = Pair(Z, Y); p.play(150); check('one part of 91 that stands elsewhere: the zoo is asked for', p.G.globals().ASKED == 1, p.G.globals().ASKED)
-p = Pair(Z, Y); p.H.execute('MPZ.Coop.tStats.nSent = 0'); p.play(300, lambda s: p.H.execute('MPZ.Coop.tStats.nSent = MPZ.Coop.tStats.nSent + 1') if s % 5 == 0 else None); check('while somebody builds: nothing asked', p.G.globals().ASKED == 0, p.G.globals().ASKED)
-p.play(200); check('... once they stop: asked', p.G.globals().ASKED == 1, p.G.globals().ASKED)
+Y = list(Z); Y[7] = ('tree', 80.0, 0.0, 80.0); p = Pair(Z, Y); p.play(90); m = [x for x in p.all if x.startswith('WHEREF|')]; check('one part of 91 that stands elsewhere: that one is asked for, not the zoo', len(m) == 1 and m[0].endswith('|8~tree') and p.G.globals().ASKED == 0, m)
+p.play(400); check('... the host can not: told after two tries', p.G.globals().ASKED == 1 and sum(x.startswith('WHEREF|') for x in p.all) == 2, p.G.globals().ASKED)
+p = Pair(Z, Y); p.G.execute('MPZ.bNoPartFix = true'); p.play(150); check('switched off (MPZ.bNoPartFix): the zoo is asked for', p.G.globals().ASKED == 1, p.G.globals().ASKED)
+p = Pair(Z, Y); p.G.execute('api.undo.IsPreviewingChangeList = function() return HAND end HAND = true'); p.play(300); check('with something in hand here: nothing asked', not any(x.startswith('WHEREF|') for x in p.all) and p.G.globals().ASKED == 0)
+p.G.execute('HAND = false'); p.play(120); check('... once it is put down: asked', any(x.startswith('WHEREF|') for x in p.all))
+p = Pair(Z, Y); p.H.execute('MPZ.Coop.tStats.nSent = 0'); p.play(150, lambda s: p.H.execute('MPZ.Coop.tStats.nSent = MPZ.Coop.tStats.nSent + 1') if s % 5 == 0 else None); check('while the others build without a pause: looked at all the same', any(x.startswith('WHEREF|') for x in p.all))
 p = Pair(Z, Z); p.play(3000, lambda s: p.G.execute('PARTS[91][2] = %d' % (50 + s))); check('a ball that rolls: at most two loads, then left alone', p.G.globals().ASKED <= 2, p.G.globals().ASKED)
+p = Pair(Z, Z); p.H.execute('PARTS[200] = { "tree", 9, 0, 9, "hand" } PARTS[201] = { "group" }'); p.play(300)
+check('a part in hand, a group without a place: no difference', p.G.globals().ASKED == 0 and 'PARTSQ' not in p.all, p.G.globals().ASKED)
+p = Pair(Z, Z[:-1]); p.G.execute('MPZ.bNoPartFix = true'); p.play(28); told = p.G.globals().MPZ['Drift']['sPartsOdd']; check('a part that is missing: named', told == 'ball missing here 1', told)
+p.play(60); n1 = p.G.globals().FORPARTS; T = p.G.globals().MPZ['sPartsTold']; p.G.execute('MPZ.Drift.Uninstall() TASKS = {} NOW = NOW + 1000'); p.G.execute(SRC); p.play(300)
+check('... still missing after a load: not asked for again', n1 == 1 and T == told and p.G.globals().FORPARTS == 1, (n1, T, p.G.globals().FORPARTS))
 H = Pair(Z, Z); g = H.H
 g.execute("MPZ.Coop.HD.touched('PATH|85.4,2.1,-442.5|85.0,2.2,-477.8|b1')"); H.all.clear(); H.play(20)
 m = [x for x in H.all if x.startswith('SAMEQ|')]; check('a path laid: looked at once, when nobody builds', len(m) == 1 and '85.400,2.100,-442.500' in m[0] and '85.000,2.200,-477.800' in m[0], m)

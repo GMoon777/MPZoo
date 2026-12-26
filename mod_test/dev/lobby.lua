@@ -277,8 +277,11 @@ local function peerIs(k, sName, bQuiet)
     if sNew == "" then sNew = T("Invité", "Guest") .. " " .. k end
     B.tPeers[k] = { k = k, sName = sNew, bReady = p and p.bReady or false, bNoName = bNoName }
     if bQuiet then return end
-    sys(string.format(T("%s a rejoint la partie", "%s joined the game"), sNew))
-    for _, j in ipairs(K.Guests()) do if j ~= k then K.SendTo(j, "CHAT|MPZoo|" .. string.format(T("%s a rejoint la partie", "%s joined the game"), sNew)) end end
+    local bBack = B.tGone and B.tGone[sNew] and now() - B.tGone[sNew] < 1800
+    if bBack then B.tGone[sNew] = nil end
+    local s = string.format(bBack and T("%s est de retour dans la partie", "%s is back in the game") or T("%s a rejoint la partie", "%s joined the game"), sNew)
+    sys(s)
+    for _, j in ipairs(K.Guests()) do if j ~= k then K.SendTo(j, "CHAT|MPZoo|" .. s) end end
   elseif sNew ~= "" then B.tPeers[k].sName = sNew end
 end
 B.OnFrame = function(a, k)
@@ -387,7 +390,25 @@ B.OnWait = function(tLeft, nTotal, bDone, bPlay)
   send("LOBBY|WAIT|" .. nReady .. "|" .. nTotal .. "|" .. field(table.concat(tNames, ", "), 200) .. (bPlay and "|play" or ""))
 end
 -- the link's news of the host's guests: one arrived (it still has to give its name) or left
-B.OnPeer = function(k, bArrived, sName)
+-- sWhy: "left" (it said so), "too slow", "silent", "again" (the same player on a new connection), nil: the connection broke without a word;
+-- sWas: what it was doing ("l" loading the zoo, "h" in the hub)
+local function goneText(sName, sWhy, sWas)
+  if sWhy == "left" then return string.format(T("%s a quitté la partie.", "%s left the game."), sName) end
+  if sWhy == "again" then return string.format(T("%s s'est reconnecté : son ancienne connexion est fermée.", "%s connected again: the old connection is closed."), sName) end
+  if sWhy == "too slow" then return string.format(T("%s a été déconnecté : son chargement du zoo a pris trop de temps. Son jeu se reconnecte tout seul.", "%s was disconnected: loading the zoo took too long. Their game connects again by itself."), sName) end
+  local sDoing = sWas == "l" and T(" pendant le chargement du zoo", " while loading the zoo") or sWas == "h" and T(" dans le hub", " while in the hub") or ""
+  if sWhy == "silent" then return string.format(T("%s a été déconnecté%s : son jeu ne répond plus depuis 45 secondes (bloqué, ou réseau coupé).", "%s was disconnected%s: no answer from their game for 45 seconds (frozen, or the network is down)."), sName, sDoing) end
+  return string.format(T("%s a été déconnecté%s : la connexion s'est coupée d'un coup (jeu planté ou fermé, ou réseau coupé).", "%s was disconnected%s: the connection broke off (their game crashed or was closed, or the network went down)."), sName, sDoing)
+end
+-- somebody the host did not let in: told in the host's window, where nobody knew
+B.OnRefused = function(sName, sWhy, sTheirs)
+  sName = (sName or "") ~= "" and cleanName(sName) or T("Un joueur", "A player")
+  local s = sWhy == "version" and string.format(T("%s n'a pas pu rejoindre : MPZoo %s chez lui, %s ici. Installez la même version.", "%s could not join: they have MPZoo %s, you have %s. Install the same version."), sName, field(sTheirs, 30), tostring(MPZ.sVersion))
+    or sWhy == "password" and string.format(T("%s n'a pas pu rejoindre : mauvais mot de passe.", "%s could not join: wrong password."), sName)
+    or string.format(T("%s n'a pas pu rejoindre : la partie est complète.", "%s could not join: the game is full."), sName)
+  if s ~= B.sRefused or now() - (B.tRefusedAt or -99) > 60 then B.sRefused, B.tRefusedAt = s, now() sys(s) end   -- (that player's game tries again and again)
+end
+B.OnPeer = function(k, bArrived, sName, sWhy, sWas)
   if bArrived then
     if sName and sName ~= "" then peerIs(k, sName) end
     B.SendState()
@@ -396,7 +417,8 @@ B.OnPeer = function(k, bArrived, sName)
   local p = B.tPeers[k]
   if not p then return end
   B.tPeers[k] = nil
-  local s = string.format(T("%s a quitté la partie", "%s left the game"), p.sName)
+  if sWhy ~= "left" and sWhy ~= "again" then B.tGone = B.tGone or {} B.tGone[p.sName] = now() end
+  local s = goneText(p.sName, sWhy, sWas)
   sys(s)
   for _, j in ipairs(link().Guests()) do link().SendTo(j, "CHAT|MPZoo|" .. s) end
   B.SendState()
@@ -411,7 +433,17 @@ tUi.open = function(sKeep)
   B.sClip = MPZ.Menu.Address(s) and s or nil
   push("MPZ.saves(" .. json(B.Saves()) .. ")")
 end
-tUi.shut = function() B.bOpen = false end
+tUi.shut = function() B.bOpen = false B.tShut = now() end
+tUi.panel = function(s) B.bPanel = s == "1" if not B.bPanel then B.tShut = now() end end
+-- Escape was pressed in the game -> true: it closed the window (or the page just did, with that same press)
+B.Escape = function()
+  if B.bAtMenu and B.bOpen or not B.bAtMenu and B.bPanel and link().sRole then
+    B.bOpen, B.bPanel, B.tShut = false, false, now()
+    push("MPZ.close()")
+    return true
+  end
+  return B.tShut ~= nil and now() - B.tShut < 0.3
+end
 tUi.name = function(s) s = cleanName(s) if s ~= "" and s ~= B.sName then B.sName = s cfg().name = s MPZ.Menu.Save() if link().bUp then if link().sRole == "host" then B.SendState() else send("LOBBY|NAME|" .. field(s, 24)) end end end end
 tUi.host = function(s, p, m) B.sError = nil B.Host(tonumber(s) or 0, p, m) end
 tUi.start = function() B.sError = nil B.Start() end
@@ -544,6 +576,16 @@ B.Tick = function()
       B.sError = T("Connexion à l'hôte perdue.", "Connection to the host lost.")
     end
     if (K.sState == "receiving" or K.sState == "loading") and B.sPhase ~= "game" then setPhase("starting") end
+    if B.sPhase == "game" or B.sPhase == "starting" then
+      if K.bUp then
+        if B.bSaidLost then B.bSaidLost = nil sys(T("Reconnecté à l'hôte.", "Connected to the host again.")) end
+        B.bWasUp = true
+      elseif B.bWasUp and K.sLastError ~= "too slow" then
+        B.bWasUp, B.bSaidLost = nil, true
+        sys(K.sLostWhy == "silent" and T("Connexion à l'hôte perdue : son jeu ne répond plus depuis 45 secondes. Nouvelles tentatives…", "Connection to the host lost: no answer from their game for 45 seconds. Trying again…")
+          or T("Connexion à l'hôte perdue : elle s'est coupée d'un coup (jeu de l'hôte planté ou fermé, ou réseau coupé). Nouvelles tentatives…", "Connection to the host lost: it broke off (the host's game crashed or was closed, or the network went down). Trying again…"))
+      end
+    else B.bWasUp, B.bSaidLost = nil, nil end
     -- the host stopped waiting for this game's loading: it comes back by itself (the zoo is sent to it again)
     if K.sLastError == "too slow" then
       K.sLastError = nil
@@ -582,7 +624,7 @@ B.Tick = function()
 end
 -- the page was (re)installed: it knows nothing yet
 B.PageReset = function()
-  B.sPushed = nil
+  B.sPushed, B.bPanel, B.bOpen = nil, false, false
   for _, c in ipairs(B.tChat) do push("MPZ.chat(" .. json(c) .. ")") end
 end
 return "lobby ready"
