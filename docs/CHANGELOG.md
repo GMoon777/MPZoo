@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased - three players and more
+
+- **Only the player who needs the zoo loads it**: joining, coming back after a crash, a refused undo, fence, path or lake. The others wait paused and
+  keep their zoo; what they do during the save is done right after it.
+- **A player who comes back while still loading** is recognised, and gets the current zoo once that load is over instead of a second one in the middle.
+- **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
+- **Undo says which step it takes back.** When another player's action came in between, it took away something else in the other games.
+- **Two players moving or deleting the same object** end with the same zoo: the host's order rules.
+- **What a player holds in a build tool was taken away by another player**: the tool is put down, instead of handing the game an object that is gone.
+- **A tool closed in the very moment the session stops** no longer leaves a preview open for ever, with a load behind it that never ends.
+- **Numbers of objects the game uses again** no longer point to another object in the other games.
+- **Changes to a fence that stands** (height, material, curve, a post moved, colours), gates, windows, pillars and nets are shared without a reload.
+- **Rides** (open, test, price, name, trains, speed, colours), **names** of buildings and objects, and the shop of a vendor are shared.
+- **Paths taken away** are found from a point inside them; a refused path change is no longer ignored. **Blueprints**: the parts are paired by place.
+- **Little money**: what another player built is built here too, the shared money pays for it.
+- **The zoos compare where things stand**, not only how many there are.
+- **An action the game never finishes** is given up after 40 s, a load refused because another is pending is asked again, and a session that
+  stopped working starts again.
+- **Exit to desktop** no longer stays on a black screen: the mod says goodbye, closes its connection and ends its own task.
+- The test console answers this PC only, unless `MPZOO_CONSOLE_LAN` is set (needs a new `mpzoo.dll`).
+- **Known problem**: a rare crash of the game while an existing fence is changed by a script thousands of times. It also happens with the mod's session off.
+
 ## 0.5.8 - crashes when building while another player acts; hour, season and weather for everybody
 
 - **New: the hour, the season and the weather chosen in the panel of the clock are the same for everybody.** The clock of the

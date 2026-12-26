@@ -1,0 +1,57 @@
+"""Checks of the part of driftsync.lua that compares where things stand, without the game: the host's sums, the piece by piece look, the places
+built on. Run: python where_test.py"""
+import os, sys
+from lupa.lua53 import LuaRuntime
+HERE = os.path.dirname(os.path.abspath(__file__)); SRC = open(os.path.join(HERE, 'dev', 'driftsync.lua'), encoding='utf8').read()
+MOCK = r"""NOW, SENT, ASKED, DIFF, PARTS, PICT = 0, {}, 0, {}, {}, "p"
+local function V(x, y, z) return { GetX = function() return x end, GetY = function() return y end, GetZ = function() return z end } end
+local any any = function() return setmetatable({}, { __index = function(_, k) return function() return {} end end }) end
+local W = setmetatable({ placement = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id][1] end },
+  scenery_puppets = { PlacementIDToEntityID = function(_, id) return id end },
+  transform = { CalculateWorldPosition = function(_, id) local p = PARTS[id] return V(p[2], p[3], p[4]) end } }, { __index = function() return any() end })
+api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end },
+  undo = { IsBusy = function() return false end }, task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) return 1 end, YieldFrame = function() coroutine.yield() return false end } }
+TASKS = {}
+MPZ = { log = function() end, sCoopPeer = PEER, tTasks = {}, Coop = { H = {}, tStats = { nSent = 0, nRecv = 0 }, HD = { volPrint = function(s) return PICT end }, N = { send = function(s) SENT[#SENT + 1] = s end } },
+  Link = { sRole = PEER and "guest" or "host", Resync = function() ASKED = ASKED + 1 end, Differs = function(k, s) DIFF[#DIFF + 1] = k .. " " .. s end } }
+function frame() NOW = NOW + 0.1 for _, c in ipairs(TASKS) do if coroutine.status(c) ~= "dead" then local ok, e = coroutine.resume(c) if not ok then error(e) end end end end
+function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end local h = MPZ.Coop.H[a[1]] return h and h(a) end
+"""
+ok = n = 0
+def check(name, c, more=''):
+    global ok, n; n += 1; ok += bool(c); print(('PASS ' if c else 'FAIL ') + name + ('' if c else '   ' + str(more)), flush=True)
+class Pair:
+    def __init__(self, a, b):
+        self.L = []
+        for peer, p in ((None, a), ('host', b)):
+            L = LuaRuntime(); L.globals().PEER = peer; L.execute(MOCK)
+            for i, q in enumerate(p): L.eval('function(i, s, x, y, z) PARTS[i] = { s, x, y, z } end')(i + 1, *q)
+            L.execute(SRC); self.L.append(L)
+        self.H, self.G = self.L; self.all = []
+    def play(self, sec, each=None):
+        for i in range(int(sec * 10)):
+            for L in self.L: L.execute('frame()')
+            for a, b in ((self.H, self.G), (self.G, self.H)):
+                out = list(a.globals().SENT.values()); a.execute('SENT = {}')
+                for m in out:
+                    self.all.append(m); r = b.globals().recv(m)
+                    if m.startswith('SAMEQ'): r = None
+                    if r and not r.startswith(('OK|', 'REFUSED|')): self.all.append(r); a.globals().recv(r)
+            if each and i % 10 == 0: each(i // 10)
+Z = [('tree', i * 3.3 + .1, 0.0, i * 1.7) for i in range(60)] + [('bench', i * 2.0, 0.5, 9.0) for i in range(30)] + [('ball', 5.0, 0.0, 5.0)]
+p = Pair(Z, list(reversed(Z))); p.play(400); check('the same zoo, numbered otherwise: nothing asked', p.G.globals().ASKED == 0 and any(m.startswith('WHERE|') for m in p.all))
+p = Pair(Z, [(s, x + .02 * (-1) ** i, y, z + .015) for i, (s, x, y, z) in enumerate(Z)]); p.play(600); check('roundings: looked at, nothing asked', p.G.globals().ASKED == 0, p.G.globals().ASKED)
+k = sum(m.startswith('WHEREQ') for m in p.all); p.play(600); check('... and not looked at again', sum(m.startswith('WHEREQ') for m in p.all) == k, k)
+Y = list(Z); Y[7] = ('tree', 80.0, 0.0, 80.0); p = Pair(Z, Y); p.play(150); check('one part of 91 that stands elsewhere: the zoo is asked for', p.G.globals().ASKED == 1, p.G.globals().ASKED)
+p = Pair(Z, Y); p.H.execute('MPZ.Coop.tStats.nSent = 0'); p.play(300, lambda s: p.H.execute('MPZ.Coop.tStats.nSent = MPZ.Coop.tStats.nSent + 1') if s % 5 == 0 else None); check('while somebody builds: nothing asked', p.G.globals().ASKED == 0, p.G.globals().ASKED)
+p.play(200); check('... once they stop: asked', p.G.globals().ASKED == 1, p.G.globals().ASKED)
+p = Pair(Z, Z); p.play(3000, lambda s: p.G.execute('PARTS[91][2] = %d' % (50 + s))); check('a ball that rolls: at most two loads, then left alone', p.G.globals().ASKED <= 2, p.G.globals().ASKED)
+H = Pair(Z, Z); g = H.H
+g.execute("MPZ.Coop.HD.touched('PATH|85.4,2.1,-442.5|85.0,2.2,-477.8|b1')"); H.all.clear(); H.play(20)
+m = [x for x in H.all if x.startswith('SAMEQ|')]; check('a path laid: looked at once, when nobody builds', len(m) == 1 and '85.400,2.100,-442.500' in m[0] and '85.000,2.200,-477.800' in m[0], m)
+no = m[0].split('|')[1]; g.execute("MPZ.Coop.HD.sameBack(1, { 'OK', 'SAMEQ', '%s', 'OTHER', 'x' })" % no); check('once not the same: not enough', len(list(g.globals().DIFF.values())) == 0)
+H.all.clear(); H.play(30); m = [x for x in H.all if x.startswith('SAMEQ|')]; check('... looked at again', len(m) == 1, m)
+g.execute("MPZ.Coop.HD.sameBack(1, { 'OK', 'SAMEQ', '%s', 'OTHER', 'x' })" % m[0].split('|')[1]); check('twice not the same: that player gets the zoo again', len(list(g.globals().DIFF.values())) == 1)
+H.all.clear(); H.play(60); check('nothing new: nothing sent', not any(x.startswith('SAMEQ|') for x in H.all))
+g.execute("MPZ.Coop.HD.touched('UNDO|x')"); H.play(20); check('an undo: the last places are looked at again', any(x.startswith('SAMEQ|') for x in H.all))
+print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

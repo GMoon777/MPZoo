@@ -7,7 +7,7 @@ import os, sys, re, lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
 grd = src[src.index('MPZ.tUndoNil = MPZ.tUndoNil or {}'):src.index('local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList')]
-und = src[src.index('HD.tUndoAsk = {}'):src.index('---------------------------------------------------------------- incoming: apply peer actions')]
+und = src[src.index('HD.tMyMove = {}\nHD.afterUndo'):src.index('---------------------------------------------------------------- incoming: apply peer actions')]
 blk = src[src.index('local tAlias = setmetatable({}, weakK)'):src.index('-- the safety net: a change this file cannot describe')]
 m = re.search(r'^\s*MPZ\.tPrevLeft = \(tLoc and[^\n]*\n[^\n]*$', src, re.M)   # (what Uninstall leaves for the next session)
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
@@ -33,7 +33,7 @@ RAW = {
 }
 undo = {}
 WORLD = "zoo 1"
-HD = {}
+HD = { fnPreview = nil, stepBack = function() return "?" end, step = function() end, can = function() return true end, echoUndone = function() end }
 PUP = { PlacementIDToAllEntityIDs = function(self, id) if OPEN then return { id } end return nil end }
 api = { world = { GetWorldAPIs = function() return { scenery_puppets = PUP, ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo }
 -- a session of coop.lua: the part of the file that minds the tool's preview, as it is
@@ -41,7 +41,8 @@ function session()
   for k, f in pairs(RAW) do undo[k] = f end   -- (what Uninstall puts back)
   local weakK = { __mode = "k" }
   local function L(s) end
-  local tStats = {}
+  local tStats, tOwner, PL = {}, setmetatable({}, { __mode = "k" }), { GetPartResourceName = function() return "x" end }
+  local function uncovered(s) SENT[#SENT + 1] = "UNCOVERED" end
   local bRemote, bStop, bTerOpen = false, false, false
   MPZ.Coop = {}
   local function out(m) SENT[#SENT + 1] = m end
@@ -172,7 +173,7 @@ check('the session stops: the ticket does not wait for ever, the game never sees
 # 10. Ctrl+Z with nothing left to undo, or in the middle of an action of another player: nothing is told to the others
 reset(); L.execute('STEPS, SENT = 2, {}'); g.session()
 for _ in range(4): L.execute('undo.Undo()')
-check('four Ctrl+Z with two steps left: the others are told two', lua('table.concat(SENT, " ")') == 'UNDO UNDO', lua('table.concat(SENT, " ")'))
+check('four Ctrl+Z with two steps left: the others are told two', lua('table.concat(SENT, " ")') == 'UNDO|? UNDO|?', lua('table.concat(SENT, " ")'))
 L.execute('STEPS, SENT = 5, {}'); g.HOLD(True); L.execute('BUSY = true UW = undo.Undo()'); a = (lua('STEPS'), lua('undo.IsOperationComplete(UW)'))
 L.execute('BUSY = false'); g.HOLD(False); b = lua('undo.IsOperationComplete(UW)'); c = lua('STEPS'); L.execute('HD.undoNow() HD.undoNow()')
 check('Ctrl+Z in the middle of an action of another player: done and told once, when nothing more is received', a == (5, False) and b is False and c == 5 and lua('undo.IsOperationComplete(UW)') is True and lua('STEPS') == 4 and lua('#SENT') == 1, (a, b, c, lua('STEPS'), lua('#SENT')))
@@ -190,7 +191,7 @@ check('left just before the preview is made: it is taken away soon after', a is 
 reset(); g.session(); g.HOLD(True); L.execute('T2W, T2P = undo.PreviewChangeList("kept")'); g.HOLD(False); lua('undo.IsOperationComplete(T2W)')
 for _ in range(200): g.WATCH()
 check('a tool that has seen its preview keeps it for as long as it stays still', lua('OPEN') is not None and lua('undo.CanCommitPreview(T2P)') is True)
-check('the game is never given a ticket, whatever it is asked about a preview', lua('undo.IsOnlyTooExpensiveReason(T2P)') is True and lua('undo.IsOnlyTooExpensiveReason({})') is False)
+check('the game is never given a ticket, whatever it is asked about a preview', lua('undo.IsOnlyTooExpensiveReason(T2P)') is True and lua('undo.IsOnlyTooExpensiveReason({ bTicket = true })') is False)
 # 12. the player leaves the co-op with the tool in hand, then closes it: the real preview goes away
 g.STOP(); L.execute('for k, f in pairs(MPZ.tUndoNil) do undo[k] = f end undo.CancelPreview(T2P)')
 check('the co-op is left, then the tool is closed: nothing stays previewed', lua('OPEN') is None and lua('MPZ.tPrevLeft') is None, lua('OPEN'))

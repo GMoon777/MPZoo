@@ -147,6 +147,8 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
 - `python mod_test/settings_test.py`, `tours_test.py`, `partset_test.py`, `gamesync_test.py`, `health_test.py`, `ids_test.py`: settings, tours, objects, marketing, diseases and the pairing of parts, between simulated players whose games number things differently.
+- `python mod_test/sync_test.py`: who loads the zoo and when, with three simulated players: joins, crashes, refusals, loads that fail, actions that never end.
+- `python mod_test/random_test.py`: the same three players building, undoing and crashing at random, and whether their zoos still match (parts only).
 - `python mod_test/report_test.py`: "Report a problem" with the real library and launcher, four simulated players and a local report service: what is gathered, what is taken out, the pace, refusals. `report2_test.py`: the same in the game, on two PCs.
 - `python mod_test/orchestrate.py`: runs all of these from one command (`list`, `run quick`, `run full`, `run release`, `status`, `pause`, `resume`): builds, installs on the two PCs, starts and closes the games, keeps the logs of what failed and writes a report. It refuses to run over somebody's game. `orchestrate_test.py` checks it without the games.
 - `mod_test/tours2_test.py`, `parts2_test.py`, `divers_test.py`, `health2_test.py`, `ids2_test.py`, `safety_test.py`, `hubboth_test.py`, `nine_test.py`: the same in the real game on two PCs, the safety net, two players at the hub, nine players.
