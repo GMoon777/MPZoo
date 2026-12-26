@@ -180,6 +180,20 @@ MPZ.Coop.H.DRIFTA = function(a)
   for g, id in pairs(mine) do if not tHost[g] then tExtra[#tExtra + 1] = { g, id } end end
   for g in pairs(tHost) do if not mine[g] then nMissing = nMissing + 1 end end
   L("animal lists: host " .. nHost .. ", only here " .. #tExtra .. ", missing here " .. nMissing)
+  -- An animal this player brought from the hub is never taken away for being unknown to the host: it did not get there with the zoo, which
+  -- is shared again: at once, then a minute, three and ten minutes after the last time.
+  local K, nMine = MPZ.Link, 0
+  for i = #tExtra, 1, -1 do if K and K.tNew and K.tNew[tExtra[i][1]] then nMine = nMine + 1 table.remove(tExtra, i) end end
+  if nMine > 0 then
+    L(nMine .. " animal(s) brought from the hub never reached the host")
+    local now = api.time.GetTotalTimeUnscaled()
+    if nMissing == 0 and now >= (K.tNewNext or 0) and K.ShareZoo then
+      K.nNewTries = (K.nNewTries or 0) + 1
+      K.tNewNext = now + (({ 60, 180 })[K.nNewTries] or 600)
+      K.ShareZoo("animals brought from the hub that the host does not have")
+    end
+    if #tExtra == 0 and nMissing == 0 then return "OK|DRIFTA" end
+  end
   if nMissing == 0 and #tExtra > 0 then
     local fRemove = (MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"]) or A.RemoveAnimal
     local tDead = {}
@@ -211,7 +225,9 @@ local nQuietAct, tQuiet = nil, 0
 local function quiet()
   local n, t = activity(), api.time.GetTotalTimeUnscaled()
   local bTool = false
-  pcall(function() bTool = MPZ.Coop.bBusy or api.undo.IsBusy() end)
+  -- (a path, a part or a brush in hand is shown in the zoo of that player alone, and read as if it were placed: with the path tool open, the
+  -- host's picture held a path nobody had, and both guests loaded the zoo again, twice in two minutes. A log of 26/12/2026.)
+  pcall(function() bTool = MPZ.Coop.bBusy or api.undo.IsBusy() or api.undo.IsPreviewingChangeList() end)
   if n ~= nQuietAct or bTool or MPZ.bFrozen or MPZ.Link and MPZ.Link.bHostSyncing then nQuietAct, tQuiet = n, t end
   return t - tQuiet
 end
@@ -348,7 +364,13 @@ if not MPZ.sCoopPeer and HD then
     -- it may have been building when it looked: asked once more, after another quiet while
     tOther[k] = (tOther[k] or 0) + 1
     L("guest " .. k .. ": paths or ground not the same (" .. tostring(a[5]) .. "), " .. tOther[k] .. " time(s)")
-    if tOther[k] >= 2 then tOther[k] = nil if M.bAuto and MPZ.Link and MPZ.Link.Differs then pcall(MPZ.Link.Differs, k, "the paths or the ground are not the same") end
+    if tOther[k] >= 2 then
+      tOther[k] = nil
+      -- (nobody is held up again and again for the edge of a path: once in ten minutes at most)
+      MPZ.tGroundLoad = MPZ.tGroundLoad or {}
+      local t = api.time.GetTotalTimeUnscaled()
+      if t - (MPZ.tGroundLoad[k] or -1e9) < 600 then L("guest " .. k .. " is not sent the zoo again for it yet")
+      elseif M.bAuto and MPZ.Link and MPZ.Link.Differs then MPZ.tGroundLoad[k] = t pcall(MPZ.Link.Differs, k, "the paths or the ground are not the same") end
     else for _, p in ipairs(tAsked.t) do p.b = true end end
   end
 end

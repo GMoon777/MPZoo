@@ -1101,6 +1101,7 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
   local t = api.time.GetTotalTimeUnscaled()
   for k, tP in pairs(tPend) do
     local b = false
+    if MPZ.Link and MPZ.Link.Away and MPZ.Link.Away(k) then for id, t0 in pairs(tP) do tP[id] = t0 < 0 and -t or t end end   -- (in the hub: the time does not count)
     for id, t0 in pairs(tP) do if t - math.abs(t0) > 30 then tP[id] = nil b = true end end
     if b then flush(k) return end
   end
@@ -1122,7 +1123,28 @@ HD.lend = function()
   end)
   return ok and b
 end
+-- The game's options "no collision for objects / rides / the ground" belong to each player, and two grounds are never the same to the last
+-- centimetre: a burrow entrance that stood in its player's game was "obstructed" in the host's, twelve times out of twelve (26/12/2026). What
+-- stands in the game it comes from may stand here: once refused, it is tried with these checks off, and the player's own options come back.
+MPZ.tFreed = MPZ.tFreed or {}
+HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction" }
+HD.checks = function() local r = {} for i, s in ipairs(HD.tChecks) do local ok, b = pcall(function() return api.gamevolatileconfig["GetDisable" .. s]() end) r[i] = not ok and "?" or b and "off" or "on" end return table.concat(r, "/") end
+HD.free = function()
+  local b = false
+  for _, s in ipairs(HD.tChecks) do
+    local ok, err = pcall(function()
+      local C = api.gamevolatileconfig
+      if C["GetDisable" .. s]() == false then MPZ.tFreed[s] = true C["SetDisable" .. s](true) b = true end
+    end)
+    if not ok then MPZ.tFreed[s] = nil L("collision option " .. s .. ": " .. tostring(err)) end
+  end
+  return b
+end
 HD.payBack = function()
+  for s in pairs(MPZ.tFreed) do
+    local ok, err = pcall(function() api.gamevolatileconfig["SetDisable" .. s](false) end)
+    if ok then MPZ.tFreed[s] = nil else L("collision option " .. s .. " not put back: " .. tostring(err)) end
+  end
   local n = MPZ.nCashLoan
   if n == 0 then return end
   MPZ.nCashLoan = 0
@@ -1130,6 +1152,17 @@ HD.payBack = function()
   if not ok then L("money lent for an action not taken back: " .. tostring(err)) end
 end
 HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, FENCEOP = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true, RIDEOP = true }
+-- a refused action of another player, once more with the money it takes and without the collision checks
+HD.again = function(h, a, r)
+  if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
+  local sChecks = HD.checks()
+  local bLent, bFree = HD.lend(), HD.free()
+  if not (bLent or bFree) then return r end
+  local ok, r2 = pcall(h, a)
+  HD.payBack()
+  L("refused (" .. tostring(r):sub(1, 60) .. "), tried again" .. (bLent and " with the money it takes" or "") .. (bFree and " without collisions (here: " .. sChecks .. ")" or "") .. " -> " .. tostring(r2):sub(1, 60))
+  return ok and r2 or r
+end
 -- Undo takes back the last step of each game, and with several players building at once the last step is not the same one everywhere: an
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
 -- steps (what was placed or moved, and where: the same text in every game; "?" when it cannot be named), the undo says which one it took
@@ -1195,7 +1228,8 @@ if undo.PreviewChangeList ~= MPZ.tUndoNil.PreviewChangeList then
   local prev = undo.PreviewChangeList
   MPZ.tUndoNil.PreviewChangeList = function(...)
     local wt, pt = prev(...)
-    if pt ~= nil then MPZ.tDead[pt] = nil end
+    if pt ~= nil then MPZ.tDead[pt] = nil MPZ.tOpen = { pt = pt, wt = wt } end
+    if MPZ.bLetGo and (wt == nil or pt == nil) then return { bTicket = true }, { bTicket = true } end   -- (see below)
     return wt, pt
   end
   rawset(undo, "PreviewChangeList", MPZ.tUndoNil.PreviewChangeList)
@@ -1203,7 +1237,36 @@ end
 for k, v in pairs({ IsOperationComplete = true, CanCommitPreview = false, CanCommitPreviewApprox = false, GetCommitFailReasons = 0, CancelPreview = 1, CommitPreview = 1, IsOnlyTooExpensiveReason = false }) do
   if type(undo[k]) == "function" and undo[k] ~= MPZ.tUndoNil[k] then
     local prev = undo[k]
+    -- (every preview the game makes is known here, whoever asked for it: MPZ.tOpen. One cancelled while it is still being made would
+    -- stay open for ever, in front of everything the others do: it is cancelled as soon as it is made, and the caller waits for that.)
+    if k == "CancelPreview" then
+      local raw = prev
+      prev = function(pt, ...)
+        local o = MPZ.tOpen
+        if not o or o.pt ~= pt then return raw(pt, ...) end
+        if o.wt == nil or MPZ.tUndoNil.fnDone0(o.wt) then MPZ.tOpen = nil return raw(pt, ...) end
+        if not o.fnEnd then
+          MPZ.log("COOP a preview is taken away before it is made: done once it is")
+          o.fnEnd = function()
+            if not o.bGone then
+              if not MPZ.tUndoNil.fnDone0(o.wt) then return false end
+              o.bGone = true
+              if MPZ.tOpen == o then MPZ.tOpen = nil end
+              o.wtEnd = raw(pt)
+            end
+            return o.wtEnd == nil or MPZ.tUndoNil.fnDone0(o.wtEnd)
+          end
+        end
+        return { fnDone = o.fnEnd }
+      end
+    elseif k == "CommitPreview" then
+      local raw = prev
+      prev = function(pt, ...) if MPZ.tOpen and MPZ.tOpen.pt == pt then MPZ.tOpen = nil end return raw(pt, ...) end
+    elseif k == "IsOperationComplete" then MPZ.tUndoNil.fnDone0 = prev end
     MPZ.tUndoNil[k] = function(x, ...)
+      -- MPZ.bLetGo: the zoo is being replaced and the game still waits, in the old one, for a tool to be closed that waits for a preview nobody
+      -- will answer for (link.lua). Nothing of that zoo is kept: every wait is told that it is over, and the load goes on.
+      if MPZ.bLetGo and v == true then return true elseif MPZ.bLetGo and v == false then return false end
       -- (the session is over and the tool closes: a preview given back after a peer action has another name for the game)
       local p = k == "CancelPreview" and x ~= nil and MPZ.tPrevLeft
       if p and p.ptTool == x and p.ptReal ~= nil then MPZ.tPrevLeft = nil return prev(p.ptReal) end
@@ -1327,6 +1390,15 @@ HD.gone = function(sl, bDemand)   -- bDemand: a tool asks for a preview now
 end
 HD.ticketWatch = function()
   local sl = tLoc
+  -- (a tool that waits for its preview while nothing is being done: the wait is over, whatever was forgotten)
+  if sl and not sl.ptReal and not sl.bDropped and bSusp and not MPZ.Coop.bBusy and not (MPZ.bFrozen and MPZ.Link and MPZ.Link.bInHub) then
+    sl.tIdle = sl.tIdle or api.time.GetTotalTimeUnscaled()
+    if api.time.GetTotalTimeUnscaled() - sl.tIdle > 5 then
+      L("local tool: its preview was forgotten for 5 s (frozen " .. tostring(MPZ.bFrozen) .. ", hold " .. tostring(MPZ.Link and MPZ.Link.bHold) .. ", edits waiting " .. tostring(HD.tBat ~= nil) .. "): made now")
+      sl.tIdle, bSusp = nil, false
+      if sl.cl then sl.bRedo = true else sl.bDropped, tLoc = true, nil end
+    end
+  elseif sl then sl.tIdle = nil end
   if sl and not bSusp and not MPZ.bFrozen and sl.bCommit and sl.ptReal and not sl.bRedo then
     -- (placed by the player before its preview was made: done once it is made, and only if the game agrees, as release() does)
     if sl.wtPrev and not tUndoPrev.IsOperationComplete(sl.wtPrev) then return end
@@ -1372,6 +1444,31 @@ HD.ticketWatch = function()
     if sl.nTry > 600 then sl.bRedo = nil L("could not make the local preview") end
   end
 end
+-- A tool that asks for its preview and gets none, second after second: nothing can be put down any more, and a load does not help (a guest on
+-- 26/12/2026, after a load of more than a minute). What stands in front is written in the log; a preview nobody closed is taken away.
+HD.denied = function(bGiven)
+  local d = HD.tDenied
+  if bGiven then HD.tDenied = nil return end
+  if not d or MPZ.nTicks - d.nLast > 60 then HD.tDenied = { t = api.time.GetTotalTimeUnscaled(), n = 1, nLast = MPZ.nTicks } return end
+  d.n, d.nLast = d.n + 1, MPZ.nTicks
+  local n = api.time.GetTotalTimeUnscaled() - d.t
+  if d.n < 30 or n < 5 then return end
+  local o = MPZ.tOpen
+  if not d.bSaid then
+    d.bSaid = true
+    local function ask(f) local ok, r = pcall(f) return tostring(ok and r) end
+    L(string.format("a tool gets no preview for %.0f s: preview open %s, undo busy %s, known here %s, being taken away %s, made %s, load let go %s", n, ask(tUndoPrev.IsPreviewingChangeList), ask(api.undo.IsBusy),
+      tostring(o ~= nil), tostring(o and o.fnEnd ~= nil), ask(function() return o and (o.wt == nil or MPZ.tUndoNil.fnDone0(o.wt)) end), tostring(MPZ.bLetGo)))
+    if o and tUndoPrev.IsPreviewingChangeList() then
+      MPZ.tOpen = nil   -- (cancelled at once, made or not)
+      L("the preview left open is taken away -> " .. tostring(pcall(tUndoPrev.CancelPreview, o.pt)))
+    end
+  elseif n >= 12 and not d.bTold then
+    d.bTold = true
+    L("a tool still gets no preview: the player is told to restart the game")
+    if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Votre jeu ne permet plus de poser d'objet : fermez-le et revenez dans la partie.", "Your game no longer lets you place anything: close it and join again.", true) end
+  end
+end
 rawset(undo, "PreviewChangeList", function(cl, ...)
   if bRemote then return prevPreview(cl, ...) end
   if cl ~= nil and tLoc and not MPZ.bNoTicket and HD.gone(tLoc, true) then return HD.ticket(cl, tLoc) end
@@ -1398,6 +1495,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
   end
   HD.clLast = cl
   local wt, pt = prevPreview(cl, ...)
+  if cl ~= nil then HD.denied(pt ~= nil) end
   if pt ~= nil then
     tLoc = { cl = cl, ptReal = pt, ptTool = pt, wtPrev = wt }
     HD.asked(tLoc)
@@ -1461,12 +1559,30 @@ local function learn(pt)
   L("local tool: a preview opened before this session is now known")
   return tLoc
 end
+-- What this player tries to put down is refused: why, and what the mod holds at that moment, at most every five seconds (a guest on 26/12/2026
+-- could place nothing after a load, the piece could not be seen, and no log told whether the game or the mod said no).
+HD.sayRefused = function(tR, sl, pt)
+  if MPZ.nTicks - (HD.nRefSaid or -9999) < 300 then return end
+  HD.nRefSaid = MPZ.nTicks
+  local t = {}
+  for r, v in pairs(type(tR) == "table" and tR or {}) do if v then t[#t + 1] = tostring(r) end end
+  table.sort(t)
+  local K = MPZ.Link or {}
+  L("what this player places is refused: " .. (#t > 0 and table.concat(t, ",") or "no reason given") .. "; preview " .. (type(pt) == "table" and pt.bTicket and "still to come" or pt == nil and "none" or "made")
+    .. (sl and (sl.ptReal and "" or ", taken away") or ", not known here") .. "; open " .. tostring(tUndoPrev.IsPreviewingChangeList()) .. ", set aside " .. tostring(bSusp) .. ", action " .. tostring(MPZ.Coop.bBusy)
+    .. ", frozen " .. tostring(MPZ.bFrozen) .. ", hold " .. tostring(K.bHold) .. ", state " .. tostring(K.sState) .. ", handoff " .. tostring(K.sHandoff) .. ", let go " .. tostring(MPZ.bLetGo))
+end
 for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons", "IsOnlyTooExpensiveReason" }) do
   if tUndoPrev[k] then rawset(undo, k, function(pt, ...)
     if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Handing and MPZ.Link.Handing() then return false end
     if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() then return nil end
     local sl = not bRemote and tAlias[pt]
     if not sl and not bRemote and pt ~= nil and not (type(pt) == "table" and pt.bTicket) and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
+    if k == "GetCommitFailReasons" and not bRemote then
+      local tR = nil
+      if not sl then tR = tUndoPrev[k](pt, ...) elseif sl.ptReal and not sl.bRedo then tR = tUndoPrev[k](sl.ptReal, ...) end
+      HD.sayRefused(tR, sl, pt)
+    end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
     if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
@@ -1478,9 +1594,18 @@ rawset(undo, "IsPreviewingChangeList", function(...)
   return bSusp or tUndoPrev.IsPreviewingChangeList(...)
 end)
 -- called by a peer-action handler before it previews: takes the preview away from the local tool
+-- (HD.bBlocked: an action already waited in vain for a preview that never ends. The next ones do not wait again, 17 s each, with everything the
+-- others do piling up behind: this player's game is given the zoo again, which is the only way out.)
+HD.whoPreviews = function()
+  local o, m = MPZ.tOpen, nil
+  pcall(function() m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(require("Editors.Shared.BaseEditMode").GetModeHelperEntity()) end)
+  return "tool " .. tostring(m) .. (o and (o.fnEnd and ", taken away and not over" or ", known to nobody") or ", not made by a tool")
+    .. (o and o.wt ~= nil and not tUndoPrev.IsOperationComplete(o.wt) and ", still being made" or "")
+end
 local function acquire()
+  if not bSusp then HD.tSusp = MPZ.nTicks end
   bSusp = true
-  local nBusy, bBusy = 0, nil
+  local nBusy, bBusy, bPut = 0, nil, false
   repeat
     local sl = tLoc
     if sl and sl.ptReal then
@@ -1501,17 +1626,37 @@ local function acquire()
       if n >= 600 then L("local tool: its preview was not taken away after 600 frames, the peer action goes on") end
     end
     ::again::
+    if HD.bNewZoo then error("a new zoo comes, which holds this change", 0) end
     bBusy = tUndoPrev.IsPreviewingChangeList() or tLoc ~= nil and tLoc.ptReal ~= nil
     if bBusy then   -- (a preview nobody told this session about: learnt when its tool asks about it)
       -- a tool that never asks held everything the others did for as long as it stayed open: it is put down, then the action gives up
       nBusy = nBusy + 1
-      if nBusy == 300 then
+      local o = MPZ.tOpen
+      if nBusy >= 30 and o and not o.fnEnd and not (tLoc and tLoc.ptReal) and tUndoPrev.IsPreviewingChangeList() then
+        -- (the game's own list says which one it is: taken away, and the tool that may still hold it is told "nothing can be placed")
+        L("local tool: a preview nobody answers for is in the way, it is taken away")
+        MPZ.tDead[o.pt] = nil
+        local wt = HD.cancel(o.pt)
+        local n = 0
+        while wt and not tUndoPrev.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
+        nBusy = nBusy + n
+      end
+      if nBusy >= 300 and not bPut then
+        bPut = true
+        local bWas = bRemote
+        bRemote = false   -- (what the tool cancels now is this player's own preview, by the name it knows)
         local ok = pcall(function() require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
+        bRemote = bWas
         L("local tool: an unknown preview is in the way for 300 frames, the tool is put down -> " .. tostring(ok))
-      elseif nBusy >= 1200 then error("a preview of the open tool never ended", 0) end
+      elseif nBusy >= 1200 or nBusy > 2 and HD.bBlocked then
+        if not HD.bBlocked then L("BLOCKED: a preview never ended (" .. HD.whoPreviews() .. ")") end
+        HD.bBlocked = true
+        error("a preview of the open tool never ended (" .. HD.whoPreviews() .. ")", 0)
+      end
       coroutine.yield()
     end
   until not bBusy
+  HD.bBlocked = nil
 end
 HD.partGone = function(cl)   -- a part this change list moves or deletes that is not in the zoo any more
   local rec = tOwner[cl]
@@ -1598,6 +1743,22 @@ local function release()
   nTurn = nTurn + 1
   if tLoc and tLoc ~= sl and tLoc.bTicket and not tLoc.ptReal and not tLoc.bDropped and nTurn < 20 then goto again end
   bSusp = false
+end
+-- An action is over. When others wait behind it, the tool gets its preview back after them, or after a second: given back and taken away
+-- again for each edit of another player's brush, it cost more time than the edits, and the more there were the later this game got (a guest
+-- was a minute and a half behind on 26/12/2026). What this player has just placed does not wait: it is done now.
+HD.giveBack = function(bFailed)
+  local pt = HD.ptRemote
+  if bFailed and pt ~= nil and MPZ.tOpen and MPZ.tOpen.pt == pt then   -- (an action that failed half way: its own preview does not stay)
+    L("an action failed, its preview is taken away")
+    HD.ptRemote = nil
+    local wt, n = HD.cancel(pt), 0
+    while wt and not tUndoPrev.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
+  end
+  HD.ptRemote = nil
+  if not bSusp then return end
+  if MPZ.bNoLazy or tLoc and tLoc.bCommit or MPZ.nTicks - (HD.tSusp or 0) >= 60 then release() return end
+  tStats.nLazy = (tStats.nLazy or 0) + 1
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 -- k: the slot of the only player whose zoo differs, when it is known. That one gets the host's zoo again (a guest asks for it itself),
@@ -1845,10 +2006,13 @@ rawset(undo, "CommitPreview", function(pt, ...)
           elseif n == ed.FlattenTerrain_LockedNeverFlatten then sFlat = "0" end
         end)
         pcall(function() local p = rec.tBlueprint.obj:GetPosition() tBpSent = { x = p:GetX(), z = p:GetZ(), nLakes = lakeCount() } end)
+        local tBp = tBpSent
         out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat)
         local before, prevAfter = snapshot(), fnAfterCommit
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
+          -- (looked at now: a guest that is late answers after this player has changed the ground there again)
+          if tBp then pcall(function() tBp.sGround, tBp.nLakes = bpGround(tBp.x, tBp.z), lakeCount() - tBp.nLakes end) end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
           new = HD.atPlaces(new)
           for _, k in ipairs(peers()) do local q = bpq(tBpMineOf, k) q[#q + 1] = new matchBlueprints(k) end
@@ -1977,7 +2141,11 @@ local function setXform(obj, a, i, tCtx)
   local n = function(k) return tonumber(a[i + k]) end
   local vPos = Vector3:new(n(0), n(1), n(2))
   local q = Quaternion.FromFU(Vector3:new(n(3), n(4), n(5)), Vector3:new(n(6), n(7), n(8)))
-  obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {})
+  if HD.bSurface then   -- (see HD.onGround)
+    obj:SetTransformForSurfacePlacement(vPos, Vector3:new(n(6), n(7), n(8)), q, true, tCtx or {})
+    local v = obj:GetPosition()
+    if math.abs(v:GetX() - n(0)) + math.abs(v:GetY() - n(1)) + math.abs(v:GetZ() - n(2)) > 0.5 then error("put on the ground, it stands elsewhere", 0) end
+  else obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {}) end
   local s = n(9)
   if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
   return vPos
@@ -2000,6 +2168,38 @@ local function postOps(clh)
     else L("what the game adds after a placement: no preview") end
   end
 end
+-- the reasons the game gives, as it names them
+HD.whyNot = function(pt)
+  local r = {}
+  pcall(function()
+    local tName = {}
+    for _, o in ipairs({ api.undo, (getmetatable(api.undo) or {}).__index }) do
+      if type(o) == "table" then for k, v in pairs(o) do if type(v) == "number" and type(k) == "string" then tName[v] = k end end end
+    end
+    local function add(x, n)
+      if type(x) == "table" and n < 3 then for k, v in pairs(x) do if type(k) == "string" then r[#r + 1] = k .. "=" end add(v, n + 1) end
+      else r[#r + 1] = tostring(x) .. (tName[x] and "(" .. tName[x] .. ")" or "") end
+    end
+    add(api.undo.GetCommitFailReasons(pt), 0)
+  end)
+  return #r > 0 and table.concat(r, " "):sub(1, 300) or "no reason given"
+end
+-- Some parts only go on the ground (the entrance of a burrow): the game has a tool of their own for them, which sets them down with another
+-- call (SubModeOnTerrainPlacement). Put where they stand like any other part, the host's game refused them four times out of four, and the
+-- player who had placed them loaded the zoo again (a log of 26/12/2026). What is refused is tried once more as that tool does it.
+HD.onGround = function(f)
+  return function(a)
+    HD.bSurface = false   -- (left by an action that was given up)
+    local r = f(a)
+    if not tostring(r):find("^REFUSED|") or tostring(r):find("missing", 1, true) or tostring(r):find("unknown", 1, true) or tostring(r):find("nothing", 1, true) then return r end
+    HD.bSurface = true
+    local ok, r2 = pcall(f, a)
+    HD.bSurface = false
+    L("set down as the tool for the ground does it -> " .. tostring(r2):sub(1, 80))
+    if ok and tostring(r2):find("^OK|") then return r2 end
+    return r
+  end
+end
 local function commit(clh, vPos)
   if vPos then clh:SetCashPos(vPos) end
   acquire()
@@ -2007,9 +2207,12 @@ local function commit(clh, vPos)
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  -- (as every tool of the game before it asks: SubModeBase.WaitForPlacementPartEntities)
+  pcall(function() local P, n = api.world.GetWorldAPIs().scenery_puppets, 0 while P:HasPartsRequiringUpdate() and n < 300 do coroutine.yield() n = n + 1 end end)
   local b, nWait = api.undo.CanCommitPreview(pt), 0
   while b == nil and nWait < 300 do coroutine.yield() nWait = nWait + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
+    L("the game does not allow it: " .. HD.whyNot(pt))
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false
@@ -2037,7 +2240,7 @@ local function partGround(obj, a)
 end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
-HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, DRIFT = true, SPEED = true, TOUR = true }
+HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, DRIFT = true, SPEED = true, TOUR = true }
 local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local NP = setmetatable({ send = function(s)
   if tAct[s:match("^[^|]*")] then
@@ -2135,6 +2338,7 @@ H.MOVE = function(a)
   if a[14] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[13], a[14]) end
   return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
 end
+for _, c in ipairs({ "PLACE", "PARTS", "MOVE" }) do H[c] = HD.onGround(H[c]) end
 -- DELETE|id,id,...
 H.DELETE = function(a)
   local t, ids, tKept, sGone = {}, {}, {}, nil
@@ -2554,7 +2758,7 @@ local function volSample(sPts)
     local v = HD.pt(sP)
     for i = -3, 3 do for j = -3, 3 do
       local x, z = v:GetX() + i * 0.9 + 0.07, v:GetZ() + j * 0.9 + 0.07
-      local c = {}
+      local c = { x = x, z = z }
       local okR, nD, nV = pcall(tVolPrev.Raycast, vol, Vector3:new(x, v:GetY() + 6, z), Vector3:new(0, -1, 0))
       if okR and nD and nV then
         local okN, sN = pcall(function() return tostring(vol:GetVolumeOutlineRenderName(nV)) end)
@@ -2623,8 +2827,10 @@ HD.printLater = function(sPts)
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       -- (a commit asked while an action of another player was being applied is really made when that action ends)
       local n = 0
-      while (MPZ.Coop.bBusy or api.undo.IsBusy() or MPZ.bFrozen) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
+      while (MPZ.Coop.bBusy or api.undo.IsBusy() or MPZ.bFrozen or tUndoPrev.IsPreviewingChangeList()) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
       for _ = 1, 4 do if api.task.YieldFrame() or bStop then return end end
+      -- (a path in hand is seen by the rays as if it were laid: the others would be told of a path that is not there)
+      if not MPZ.bFrozen and tUndoPrev.IsPreviewingChangeList() then L("paths not described, a tool is previewing: looked at later") if HD.touched then HD.touched("PATH|" .. sPts) end return end
       -- (in the planet hub the zoo is in the background, and the ground that would be read is the hub's)
       if MPZ.bFrozen then uncovered("a path changed just before this player left for the hub") return end
       local okV, sV = pcall(HD.volPrint, sPts)
@@ -2739,7 +2945,7 @@ H.HPRINT = function(a)
   acquire() wait(idle0)
   for _ = 1, 4 do coroutine.yield() end
   local tNames = {} for s in sNames:gmatch("[^,]+") do tNames[#tNames + 1] = s end
-  local mine, i, nBad, nAll = volSample(a[2]), 0, 0, 0
+  local mine, i, nBad, nAll, sEx, nSmall = volSample(a[2]), 0, 0, 0, nil, 0
   for sItem in sItems:gmatch("%S+") do
     i = i + 1
     local m = mine[i] or {}
@@ -2749,13 +2955,19 @@ H.HPRINT = function(a)
     local bBad
     if sP == "." then bBad = m.y ~= nil
     else bBad = not m.y or not sY or math.abs(m.y - (tonumber(sY) or 1e9)) > 0.15 or (m.s:gsub("[|#, @]", "_")) ~= tNames[tonumber(sNo)] end
-    if not bBad and sG ~= "" and m.g and math.abs(m.g - (tonumber(sG) or 1e9)) > 0.25 then bBad = true end
-    if bBad then nBad = nBad + 1 end
+    -- The ground: only a hole or a hill is worth loading a zoo. A blueprint that levels the ground under it left it a little higher or lower at
+    -- 17 points of 392, and that player loaded the whole zoo for it while nobody was building (a log of 26/12/2026).
+    local nG = sG ~= "" and m.g and math.abs(m.g - (tonumber(sG) or 1e9)) or 0
+    if not bBad and nG > 0.25 then if nG > 1.5 then bBad = true else nSmall = nSmall + 1 end end
+    if bBad or nG > 0.25 then
+      if bBad then nBad = nBad + 1 end
+      if nBad + nSmall <= 4 and m.x then sEx = (sEx or "") .. string.format(" [%.1f %.1f: %s there, %s here]", m.x, m.z, sItem, (m.y and string.format("%.2f", m.y) or ".") .. (m.g and string.format("@%.2f", m.g) or "")) end
+    end
   end
   if i ~= #mine then return "REFUSED|HPRINT|" .. i .. " points there, " .. #mine .. " here" end
   -- (a ray that falls on the very edge of a path may hit in one game and miss in the other)
-  if nBad > math.max(2, nAll // 25) then return "REFUSED|HPRINT|" .. nBad .. " of " .. nAll .. " points differ" end
-  return "OK|HPRINT|" .. nBad .. " of " .. nAll
+  if nBad > math.max(2, nAll // 25) then return "REFUSED|HPRINT|" .. nBad .. " of " .. nAll .. " points differ" .. (sEx or "") end
+  return "OK|HPRINT|" .. nBad .. " of " .. nAll .. (nSmall > math.max(2, nAll // 25) and ", ground a little different at " .. nSmall .. (sEx or "") or "")
 end
 end
 -- TERRAIN|collisionflags|function|args
@@ -3867,6 +4079,59 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   -- waiting at the reading before it, and no action of several frames ran since. One that waited still brings the money and
   -- the weather, and puts the simulation back to its ordinary speed until a clock read in time says more (simsync.lua).
   local bFresh = false
+  -- A guest is told that a new zoo comes while the changes of the others still wait to be made here. Each of them could wait 17 s for a
+  -- preview that never ends: the zoo was looked at three and a half minutes later, and this player went on in a zoo nobody shared any
+  -- more (a log of 26/12/2026). What comes is read while an action runs: a new zoo holds all those changes, so they are dropped, the
+  -- action that waits gives up, and the zoo is loaded at once. What the link says (chat, list of players) is kept.
+  HD.bNewZoo = nil
+  HD.lookAhead = function(co)
+    local K = MPZ.Link
+    if HD.bNewZoo and #(K.tAhead or {}) == 0 then HD.bNewZoo = nil end   -- (the connection was lost before it was looked at)
+    local bEarly = HD.bSettling or HD.bPace   -- (the chat and the list of players do not wait)
+    if not co and not bEarly or HD.bNewZoo or not bLink or K.sRole ~= "guest" and not bEarly or K.bHold or K.sState ~= "idle" then return end
+    K.tAhead = K.tAhead or {}
+    for _ = 1, 200 do
+      local n = N.poll()
+      K.Seen(n)
+      if n < 0 then return end
+      local s, k = readFrame(n), N.from()
+      if s:sub(1, 13) == "RESYNC|BEGIN|" then
+        local t, nWas = {}, #K.tAhead
+        for _, e in ipairs(K.tAhead) do if tLinkCmd[e.s:match("^[^|]*")] then t[#t + 1] = e end end
+        t[#t + 1] = { s = s, k = k }
+        K.tAhead, HD.bNewZoo = t, true
+        for i = #tInject, 1, -1 do tInject[i] = nil end
+        L("a new zoo is announced: " .. (nWas + 1 - #t) .. " change(s) that waited are dropped, they are in that zoo")
+        return   -- (what follows is the zoo itself: read once this one is looked at)
+      end
+      local c = s:match("^[^|]*")
+      if HD.bSettling and (c == "ANIM" or c == "APOS") then   -- (out of date by then)
+      elseif bEarly and (HD.tAtOnce[c] or c == "HANDOFF" and K.sRole == "guest") then
+        local ok, err = pcall(K.OnFrame, s, k)
+        if not ok then L("link frame error " .. tostring(err)) end
+        if bStop or MPZ.nPumpGen ~= nPumpGen then return end
+      else K.tAhead[#K.tAhead + 1] = { s = s, k = k } end
+    end
+  end
+  -- A player comes back from the hub, or its session has just started: ten minutes of the others' building reached such a game at once, in
+  -- the very second it was getting going again, with the animals it brought in hand. It stopped at the first of them (26/12/2026). Nothing is
+  -- done to the zoo for three seconds, nor while the game asks where the new animals go (a minute and a half at most); then what waited is
+  -- done one action at a time, with a rest between two.
+  HD.tAtOnce = { HELLO = true, BYE = true, KA = true, LOBBY = true, CHAT = true, REPORT = true }
+  HD.tSettle, HD.bSettling, HD.bPace, HD.nPaceAt = api.time.GetTotalTimeUnscaled(), nil, nil, 0
+  HD.tBorn = HD.tSettle
+  HD.settle = function()
+    local K = MPZ.Link
+    if bLink and K.tBackAt then HD.tSettle, K.tBackAt = K.tBackAt, nil end
+    if not HD.tSettle or not bLink or MPZ.bNoSettle then return false end
+    local n = api.time.GetTotalTimeUnscaled() - HD.tSettle
+    if not HD.bNewZoo and (n < 3 or n < 90 and K.Placing and K.Placing()) then return true end
+    HD.tSettle, HD.tBorn = nil, api.time.GetTotalTimeUnscaled()
+    local nWait = #tInject + #(K.tAhead or {})
+    HD.bPace = nWait > 0
+    if nWait > 0 then L("settled after " .. string.format("%.1f", n) .. " s: " .. nWait .. " frame(s) that waited are done one at a time") end
+    return false
+  end
   local sHeld, kHeld, coBat   -- what came behind edits that waited; those edits, while their change is being made
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
@@ -3879,9 +4144,13 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
     if MPZ.nTicks % 60 == 0 then lateFlush() end
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
+    HD.bSettling = not co and HD.settle()
+    HD.lookAhead(co)
+    if bStop or MPZ.nPumpGen ~= nPumpGen then break end
     -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
     -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
-    for _ = 1, 60 do
+    for _ = 1, HD.bSettling and 0 or 60 do
+      if HD.bPace and not co and MPZ.nTicks - HD.nPaceAt < 8 then break end
       local bGot = co ~= nil
       local bHoldNow = bLink and (MPZ.Link.bHold or MPZ.Link.bQuiet)   -- (bQuiet: the zoo is about to be saved)
       if not co and (HD.tBat or not bHoldNow) then
@@ -3891,9 +4160,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         else s = table.remove(tInject, 1) end
         if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
         if not s and not bHoldNow then
-          local n = N.poll()
-          if bLink then MPZ.Link.Seen(n) end
-          if n >= 0 then s = readFrame(n) k = N.from() end
+          local e, n = bLink and MPZ.Link.tAhead and table.remove(MPZ.Link.tAhead, 1), nil
+          if e then s, k, n = e.s, e.k, #e.s
+            if s:sub(1, 13) == "RESYNC|BEGIN|" then HD.tBat = nil end   -- (edits that waited: they are in the zoo that comes)
+          else
+            n = N.poll()
+            if bLink then MPZ.Link.Seen(n) end
+            if n >= 0 then s = readFrame(n) k = N.from() end
+          end
           if s and s:sub(1, 5) == "ANIM|" and not tLinkCmd.ANIM then sAnim, kAnim = s, k s = false   -- applied once nothing else waits
           elseif s and s:sub(1, 4) == "SIM|" and not bFresh and not MPZ.bSimInOrder and MPZ.SimSync then   -- (bSimInOrder: tests only, as before)
             MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1
@@ -3901,7 +4175,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if n < 0 then bFresh = true end
         end
         bGot = s ~= nil
-        if HD.tBat and s ~= false and not HD.batGoes(HD.tBat, s, k) then
+        -- (a stroke that goes on: its first edit is made at once, the next ones gather for eight frames. Each made by itself, thirteen changes of the
+        -- ground a second, for half a minute, came before a host's graphics driver failed, 26/12/2026)
+        local bGather = HD.tBat and s == nil and not bHoldNow and MPZ.nTicks - (HD.nTerAt or -99) < 8 and #HD.tBat.tA < HD.nBatMax
+        if HD.tBat and s ~= false and not bGather and not HD.batGoes(HD.tBat, s, k) then
           -- the edits that wait are made now, in one change; what came after them is looked at once they are
           local ba = HD.tBat
           HD.tBat = nil
@@ -3909,6 +4186,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if type(s) == "string" and s:sub(1, 4) == "SIM|" and not MPZ.bSimInOrder and MPZ.SimSync then MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1 end   -- (read after that change: no longer fresh)
           s, bGot = nil, true
           coFrom, coA, coBat = ba.k, ba.tA[1], ba
+          HD.nTerAt = MPZ.nTicks
           MPZ.Coop.bBusy = true
           HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
           co = coroutine.create(function()
@@ -3922,7 +4200,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               return r
             end)
             if ok and tostring(r):sub(1, 3) == "OK|" then for _ = 1, #ba.tA do HD.step("?") end end   -- (the player who made them counts one for each)
-            release() if not ok then error(r, 0) end return r end)
+            HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
         end
         if s and tLinkCmd[s:match("^[^|]*")] then
           if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
@@ -3930,7 +4208,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         end
         if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
-          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 6) ~= "NAMES|" and s ~= "OK|NAMES" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
@@ -3943,10 +4221,11 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
                 for _ = 1, 30 do if api.task.YieldFrame() or bStop then return end end
-                local okS, bSame, sWhy = pcall(bpSame, bpGround(sent.x, sent.z), sTheirs or "")
-                local nMine = lakeCount() - sent.nLakes
+                local okS, bSame, sWhy = pcall(bpSame, sent.sGround or bpGround(sent.x, sent.z), sTheirs or "")
+                local nMine = sent.sGround and sent.nLakes or lakeCount() - sent.nLakes
                 L("blueprint compared with the other game: ground " .. tostring(okS and bSame) .. " (" .. tostring(sWhy) .. "), lakes " .. nMine .. " here, " .. tostring(sLakes) .. " there")
-                if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game", not MPZ.sCoopPeer and k or nil) end
+                -- (the ground alone: the two were not looked at in the same instant. That place is compared again when nobody builds, driftsync.lua)
+                if tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game", not MPZ.sCoopPeer and k or nil) end
               end)
             end
             if a[1] == "OK" and a[2] == "MOVE" and a[4] == "SAME" and HD.tEcho[k] then local e = HD.tEcho[k] e.c = e.c - 1 if e.c == 0 then HD.tEcho[k] = nil end end   -- (its steps are the same as here)
@@ -3962,6 +4241,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "FENCEOP" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k) end
             -- (an answer about the zoo that player had before it loaded this one, still on its way: its numbers mean nothing any more. Nothing
             -- that names a part is sent before the numbers are known, so no other answer comes before.)
+            -- Something this guest placed and the host's game does not take, whatever was tried: it is taken away here too. It stood in this zoo
+            -- only, and the whole zoo was loaded again a little later to get rid of it.
+            if MPZ.sCoopPeer and a[1] == "REFUSED" and a[2] == "PLACE" and tonumber(a[3]) and exists(tonumber(a[3])) then
+              local id = tonumber(a[3])
+              L("refused by the host: taken away here too: " .. id)
+              tInject[#tInject + 1] = "DELETE|" .. id .. "~" .. tostring(placementAPI:GetPartResourceName(id))
+              if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse l'objet que vous venez de poser : il est retiré.", "The host's game does not accept the object you just placed there: it is taken away.", true) end
+            end
             if not tMapped[k] then
             elseif a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then HD.told(k, tonumber(a[3]), tonumber(a[4])) end
@@ -3991,6 +4278,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           elseif h then
             tStats.nRecv = tStats.nRecv + 1
             coFrom, coA, coBat = k, a, nil
+            if a[1] == "MOVE" or a[1] == "PARTS" then HD.bMovedSince = true end
             a.bBat = true
             HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
             MPZ.Coop.bBusy = true
@@ -3998,18 +4286,16 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- frames, then use it, and this player could have deleted it meanwhile.
             co = coroutine.create(function()
               local sStep
+              -- (every message of a session's first seconds is named before it is done: three games of a guest stopped there on 26/12/2026, and
+              -- no log could tell at which one)
+              if HD.tBorn and api.time.GetTotalTimeUnscaled() - HD.tBorn < 20 then L("begins " .. tostring(a[1]) .. " " .. tostring(a[2]):sub(1, 40)) end
               local ok, r = pcall(function()
                 if HD.tBuild[a[1]] then if a[1] ~= "TERRAIN" then acquire() end sStep = HD.stepName(table.concat(a, "|")) end
                 local r = h(a)
-                if HD.tBuild[a[1]] and tostring(r):sub(1, 8) == "REFUSED|" and not tostring(r):find("missing", 1, true) and HD.lend() then   -- (what is missing is no matter of money)
-                  local okR, r2 = pcall(h, a)
-                  HD.payBack()
-                  if okR then L("refused (" .. tostring(r):sub(1, 60) .. "), tried again with the money it takes -> " .. tostring(r2):sub(1, 60)) r = r2 end
-                end
-                return r
+                return HD.again(h, a, r)
               end)
               if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
-              release() if not ok then error(r, 0) end return r end)
+              HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
           else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
         end
       end
@@ -4018,7 +4304,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         -- given up after 40 s (nothing legitimate takes that long), its preview is taken away, and the zoo is synchronised again.
         HD.nCoFrames = HD.nCoFrames + 1
         if MPZ.bFrozen then HD.tCo = api.time.GetTotalTimeUnscaled() end
-        local bStuck = HD.nCoFrames > 300 and api.time.GetTotalTimeUnscaled() - HD.tCo > (MPZ.nStuckAfter or 40)
+        local bStuck = HD.nCoFrames > 300 and api.time.GetTotalTimeUnscaled() - HD.tCo > (HD.bNewZoo and 5 or MPZ.nStuckAfter or 40)
         if bStuck then
           L("STUCK: " .. table.concat(coA, "|"):sub(1, 200) .. " (from " .. coFrom .. ") given up after " .. HD.nCoFrames .. " frames")
           local pt = HD.ptRemote
@@ -4037,36 +4323,49 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         if not ok then res = "ERROR|" .. tostring(coA and coA[1]) .. "|" .. tostring(res) end
         if not ok or coroutine.status(co) == "dead" then
           co = nil
+          HD.nPaceAt = coA and (HD.tBuild[coA[1]] or coA[1] == "UNDO" or coA[1] == "REDO") and MPZ.nTicks or HD.nPaceAt
+          local tAgain
+          -- What this player moved while that action was being applied was told to the others before it, and is done here after it: when both
+          -- moved the same part, the others are told again, or it stood elsewhere in their zoos.
+          if HD.tAgain and HD.bMovedSince and MPZ.Link and MPZ.Link.sRole == "host" then tAgain = HD.tAgain end
+          HD.tAgain = nil
+          if not bSusp then HD.bMovedSince = nil end
           MPZ.Coop.bBusy = HD.tBat ~= nil   -- (edits that wait are not in the ground yet: no save now)
           if HD.bGivingUp then
             HD.bGivingUp = nil
             -- a guest asks for the host's zoo; the host, whose zoo is everybody's, sends it to the one whose action it could not do
-            uncovered("an action this game never finished: " .. tostring(coA and coA[1]), coFrom)
+            if not HD.bNewZoo then uncovered("an action this game never finished: " .. tostring(coA and coA[1]), coFrom) end
           end
-          if res == "HOLD" then   -- (answered once the change is made)
+          if HD.bNewZoo then   -- (not answered: the host forgets what it asked of this zoo, and a refusal would have it sent once more)
+            coBat, sHeld = nil, sHeld and tLinkCmd[sHeld:match("^[^|]*")] and sHeld or nil
+            L("dropped for the new zoo: " .. tostring(res):sub(1, 120))
+          elseif res == "HOLD" then   -- (answered once the change is made)
           elseif coBat then
             local ba = coBat
             coBat = nil
-            L("reply " .. tostring(res) .. " (" .. #ba.tA .. " edits in one change)")
+            if not ba.bRel or not ok then L("reply " .. tostring(res) .. " (" .. #ba.tA .. " edits in one change)") end
             for _, x in ipairs(ba.tA) do
               N.send_to(ba.k, tostring(res))
               local okF, errF = pcall(forward, x, res, ba.k)
               if not okF then L("forward error " .. tostring(errF)) end
             end
           else
-          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
+          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|NAMES" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
           N.send_to(coFrom, tostring(res))
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
-          -- What this player moved while that action was being applied was told to the others before it, and is done here after it: when both
-          -- moved the same part, the others are told again, or it stood elsewhere in their zoos.
-          if HD.tAgain and MPZ.Link and MPZ.Link.sRole == "host" and (coA[1] == "MOVE" or coA[1] == "PARTS") then
-            for _, s in ipairs(HD.tAgain) do if s:sub(1, 5) == "MOVE|" then out(s) end end
           end
-          HD.tAgain = nil
-          end
+          if tAgain then for _, s in ipairs(tAgain) do if s:sub(1, 5) == "MOVE|" then out(s) end end end
         end
       end
+      if not co and not bGot and not HD.tBat and bSusp then   -- (nothing waits any more: the open tool gets its preview back)
+        coFrom, coA, coBat = coFrom or 1, { "TOOL" }, { k = coFrom or 1, tA = {}, bRel = true }
+        HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
+        MPZ.Coop.bBusy = true
+        co = coroutine.create(release)
+        break
+      end
+      if not co and not bGot and not bHoldNow then HD.bPace = nil end
       if not co and not bGot and not bHoldNow and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
       if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end

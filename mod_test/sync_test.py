@@ -44,7 +44,7 @@ HUD = hud
 local function copy() local r = {} for k, t in pairs(PARK) do r[k] = {} for a, b in pairs(t) do r[k][a] = b end end return r end
 local LSM = { HasPendingParkLoad = function() return LOADING ~= nil end, GetLastLoadFailed = function() return LOADFAIL == true end,
   SaveParkToFile = function() SAVES = SAVES + 1 local c = copy() for _ = 1, 5 do coroutine.yield() end DISK = c return true end,
-  RequestLoadParkFromFile = function() if PENDING > 0 then PENDING = PENDING - 1 return false, "RequestPending" end LOADS = LOADS + 1 LOADING = 60 return true end }
+  RequestLoadParkFromFile = function() if PENDING > 0 then PENDING = PENDING - 1 return false, "RequestPending" end LOADS = LOADS + 1 LOADING = 60 if MODE ~= "Select" or PREVIEW then BADLOAD = (BADLOAD or 0) + 1 LOADING = 1e9 end return true end }
 local env = { RequireInterface = function(_, s) if s == "Interfaces.IParkLoadSaveManager" then return LSM end if s == "Interfaces.IScenarioManager" then return { GetGameMode = function() return "Sandbox" end } end return any() end }
 local tCo = {}
 api = any()
@@ -85,7 +85,7 @@ end
 function frame(dt)
   NOW = NOW + dt MPZ.nTicks = MPZ.nTicks + 1 MPZ.tTickSrc.task = MPZ.tTickSrc.task + 1
   if FILELEFT and FILELEFT > 0 then FILELEFT = FILELEFT - 1 if FILELEFT == 0 then FILEOUT = FILEMASK end end
-  if LOADING then LOADING = LOADING - 1 if LOADING <= 0 then LOADING = nil PARK = LOADPARK() end end
+  if LOADING then LOADING = LOADING - 1 if HUNG and MPZ.bLetGo then HUNG, LOADING = nil, 30 end if LOADING <= 0 then LOADING = nil PARK = LOADPARK() end end
   if KILL then KILL = nil tCo = {} end
   for i = #tCo, 1, -1 do local ok, e = coroutine.resume(tCo[i]) if not ok then error(e) end if coroutine.status(tCo[i]) == "dead" then table.remove(tCo, i) end end
   MPZ.Link.Tick()
@@ -188,6 +188,35 @@ G[2].execute('LOADING = 400 EV[1] = -1'); G[0].execute('EV[#EV + 1] = -2'); fram
 G[2].execute('EV[#EV + 1] = 1'); G[0].execute('EV[#EV + 1] = 2'); frames(60)
 check('back in the middle of a load: not told to begin another one', G[2].eval('MPZ.Link.sState') == 'loading' and host('MPZ.Link.Status(2)') == 'l' and host('MPZ.Link.sState') == 'idle', (state(), host('MPZ.Link.Status(2)')))
 frames(1200); check('... it gets the zoo of now afterwards', loads()[1] == n + 2 and state() == [IDLE] * 3, (n, loads(), state()))
+# the player takes an object in hand again while the zoo arrives, again and again
+n = loads()[0]; G[1].execute('MPZ.Link.Resync()'); i = 0
+while loads()[0] == n and i < 900:
+    if i % 9 == 0 and G[1].eval('MPZ.Link.sState') == 'receiving' and i < 400: G[1].execute('MODE = "Scenery" PREVIEW = true')
+    frames(1); i += 1
+frames(600); check('an object taken in hand while the zoo arrives: put down, the load begins without it and ends', loads()[0] == n + 1 and G[1].eval('BADLOAD') is None and G[1].eval('MPZ.Link.sState') == 'idle', (n, loads(), G[1].eval('BADLOAD'), state()))
+# a load that hangs in the old zoo, whatever the reason: the tool is let go, and the game goes on
+n = loads()[0]; G[1].execute('MPZ.Link.Resync()'); i = 0
+while loads()[0] == n and i < 900: frames(1); i += 1
+G[1].execute('LOADING = 1e9 HUNG = true'); i = 0
+while G[1].eval('MPZ.Link.sState') != 'idle' and i < 8000: frames(1); i += 1
+frames(60); check('a load that hangs: let go after a while, and it ends', loads()[0] == n + 1 and G[1].eval('MPZ.Link.sState') == 'idle' and G[1].eval('MPZ.bLetGo') is None and G[1].eval('MPZ.bSession') is True, (i, state(), G[1].eval('MPZ.bLetGo')))
+G[1].execute('MPZ.Link.Resync()'); n = loads()[0]; i = 0
+while loads()[0] == n and i < 900: frames(1); i += 1
+G[1].execute('LOADING = 1e9'); frames(int(110 / (host('1') and 1) * 30)); check('one that never comes back: named to everybody', any('for a long time' in x for x in host('MPZ.Lobby.SAID').values()), list(host('MPZ.Lobby.SAID').values())[-3:])
+G[1].execute('LOADING = 5'); frames(400)
+# everybody gets the zoo (animals brought by the host, a resynchronisation asked for): nobody is paused, what the host does meanwhile comes too
+a, p, d = loads(), 0, [G[i].eval('DONE') or '' for i in (1, 2)]
+G[0].execute('MPZ.Link.bWantSync = true')
+for i in range(900):
+    frames(1); p += host('HUD.bPaused') is True
+    if i == 80: G[0].execute('MPZ.Coop.N.send("DO|late")')
+check('everybody loads the zoo: the game is never paused', p == 0 and loads() == [a[0] + 1, a[1] + 1] and state() == [IDLE] * 3, (p, a, loads(), state()))
+check('... and what the host does meanwhile is done there too, once', [(G[i].eval('DONE') or '').count('late') - d[i - 1].count('late') for i in (1, 2)] == [1, 1], [G[i].eval('DONE') for i in (1, 2)])
+# what a guest does until the very moment it stops for a new zoo is in that zoo: nothing it did is refused, or lost
+G[0].execute('MPZ.Link.bWantSync = true'); G[1].execute('DID = 0'); w0 = len(WIRE); d0 = host('DONE') or ''
+for i in range(200): G[1].execute('if MPZ.bSession and MPZ.Link.sState == "idle" then DID = DID + 1 MPZ.Coop.N.send("DO|last" .. DID) end'); frames(1)
+frames(700); got = (host('DONE') or '')[len(d0):]; did = G[1].eval('DID')
+check('a guest that builds until it stops for a new zoo: all of it is done in the host\'s', did > 0 and all('last%d;' % i in got for i in range(1, did + 1)) and not any('synchronising' in x[2] for x in WIRE[w0:]) and state() == [IDLE] * 3, (did, got[-200:], [x for x in WIRE[w0:] if 'synchronising' in x[2]][:3], state()))
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

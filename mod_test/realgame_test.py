@@ -45,7 +45,7 @@ class Guest(threading.Thread):
     def __init__(self, name, uid, load=8):
         super().__init__(daemon=True); self.name_, self.uid, self.load = name, uid, load
         self.got, self.parts, self.zoos, self.busy, self.up, self.players, self.answers, self.next, self.list = [], 0, 0, 0, False, "", {}, 900000, ""
-        self.stop = False; self.connect()
+        self.stop = False; self.data = b""; self.connect()
     def connect(self):
         self.s = socket.create_connection(("127.0.0.1", 47800), timeout=10); self.s.settimeout(0.05); self.buf = b""; self.lock = threading.Lock(); self.up = True
         size = os.path.getsize(os.path.join(GAME, "PlanetZoo2.exe"))
@@ -74,7 +74,7 @@ class Guest(threading.Thread):
                     n = struct.unpack("<I", self.buf[:4])[0]
                     if len(self.buf) < 4 + n: break
                     f, self.buf = self.buf[4:4 + n], self.buf[4 + n:]
-                    if f[:1] == b"\1": self.parts += len(f) - 1
+                    if f[:1] == b"\1": self.parts += len(f) - 1; self.data += f[1:]
                     else: self.on(f.decode("utf8", "replace"))
             except OSError as e:
                 if self.up and not self.stop: say(self.name_, "LOST THE CONNECTION:", e)
@@ -85,11 +85,16 @@ class Guest(threading.Thread):
         LOG.write("%6.1f %s << %s\n" % (time.time() - T0, self.name_, f[:300])); LOG.flush()
         self.got.append(f)
         if f.startswith("LOBBY|PLAYERS"): self.players = f
-        elif f.startswith("RESYNC|BEGIN"): self.parts = 0
+        elif f.startswith("RESYNC|BEGIN"): self.parts = 0; self.data = b""
         elif f.startswith("FILE|END"): self.zoos += 1; self.busy = time.time() + self.load; say(self.name_, "received the zoo:", self.parts, "bytes;", f)
         elif f.startswith("IDS|LIST"): self.list = f[9:]; self.send("IDS|SAME")
         elif c == "PLACE": self.next += 1; self.send("OK|PLACE|%s|%d" % (a[1], self.next))
         elif c == "REFUSED" or c == "ERROR" or c == "BYE": say(self.name_, "<<", f[:200])
+    def give(self, zoo):
+        """hands a zoo over to the host, as a player's game does after HANDOFF|GO"""
+        self.raw(b"FILE|BEGIN|%d" % len(zoo))
+        for i in range(0, len(zoo), 60000): self.raw(b"\1" + zoo[i:i + 60000])
+        self.raw(b"FILE|END|%d|%d" % (len(zoo), len(zoo)))
     def have(self, start): return [x for x in self.got if x.startswith(start)]
 def until(fn, sec, step=0.5):
     t = time.time()

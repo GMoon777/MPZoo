@@ -2,8 +2,8 @@
 
 ## Unreleased - three players and more
 
-- **Only the player who needs the zoo loads it**: joining, coming back after a crash, a refused undo, fence, path or lake. The others wait paused and
-  keep their zoo; what they do during the save is done right after it.
+- **Only the player who needs the zoo loads it**: joining, coming back after a crash, a refused undo, fence, path or lake. The others keep playing in
+  their zoo; what they do during the save is done right after it.
 - **A player who comes back while still loading** is recognised, and gets the current zoo once that load is over instead of a second one in the middle.
 - **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
 - **Undo says which step it takes back.** When another player's action came in between, it took away something else in the other games.
@@ -19,6 +19,20 @@
 - **An action the game never finishes** is given up after 40 s, a load refused because another is pending is asked again, and a session that
   stopped working starts again.
 - **Exit to desktop** no longer stays on a black screen: the mod says goodbye, closes its connection and ends its own task.
+- **Building with a tool open while others build**: a preview nobody holds is taken away, an open tool gets its preview back once a second at most,
+  and what a player holds in hand is no longer compared as if it were laid. These were behind most loads of a first evening with three players.
+- **A load that never ends**: tools stay closed until the zoo is loaded, and a tool that waits for a preview nobody answers for is let go after 40 s.
+- **Nobody is paused while another player loads the zoo**, also with two players. What a guest did just before its load is kept.
+- **Animals from the hub are no longer lost**: a zoo is shared once every animal is out of its crate, one player at a time sends animals, a guest's zoo never
+  replaces the host's if it lacks one of its animals, and the host's zoo is copied to the disk first (`before_1` to `before_3.bin`).
+- **Back from the hub**: the session waits for the player to be in the zoo again. It used to start on the empty world behind the hub, and the game stopped.
+- **Who joins gets the zoo at once**, even while somebody's animals are on their way.
+- **Habitats have one name for everybody** (the host's), so animals go to the habitat that was chosen. **Pinned species** are compared and put right.
+- **Another player's brush strokes** are gathered into fewer changes of the ground.
+- **What the host's game refuses is tried once more** (parts that only go on the ground, collision checks off for that one action); if it is still refused, that object
+  is taken away from the guest's game instead of the whole zoo loaded again. *In progress: the entrance of a burrow is not checked in the game yet.*
+- **The version of the mod** is shown in the Multiplayer window, and a refused join names both versions.
+- **In progress**: with several players a guest's game sometimes stops right after a load of the zoo during play. The cause is still being looked for.
 - The test console answers this PC only, unless `MPZOO_CONSOLE_LAN` is set (needs a new `mpzoo.dll`).
 - **Known problem**: a rare crash of the game while an existing fence is changed by a script thousands of times. It also happens with the mod's session off.
 

@@ -31,11 +31,42 @@ local function state()
   local nAn = 0
   for _, h in ipairs(W.habitat:GetHabitats()) do nAn = nAn + #(W.habitat:GetAnimalsInHabitat(h) or {}) end
   local c = MPZ.Coop.tStats
-  return string.format("STATE cash=%s guests=%s animals=%d parts=%d namesum=%d tod=%.2f sent=%d recv=%d ok=%d refused=%d error=%d",
-    tostring(W.money:GetCash()), tostring(W.guests:GetNumGuests()), nAn, nParts, nSum, tonumber(tostring(W.park:GetTimeOfDay())) or -1,
+  -- (the game's own list of animals beside those in the habitats: the two differ while one is carried, and it tells if one is missing from its screens)
+  local nList, nWay = -1, 0
+  pcall(function() local n = 0 for _ in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do n = n + 1 end nList = n end)
+  if MPZ.Link and MPZ.Link.OnTheirWay then nWay = MPZ.Link.OnTheirWay() end
+  return string.format("STATE cash=%s guests=%s animals=%d listed=%d on_their_way=%d parts=%d namesum=%d tod=%.2f sent=%d recv=%d ok=%d refused=%d error=%d",
+    tostring(W.money:GetCash()), tostring(W.guests:GetNumGuests()), nAn, nList, nWay, nParts, nSum, tonumber(tostring(W.park:GetTimeOfDay())) or -1,
     c.nSent, c.nRecv, c.nOk, c.nRefused, c.nError)
 end
 MPZ.SessionState = state
+-- which animals the game holds for each habitat (what its window lists), written when it changes; then each animal that is not in the list
+-- of the habitat it belongs to, or that stands in another one
+local sWho
+local function who()
+  local r, tIn = {}, {}
+  local function name(h) return h and h ~= 0 and tostring(api.ui2.GetEntityName(h)) or "none" end
+  for _, h in ipairs(W.habitat:GetHabitats()) do
+    local t, l = {}, {}
+    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do tIn[e] = h local s = tostring(W.animals:GetSpecies(e)) t[s] = (t[s] or 0) + 1 end
+    for s, n in pairs(t) do l[#l + 1] = n .. " " .. s end
+    table.sort(l)
+    if #l > 0 then r[#r + 1] = tostring(api.ui2.GetEntityName(h)) .. ": " .. table.concat(l, ", ") end
+  end
+  table.sort(r)
+  pcall(function()
+    local H = W.animalsDataHelpers
+    for _, e in pairs(H:GetAllAnimalEntities(H.AnimalListType_Habitat)) do
+      local hOwn, hAt = W.animals:GetAssignedHabitatEntityID(e), nil
+      pcall(function() hAt = W.habitat:GetHabitatContainingPoint(W.transform:GetTransform(e):GetPosition(), true, 0.01) end)
+      if tIn[e] ~= hOwn or (hAt and hAt ~= 0 and hAt ~= hOwn) then
+        r[#r + 1] = "ODD " .. tostring(W.animals:GetSpecies(e)) .. " " .. tostring(W.animals:EntityIDToAnimalGUID(e)):sub(1, 8) .. " belongs to " .. name(hOwn) .. ", listed in " .. name(tIn[e]) .. ", stands in " .. name(hAt)
+      end
+    end
+  end)
+  local s = table.concat(r, "; ")
+  if s ~= sWho then sWho = s MPZ.log("ANIMALS " .. s) end
+end
 MPZ.tTasks = MPZ.tTasks or {}
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local tNext = 0
@@ -45,6 +76,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       tNext = t + 30
       local ok, s = pcall(state)
       MPZ.log(ok and s or ("STATE error " .. tostring(s)))
+      pcall(who)
     end
     if api.task.YieldFrame() then return end
   end

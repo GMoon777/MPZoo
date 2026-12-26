@@ -320,6 +320,11 @@ B.OnFrame = function(a, k)
       end
     elseif c == "AWAY" then
       B.bHostAway = a[3] == "1"
+      -- (somebody who waits for the zoo saw nothing happen, left, and began to wait again)
+      if a[3] == "1" and not MPZ.bSession then
+        B.Chat("sys", "MPZoo", T("L'hôte est dans le hub : le zoo vous est envoyé dès son retour. Restez connecté.", "The host is in the hub: you get the zoo as soon as they are back. Stay connected."))
+        return
+      end
       B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : vos actions lui parviendront à son retour.",
         "The host is in the hub (market, research…): your actions reach them when they come back.")
         or T("L'hôte est revenu dans le zoo.", "The host is back in the zoo."))
@@ -445,6 +450,11 @@ local tErr = { ["wrong password"] = { "L'hôte a refusé le mot de passe. Entrez
 local function linkError(s)
   s = tostring(s or "")
   if tErr[s] then return T(tErr[s][1], tErr[s][2]) end
+  local sHost, sMine = s:match("^version (%S+) here, (%S+) there")   -- (told by the host: "here" is its own)
+  if sHost then return T("L'hôte et vous n'avez pas la même version de MPZoo : l'hôte a la " .. sHost .. ", vous la " .. sMine .. ". Installez la même.",
+    "The host and you do not have the same MPZoo version: the host has " .. sHost .. ", you have " .. sMine .. ". Install the same one.") end
+  local sTheirs = s:match("^version mismatch: (.+)")
+  if sTheirs then return T("Un joueur a été refusé : il a MPZoo " .. sTheirs .. ", vous avez " .. tostring(MPZ.sVersion) .. ".", "A player was refused: they have MPZoo " .. sTheirs .. ", you have " .. tostring(MPZ.sVersion) .. ".") end
   if s:find("^version") then return T("L'hôte et vous n'avez pas la même version de MPZoo : installez tous les deux la dernière.", "The host and you do not have the same MPZoo version: both install the latest.") end
   return s
 end
