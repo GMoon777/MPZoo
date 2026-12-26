@@ -2,9 +2,9 @@
 the same, and each animal must reach the habitat its player chose, in every game.   python habitats_test.py"""
 import os, sys
 from lupa.lua53 import LuaRuntime
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 rd = lambda f: open(os.path.join(HERE, 'dev', f), encoding='utf8').read()
-src = open(os.path.join(HERE, 'pins_test.py'), encoding='utf8').read()
+src = open(os.path.join(HERE, 'simulated', 'pins_test.py'), encoding='utf8').read()
 i = src.index('MOCK = r"""') + 11
 MOCK = src[i:src.index('"""', i)] + r'''   -- (the same little game as pins_test.py)
 HOME, NAME, COUNT = {}, {}, 0

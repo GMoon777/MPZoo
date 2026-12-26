@@ -1,9 +1,9 @@
 """A guest is in the hub while the host builds on, and comes back to a long list of changes (the real link.lua and coop.lua, the game closed): nothing is
 done to its zoo in the first three seconds, nor while it places its new animals; then the changes are done one at a time.   python hubback_test.py"""
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import random_test as R
-src = open(os.path.join(HERE, 'random_test.py'), encoding='utf8').read()
+src = open(os.path.join(HERE, 'simulated', 'random_test.py'), encoding='utf8').read()
 body = src[src.index('def run('):src.index("if __name__ == '__main__'")]
 a, b = body.index("        cfg = 'PLAY"), body.index("        setall('PLAY = nil')")
 body = (body[:a] + "        T = scene(G, frames)\n" + body[b:]).replace('return dict(', 'return dict(t=T, ').replace('def run(seed, secs, undos, hot, crash, share=0, flaky=0)', 'def run(seed, scene)')

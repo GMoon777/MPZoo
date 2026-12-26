@@ -4,9 +4,9 @@ a zoo is loaded; whatever is known to crash the real game (a part that is gone, 
 as a crash. At the end the three zoos must hold the same parts at the same places. It says nothing about paths, fences, terrain or memory of the real game.
     python random_test.py [first seed] [seeds] [seconds of play]          MPZ_DEV: another folder of Lua files, to compare versions"""
 import os, random, sys
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEV = os.environ.get('MPZ_DEV') or os.path.join(HERE, 'dev')
-src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf-8').read().split("IDLE = ")[0].replace("os.path.join(HERE, 'dev', f + '.lua')", "os.path.join(DEV, f + '.lua')")
+src = open(os.path.join(HERE, 'simulated', 'sync_test.py'), encoding='utf-8').read().split("IDLE = ")[0].replace("os.path.join(HERE, 'dev', f + '.lua')", "os.path.join(DEV, f + '.lua')")
 exec(src)
 MOCK += r'''
 math.randomseed(SEED * 10 + nOff)

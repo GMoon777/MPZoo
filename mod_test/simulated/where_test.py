@@ -2,7 +2,7 @@
 built on. Run: python where_test.py"""
 import os, sys
 from lupa.lua53 import LuaRuntime
-HERE = os.path.dirname(os.path.abspath(__file__)); SRC = open(os.path.join(HERE, 'dev', 'driftsync.lua'), encoding='utf8').read()
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SRC = open(os.path.join(HERE, 'dev', 'driftsync.lua'), encoding='utf8').read()
 MOCK = r"""NOW, SENT, ASKED, DIFF, PARTS, PICT = 0, {}, 0, {}, {}, "p"
 local function V(x, y, z) return { GetX = function() return x end, GetY = function() return y end, GetZ = function() return z end } end
 local any any = function() return setmetatable({}, { __index = function(_, k) return function() return {} end end }) end

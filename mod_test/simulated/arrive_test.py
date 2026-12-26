@@ -2,8 +2,8 @@
 zoo that lacks animals of the host's is not taken, one that lost some in the load is taken back, and one player sends at a time.
 The small game and network are those of sync_test.py; it says nothing about how the real game saves an animal.   python arrive_test.py"""
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__))
-src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf8').read()
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+src = open(os.path.join(HERE, 'simulated', 'sync_test.py'), encoding='utf8').read()
 src = src.replace('MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.Lobby = { tPeers')
 src = src[:src.index("game(0); G[0].execute('PARK")]
 # animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game

@@ -2,7 +2,7 @@
 another player, over a pretend game that refuses such a part unless it is set down with the call of the tool for the ground. Run: python ground_test.py"""
 import os, sys
 from lupa.lua53 import LuaRuntime
-HERE = os.path.dirname(os.path.abspath(__file__)); src = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); src = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
 def cut(a, b): i = src.index(a); return src[i:src.index(b, i)]
 L = LuaRuntime(unpack_returned_tuples=True)
 L.execute(r'''

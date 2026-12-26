@@ -4,7 +4,7 @@ silence; it says nothing about how the real game loads or saves.   python sync_t
 import os, re, sys
 try: from lupa.lua53 import LuaRuntime as LUA   # (the version of the game)
 except ImportError: from lupa import LuaRuntime as LUA
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = {f: open(os.path.join(HERE, 'dev', f + '.lua'), encoding='utf-8').read() for f in ('link', 'coop', 'staffsync', 'zonesync')}
 MOCK = r'''
 local nOff = ...

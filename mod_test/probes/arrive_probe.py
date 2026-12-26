@@ -6,7 +6,8 @@ saved over it), no guest. Answers, one by one:
  4 twin: CreateAnimalInHabitatAtTransform, then how far the new one can be made like the first (name, look), what differs, what it costs
  5 again: can the twin be boxed and removed like any animal, does the game still answer
 Same preparation as realgame_test.py.   py arrive_probe.py <save number> <mode> <expected zoo name>   Steps 3 and 4 may crash the game: it is a test."""
-import sys, time
+import os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "real_game"))
 from realgame_test import *
 FIRST = "local H=W.animalsDataHelpers local e for _,x in pairs(H:GetAllAnimalEntities(H.AnimalListType_Habitat)) do if W.animals:IsAlive(x) then e=x break end end if not e then return 'no animal' end "
 DUMP = """local function D(v,d) d=d or 0 if type(v)~='table' then return tostring(v) end if d>3 then return '..' end local r={} for k,x in pairs(v) do r[#r+1]=tostring(k)..'='..D(x,d+1) end table.sort(r) return '{'..table.concat(r,',')..'}' end """

@@ -6,12 +6,12 @@ Real-game check of MPZoo on one PC: a console client and scripted guests (stdlib
   py realgame_test.py saves                   list saves: number, zoo, save name, date, mode
   py realgame_test.py quick <n> <mode> <expected zoo name>   the short check; guests stay until finished, everything goes to guests.log"""
 import socket, struct, sys, time, os, re, threading
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAME = os.environ.get("PZ2") or r"G:\SteamLibrary\steamapps\common\Planet Zoo 2"   # the game's folder
 VER = re.search(r'"([^"]+)"', open(os.path.join(GAME, "MPZoo", "version.lua")).read()).group(1)
 try: sys.stdout.reconfigure(errors="replace")
 except Exception: pass
-LOG = open(os.path.join(HERE, "guests.log"), "a", encoding="utf8")
+os.makedirs(os.path.join(HERE, "logs"), exist_ok=True); LOG = open(os.path.join(HERE, "logs", "guests.log"), "a", encoding="utf8")
 T0 = time.time()
 def say(*a):
     s = "%6.1f " % (time.time() - T0) + " ".join(str(x) for x in a)

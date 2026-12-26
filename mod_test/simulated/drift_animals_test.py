@@ -1,7 +1,7 @@
 """A guest's animals the host does not have (dev/driftsync.lua, dev/anim.lua), the game closed.   python drift_animals_test.py"""
 import os, sys
 from lupa.lua53 import LuaRuntime
-HERE = os.path.dirname(os.path.abspath(__file__)); L = LuaRuntime(); L.globals().DEV = os.path.join(HERE, 'dev') + '/'
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); L = LuaRuntime(); L.globals().DEV = os.path.join(HERE, 'dev') + '/'
 L.execute(r'''
 local mt = {} local function any() return setmetatable({}, mt) end
 mt.__index = function(t, k) if type(k) ~= "string" then return nil end local v = any() rawset(t, k, v) return v end mt.__call = function() return nil end
