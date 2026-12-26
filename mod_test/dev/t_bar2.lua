@@ -1,2 +1,0 @@
-MPZ.Coop.LocalBarrier("BARRIER||tnEntityID=i-3;bHabitatWall=b1;nBoundaryExtraFlags=i0;nHeightAngleEnd=n0;nHeightAngleStart=n0;nMaxDurability=n100;nDurability=n100;nPanelMode=i0;nRandomUVLengthOffset=n1.5;nSmoothness=n1;nWindowCutDistFromBase=n0.35;nWindowCutDistFromTop=n0.35;nWorldHeightEnd=n4.234375;nWorldHeightStart=n4.234375;sBoundaryType=sBrick_Red;vBasePosEnd=v306,2.234375,-270;vBasePosStart=v300,2.234375,-270;vDirEnd=v1,0,0;vDirStart=v1,0,0;idoStartControlPost=i-1;idoEndControlPost=i-2|||")
-return "queued"
