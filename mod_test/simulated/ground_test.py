@@ -33,7 +33,11 @@ local PL, nFrom = { GetPartResourceName = function(_, id) return PARTS[id] and P
 local H = {}
 ''' + cut('local function setXform(obj, a, i, tCtx)', '-- unrecorded hierarchy.') + cut('-- the ground under a part: asked as', 'local nFrom = 1') + cut('H.PLACE = function(a)', '-- DELETE|id,id,...') + r'''
 HANDLERS = H
-function run(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end NTRY = 0 local r = H[a[1]](a) assert(not OPEN, "a preview left open") return r end
+-- (a refused part is set down again over some frames: the handlers wait, as in the game)
+local function inGame(f, ...) local co, r = coroutine.create(f), nil local t = table.pack(...)
+  repeat local ok ok, r = coroutine.resume(co, table.unpack(t, 1, t.n)) if not ok then error(r) end until coroutine.status(co) == "dead" return r end
+INGAME = inGame
+function run(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end NTRY = 0 local r = inGame(H[a[1]], a) assert(not OPEN, "a preview left open") return r end
 ''')
 g = L.globals(); ok = n = 0
 def check(name, c, more=''):
@@ -60,7 +64,7 @@ local L = function(s) LOG[#LOG + 1] = s end
 function cfg() return tostring(CFG.SceneryObstruction) .. tostring(CFG.TerrainObstruction) .. tostring(CFG.CoasterObstruction) .. tostring(CFG.AnimalNavigationTerrainObstruction) .. math.floor(CASH) end
 local fnCan = api.undo.CanCommitPreview
 api.undo.CanCommitPreview = function(cl) for _, o in ipairs(cl) do if o.sName == "wedged" and not CFG.TerrainObstruction then return false end end return fnCan(cl) end
-function run2(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return HD.again(HANDLERS[a[1]], a, HANDLERS[a[1]](a)) end
+function run2(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return INGAME(function() return HD.again(HANDLERS[a[1]], a, HANDLERS[a[1]](a)) end) end
 SHIFT = 0
 ''')
 SAME = 'falsefalsetruefalse100'
