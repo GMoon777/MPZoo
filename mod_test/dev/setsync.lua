@@ -246,6 +246,7 @@ for sApi, t in pairs(tCalls) do
         end
         local tR = table.pack(prev(self, ...))
         if sFn == "ApplyFlexiColoursToStaffType" then MPZ.nQuietCommit = MPZ.nTicks end   -- the change it returns is committed next: sent already
+        if sFn == "SetHabitatSpeciesPinnedStatus" and not bApply and M.PinSaid then local e, s, b = ... pcall(function() M.PinSaid(toPeer(e), s, b) end) end
         if sMsg then
           sendSoon(sMsg, sFn)
         end
@@ -351,6 +352,7 @@ MPZ.Coop.H.SET = function(a)
   -- the uniforms come back as a change to commit, as the staff screen does
   if ok and sFn == "ApplyFlexiColoursToStaffType" and r ~= nil and MPZ.Coop.Commit then return (MPZ.Coop.Commit(r) and "OK" or "REFUSED") .. "|SET|" .. sFn end
   if not ok then return "ERROR|SET|" .. sFn .. "|" .. tostring(r) end
+  if sFn == "SetHabitatSpeciesPinnedStatus" and M.PinSaid then M.PinSaid(sTarget, t[2], t[3]) end
   return "OK|SET|" .. sFn .. "|" .. tostring(sTarget)
 end
 -- Loans. Each game works out its own offers (seen 22/12/2026: 4 950 000 here, 4 250 000 there, for the same offer) and pays back at its
@@ -400,6 +402,107 @@ M.LoansFrame = function()
 end
 MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
 local nGen = MPZ.nSetGen
+-- The species pinned to the habitats. A pin was sent when it was made and never looked at again: one that a game lost (a zoo loaded
+-- again: the host pinned the same species twice, a log of 26/12/2026) stayed lost for that player. The host reads its own every 5 s, puts back
+-- those that a load took away, and sends them all; a guest whose pins are not the same twice in a row makes them so.
+--   PINS|key of the habitat=species,species;key=;...
+local SETPIN, tPinDone, tPinOdd, tPinNear, tSpecies = "habitat:SetHabitatSpeciesPinnedStatus", {}, {}, nil, nil
+local function species()
+  if tSpecies then return tSpecies end
+  tSpecies = {}
+  for _, x in ipairs({ { "Animals", "GetReadyAnimals" }, { "ShoalFish", "GetShoalSpecies", true } }) do   -- (as the game's list, ObjectiveUtils.GetAnimalList)
+    pcall(function()
+      local D = api.database
+      local ps = D.GetPreparedStatementInstance(x[1], x[2])
+      D.BindComplete(ps) D.Step(ps)
+      for _, r in pairs(D.GetAllResults(ps, false)) do if type(r[1]) == "string" then tSpecies[#tSpecies + 1] = x[3] and r[1]:lower() or r[1] end end
+    end)
+  end
+  return tSpecies
+end
+-- { [key] = { [species] = true } }; one habitat a frame. nil: not now
+M.Pins = function(fnYield)
+  local r, tAll = {}, species()
+  if #tAll == 0 then return nil end
+  for _, e in ipairs(W.habitat:GetHabitats() or {}) do
+    local bStill = false   -- (it may have been removed meanwhile)
+    for _, x in ipairs(W.habitat:GetHabitats() or {}) do if x == e then bStill = true end end
+    local k = bStill and toPeer(e)
+    if k then
+      r[k] = {}
+      for _, s in ipairs(tAll) do if W.habitat:IsSpeciesPinnedInHabitat(e, s) then r[k][s] = true end end
+    end
+    if fnYield and fnYield() then return nil end
+  end
+  return r
+end
+local function setPin(k, s, b)   -- at most 3 times each: never a fight with the game
+  local sId = k .. "|" .. s .. "|" .. tostring(b)
+  tPinDone[sId] = (tPinDone[sId] or 0) + 1
+  if tPinDone[sId] > 3 then return end
+  local e = fromPeer(k)
+  if not e then return end
+  bApply = true
+  local ok, err = pcall(M.tPrev[SETPIN], W.habitat, e, s, b)
+  bApply = false
+  L("pin put right: " .. s .. " " .. tostring(b) .. " at " .. k .. " -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+end
+-- a player's own click, here or there: what is remembered follows it
+M.PinSaid = function(k, s, b)
+  if MPZ.tPins and k and s then MPZ.tPins[k] = MPZ.tPins[k] or {} MPZ.tPins[k][s] = b and true or nil end
+  M.tPinTouched = api.time.GetTotalTimeUnscaled()
+end
+M.PinsFrame = function(t)
+  local r = {}
+  for k, x in pairs(t) do local l = {} for s in pairs(x) do l[#l + 1] = s end table.sort(l) r[#r + 1] = k .. "=" .. table.concat(l, ",") end
+  table.sort(r)
+  return "PINS|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.PINS = function(a)
+  if not MPZ.sCoopPeer or not tPinNear or MPZ.bNoSimApply then return "OK|PINS" end
+  if api.time.GetTotalTimeUnscaled() - (M.tPinTouched or -99) < 15 then tPinOdd = {} return "OK|PINS" end   -- (a click on its way: the next frame knows it)
+  local tOdd2, tHere = {}, tPinNear
+  for k, sL in (a[2] or ""):gmatch("([^=;]+)=([^;]*)") do
+    if tHere[k] then
+      local tHost = {}
+      for s in sL:gmatch("[^,]+") do tHost[s] = true end
+      for s in pairs(tHost) do if not tHere[k][s] then tOdd2[k .. "|" .. s] = { k, s, true } end end
+      for s in pairs(tHere[k]) do if not tHost[s] then tOdd2[k .. "|" .. s] = { k, s, false } end end
+    end
+  end
+  for i, x in pairs(tOdd2) do if tPinOdd[i] and tPinOdd[i][3] == x[3] then setPin(x[1], x[2], x[3]) tOdd2[i] = nil end end
+  tPinOdd = tOdd2
+  return "OK|PINS"
+end
+if M.tPrev[SETPIN] and W.habitat.IsSpeciesPinnedInHabitat then
+  MPZ.tTasks = MPZ.tTasks or {}
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local tNext, tFull, sLast = api.time.GetTotalTimeUnscaled() + 3, 0, ""
+    local function Y() return api.task.YieldFrame() or MPZ.nSetGen ~= nGen end
+    while MPZ.nSetGen == nGen do
+      local t = api.time.GetTotalTimeUnscaled()
+      if t >= tNext and not MPZ.bFrozen then
+        tNext = t + 5
+        local tSaid = M.tPinTouched
+        local ok, r = pcall(M.Pins, Y)
+        if MPZ.nSetGen ~= nGen then return end
+        if not ok then L("pins not read: " .. tostring(r)) return end   -- (never again in this session)
+        if r and M.tPinTouched == tSaid then
+          tPinNear = r
+          if not MPZ.sCoopPeer then
+            if MPZ.tPins and not M.bPinsBack then   -- the first look after a load: what the zoo had before it
+              for k, x in pairs(MPZ.tPins) do if r[k] then for s in pairs(x) do if not r[k][s] then setPin(k, s, true) r[k][s] = true end end end end
+            end
+            M.bPinsBack, MPZ.tPins = true, r
+            local s = M.PinsFrame(r)
+            if s ~= sLast or t >= tFull then sLast, tFull = s, t + 10 MPZ.Coop.N.send(s) end
+          end
+        end
+      end
+      if Y() then return end
+    end
+  end)
+end
 -- names given by a player: habitats, shops, exhibits, buildings (staff, animals and tours have their own functions)
 local fnName = api.ui2 and api.ui2.SetEntityName
 if fnName then
@@ -470,7 +573,7 @@ M.Uninstall = function()
   if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
   for _, x in ipairs(M.tRideName) do pcall(rawset, x[1], "SetRideName", x[2]) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
-  MPZ.Coop.H.LOANS = nil
+  MPZ.Coop.H.LOANS, MPZ.Coop.H.PINS = nil, nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end
   MPZ.Coop.H.SET = nil
 end

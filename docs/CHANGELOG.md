@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.8-gm6 - loads that never end, pins that vanish (fork)
+
+From the same evening, still on gm4. Replaces gm5. Simulated tests only so far.
+
+- **A load that never ends.** The open tool was put down when a load began, but the zoo takes a while to arrive: an object picked up in between was still
+  in hand when the load was asked, and such a load never ends. Tools stay closed until the zoo is loaded.
+- **A zoo loaded while nobody built anything.** When everybody rests, the paths and the ground are compared. The ground was a little higher or lower at
+  17 points of 392, most likely after a blueprint that levels it, and that player loaded the whole zoo. Only a missing path or more than 1.5 m of ground counts now;
+  the rest is written in the log.
+- **Species pinned to a habitat vanish, or do not show.** A pin was sent once and never looked at again. The host's pins are now compared with every
+  player's every few seconds and put right, and those a load loses come back.
+
 ## 0.5.8-gm5 - fewer loads while everybody builds (fork)
 
 From the host's log of the first evening with three real players on gm4 (six rounds of loading in 26 minutes). Simulated tests only so far.

@@ -54,4 +54,16 @@ H.all.clear(); H.play(30); m = [x for x in H.all if x.startswith('SAMEQ|')]; che
 g.execute("MPZ.Coop.HD.sameBack(1, { 'OK', 'SAMEQ', '%s', 'OTHER', 'x' })" % m[0].split('|')[1]); check('twice not the same: that player gets the zoo again', len(list(g.globals().DIFF.values())) == 1)
 H.all.clear(); H.play(60); check('nothing new: nothing sent', not any(x.startswith('SAMEQ|') for x in H.all))
 g.execute("MPZ.Coop.HD.touched('UNDO|x')"); H.play(20); check('an undo: the last places are looked at again', any(x.startswith('SAMEQ|') for x in H.all))
+# what counts as a difference (coop.lua, HPRINT): a path, always; the ground, when it is a hole or a hill
+C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); C = C[C.index('H.HPRINT = function(a)'):]; C = C[:C.index('\nend\nend\n') + 5]
+L = LuaRuntime(); L.execute("MINE, H, acquire, wait, idle0 = {}, {}, function() end, function() end, nil function volSample() return MINE end\n" + C)
+L.execute("function look(s) local co, r = coroutine.create(function() return H.HPRINT({ 'HPRINT', 'p', s }) end) repeat local ok, x = coroutine.resume(co) if not ok then error(x) end r = x until coroutine.status(co) == 'dead' return r end")
+def look(mine, theirs):
+    L.execute('MINE = {' + ','.join('{ x = 1, z = %d, g = %s%s }' % (i, g, ', y = %s, s = "slab"' % y if y else '') for i, (y, g) in enumerate(mine)) + '}')
+    return L.globals().look(' '.join(('%s!1' % y if y else '.') + '@%s' % g for y, g in theirs) + '#slab')
+flat = [(None, 2.0)] * 392
+check('the same ground: the same', look(flat, flat) == 'OK|HPRINT|0 of 392', look(flat, flat))
+r = look(flat, [(None, 2.6)] * 17 + flat[17:]); check('the ground 0.6 m higher at 17 points of 392: written down, no zoo loaded', r.startswith('OK|HPRINT|0 of 392, ground a little different at 17 ['), r)
+r = look(flat, [(None, 7.0)] * 17 + flat[17:]); check('a hill that is missing: not the same', r.startswith('REFUSED|HPRINT|17 of 392'), r)
+r = look(flat, [(2.2, 2.0)] * 17 + flat[17:]); check('a path that is missing: not the same', r.startswith('REFUSED|HPRINT|17 of 392'), r)
 print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

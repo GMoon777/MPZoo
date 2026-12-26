@@ -44,7 +44,7 @@ HUD = hud
 local function copy() local r = {} for k, t in pairs(PARK) do r[k] = {} for a, b in pairs(t) do r[k][a] = b end end return r end
 local LSM = { HasPendingParkLoad = function() return LOADING ~= nil end, GetLastLoadFailed = function() return LOADFAIL == true end,
   SaveParkToFile = function() SAVES = SAVES + 1 local c = copy() for _ = 1, 5 do coroutine.yield() end DISK = c return true end,
-  RequestLoadParkFromFile = function() if PENDING > 0 then PENDING = PENDING - 1 return false, "RequestPending" end LOADS = LOADS + 1 LOADING = 60 return true end }
+  RequestLoadParkFromFile = function() if PENDING > 0 then PENDING = PENDING - 1 return false, "RequestPending" end LOADS = LOADS + 1 LOADING = 60 if MODE ~= "Select" or PREVIEW then BADLOAD = (BADLOAD or 0) + 1 LOADING = 1e9 end return true end }
 local env = { RequireInterface = function(_, s) if s == "Interfaces.IParkLoadSaveManager" then return LSM end if s == "Interfaces.IScenarioManager" then return { GetGameMode = function() return "Sandbox" end } end return any() end }
 local tCo = {}
 api = any()
@@ -188,6 +188,12 @@ G[2].execute('LOADING = 400 EV[1] = -1'); G[0].execute('EV[#EV + 1] = -2'); fram
 G[2].execute('EV[#EV + 1] = 1'); G[0].execute('EV[#EV + 1] = 2'); frames(60)
 check('back in the middle of a load: not told to begin another one', G[2].eval('MPZ.Link.sState') == 'loading' and host('MPZ.Link.Status(2)') == 'l' and host('MPZ.Link.sState') == 'idle', (state(), host('MPZ.Link.Status(2)')))
 frames(1200); check('... it gets the zoo of now afterwards', loads()[1] == n + 2 and state() == [IDLE] * 3, (n, loads(), state()))
+# the player takes an object in hand again while the zoo arrives, again and again
+n = loads()[0]; G[1].execute('MPZ.Link.Resync()'); i = 0
+while loads()[0] == n and i < 900:
+    if i % 9 == 0 and G[1].eval('MPZ.Link.sState') == 'receiving' and i < 400: G[1].execute('MODE = "Scenery" PREVIEW = true')
+    frames(1); i += 1
+frames(600); check('an object taken in hand while the zoo arrives: put down, the load begins without it and ends', loads()[0] == n + 1 and G[1].eval('BADLOAD') is None and G[1].eval('MPZ.Link.sState') == 'idle', (n, loads(), G[1].eval('BADLOAD'), state()))
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

@@ -27,7 +27,7 @@ local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
 local function L(s) MPZ.log("LINK " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
-local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
 -- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
 -- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
@@ -95,6 +95,8 @@ end
 M.StopSession = function(sWhy)
   if not MPZ.bSession then return end
   L("session stop (" .. tostring(sWhy) .. ")")
+  -- the species pinned to the habitats are remembered from one session on this zoo to the next only (setsync.lua)
+  if sWhy ~= "resync" and sWhy ~= "handoff" and sWhy ~= "rebase" then MPZ.tPins = nil end
   MPZ.bSession = false
   M.tStopped = now()
   if MPZ.SessionStop then local ok, err = pcall(MPZ.SessionStop) if not ok then L("session stop error " .. tostring(err)) end end
@@ -277,6 +279,7 @@ local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- th
 -- host can stop waiting at any time (M.StopWaiting).
 M.nWaitAlone = 420   -- (when nobody is paused for it)
 M.nWaitMax = 180
+M.nToolMax = 60    -- how long a load waits for a tool that does not close
 local function mainHud()
   local ok, h = pcall(function() return api.world.GetScript(api.world.GetActive()):GetHUD() end)
   return ok and global.type(h) == "table" and h.ChangeSimulationSpeedSettings and h or nil
@@ -992,6 +995,23 @@ M.Tick = function()
   -- The load of a zoo that was sent waits for the guest's open tool to be really closed (asked in guestBegin): the game's mode is
   -- back to "Select", no preview is shown, and three seconds went by since. A load asked with the tool open never ends, in the
   -- game alone too (tried on 23/12/2026); asked two seconds after the tool was told to close, the game stopped after the load.
+  -- The player may take another object in hand while the zoo is on its way (half a minute): the load was asked with it in hand and never
+  -- ended (reported on 26/12/2026: a player who was placing a box). The tool is put down again as long as the load has not begun.
+  if (M.sState == "receiving" or M.sState == "hostwaiting") and t >= (M.tToolAt or 0) then
+    M.tToolAt = t + 0.5
+    pcall(function()
+      local E = global.require("Editors.Shared.BaseEditMode")
+      local s = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(E.GetModeHelperEntity())
+      if s ~= nil and s ~= "Select" then
+        if not M.bToolTold then
+          M.bToolTold = true
+          L("a tool was opened again before the load (" .. tostring(s) .. "): put down")
+          if MPZ.Lobby and MPZ.Lobby.Announce then MPZ.Lobby.Announce("Le zoo de l'hôte arrive : les outils restent fermés jusqu'à son chargement.", "The host's zoo is on its way: the tools stay closed until it is loaded.", true) end
+        end
+        E.SetNewMode("Select")
+      end
+    end)
+  elseif M.sState ~= "receiving" and M.sState ~= "hostwaiting" then M.bToolTold = nil end
   if M.tLoadAt and t >= M.tLoadAt then
     local okM, sMode = pcall(function()
       return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
@@ -1006,8 +1026,8 @@ M.Tick = function()
       L("a preview was still open before the load: cancelled -> " .. tostring(pcall(api.undo.CancelPreview, pt)))
     end
     local bClosed = (not okM or sMode == "Select" or sMode == nil) and not (okP and bPrev)
-    if bClosed and not M.tClosedAt then M.tClosedAt = t end
-    if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + 15 then
+    if not bClosed then M.tClosedAt = nil elseif not M.tClosedAt then M.tClosedAt = t end   -- (opened again: the three seconds start again)
+    if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + M.nToolMax then
       L("load starts (mode " .. tostring(okM and sMode) .. ", preview " .. tostring(okP and bPrev) .. ", waited " .. string.format("%.1f", t - M.tLoadAt + 0.5) .. " s)")
       M.tLoadAt, M.tClosedAt = nil, nil
       if M.sState == "receiving" then guestLoad() elseif M.sState == "hostwaiting" then hostLoad() end

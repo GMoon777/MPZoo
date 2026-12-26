@@ -2110,7 +2110,7 @@ local function partGround(obj, a)
 end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
-HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, DRIFT = true, SPEED = true, TOUR = true }
+HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, DRIFT = true, SPEED = true, TOUR = true }
 local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local NP = setmetatable({ send = function(s)
   if tAct[s:match("^[^|]*")] then
@@ -2814,7 +2814,7 @@ H.HPRINT = function(a)
   acquire() wait(idle0)
   for _ = 1, 4 do coroutine.yield() end
   local tNames = {} for s in sNames:gmatch("[^,]+") do tNames[#tNames + 1] = s end
-  local mine, i, nBad, nAll, sEx = volSample(a[2]), 0, 0, 0, nil
+  local mine, i, nBad, nAll, sEx, nSmall = volSample(a[2]), 0, 0, 0, nil, 0
   for sItem in sItems:gmatch("%S+") do
     i = i + 1
     local m = mine[i] or {}
@@ -2824,16 +2824,19 @@ H.HPRINT = function(a)
     local bBad
     if sP == "." then bBad = m.y ~= nil
     else bBad = not m.y or not sY or math.abs(m.y - (tonumber(sY) or 1e9)) > 0.15 or (m.s:gsub("[|#, @]", "_")) ~= tNames[tonumber(sNo)] end
-    if not bBad and sG ~= "" and m.g and math.abs(m.g - (tonumber(sG) or 1e9)) > 0.25 then bBad = true end
-    if bBad then
-      nBad = nBad + 1
-      if nBad <= 4 and m.x then sEx = (sEx or "") .. string.format(" [%.1f %.1f: %s there, %s here]", m.x, m.z, sItem, (m.y and string.format("%.2f", m.y) or ".") .. (m.g and string.format("@%.2f", m.g) or "")) end
+    -- The ground: only a hole or a hill is worth loading a zoo. A blueprint that levels the ground under it left it a little higher or lower at
+    -- 17 points of 392, and that player loaded the whole zoo for it while nobody was building (a log of 26/12/2026).
+    local nG = sG ~= "" and m.g and math.abs(m.g - (tonumber(sG) or 1e9)) or 0
+    if not bBad and nG > 0.25 then if nG > 1.5 then bBad = true else nSmall = nSmall + 1 end end
+    if bBad or nG > 0.25 then
+      if bBad then nBad = nBad + 1 end
+      if nBad + nSmall <= 4 and m.x then sEx = (sEx or "") .. string.format(" [%.1f %.1f: %s there, %s here]", m.x, m.z, sItem, (m.y and string.format("%.2f", m.y) or ".") .. (m.g and string.format("@%.2f", m.g) or "")) end
     end
   end
   if i ~= #mine then return "REFUSED|HPRINT|" .. i .. " points there, " .. #mine .. " here" end
   -- (a ray that falls on the very edge of a path may hit in one game and miss in the other)
   if nBad > math.max(2, nAll // 25) then return "REFUSED|HPRINT|" .. nBad .. " of " .. nAll .. " points differ" .. (sEx or "") end
-  return "OK|HPRINT|" .. nBad .. " of " .. nAll
+  return "OK|HPRINT|" .. nBad .. " of " .. nAll .. (nSmall > math.max(2, nAll // 25) and ", ground a little different at " .. nSmall .. (sEx or "") or "")
 end
 end
 -- TERRAIN|collisionflags|function|args
@@ -4008,7 +4011,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         end
         if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
-          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
@@ -4140,7 +4143,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               if not okF then L("forward error " .. tostring(errF)) end
             end
           else
-          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
+          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
           N.send_to(coFrom, tostring(res))
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
