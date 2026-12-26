@@ -177,6 +177,7 @@ M.Tick = function()
   M.nTick = (M.nTick or 0) + 1
   if M.nTick % 5 == 0 then local ok, err = pcall(M.Card) if not ok and err ~= M.sCardErr then M.sCardErr = err L("card error: " .. tostring(err)) end end
   if M.nTick % (M.hudHooked and 20 or 5) == 0 then local ok, err = pcall(M.Hook) if not ok and err ~= M.sHookErr then M.sHookErr = err L("hook error: " .. tostring(err)) end end
+  if M.nTick % 60 == 7 and MPZ.Link and MPZ.Link.sRole then pcall(M.HookZooEscape) end
   if M.hudAgain then
     local hud, fn = M.hudAgain, M.fnAgain
     M.hudAgain, M.fnAgain = nil, nil
@@ -227,16 +228,18 @@ end
 
 ---------------------------------------------------------------- hook on the Sandbox card
 M.Escape = function() local B = MPZ.Lobby local ok, b = pcall(function() return B and B.Escape and B.Escape() end) return ok and b == true end
--- in a zoo: the game's Escape goes through one function, once per press (its last argument: another key, the one that cancels or deletes)
+-- in a zoo: the game's Escape goes through one function of the zoo's own handler, once per press (its last argument: another key, the one that
+-- cancels or deletes). Every zoo has a new handler, and loads that file again (real game, 26/12/2026): it is swapped on the handler itself.
 M.HookZooEscape = function()
-  local ok, E = pcall(global.require, "Helpers.EscapeHandler")
-  local f = ok and type(E) == "table" and global.rawget(E, "_HandleCancelOrSettings")
-  if type(f) ~= "function" or f == M.fEscape then return end
-  M.fEscape = function(self, bModes, bClose, bOpen, bDelete, ...)
+  local h = api.world.GetScript(api.world.GetActive()).escapeHandler
+  if type(h) ~= "table" or global.rawget(h, "_HandleCancelOrSettings") ~= nil then return end
+  local f = h._HandleCancelOrSettings
+  if type(f) ~= "function" then return end
+  global.rawset(h, "_HandleCancelOrSettings", function(self, bModes, bClose, bOpen, bDelete, ...)
     if not bDelete and M.Escape() then return end
     return f(self, bModes, bClose, bOpen, bDelete, ...)
-  end
-  global.rawset(E, "_HandleCancelOrSettings", M.fEscape)
+  end)
+  L("Escape closes the panel in this zoo")
 end
 M.OnMode = function(hud, sMode, ...)
   -- with the Multiplayer card in place, the Sandbox card is the game's own again
@@ -263,7 +266,6 @@ M.Hook = function()
   -- Escape closes the multiplayer window, and nothing else with the same press
   local fBack = hud.GoBack
   if type(fBack) == "function" then global.rawset(hud, "GoBack", function(...) if M.Escape() then return end return fBack(...) end) end
-  M.HookZooEscape()
   M.nHookTick = M.nHookTick or M.nTick
   M.nHooks = (M.nHooks or 0) + 1
   L("hooked on the Sandbox card (" .. M.nHooks .. ")")

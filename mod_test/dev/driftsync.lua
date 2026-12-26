@@ -264,7 +264,7 @@ local function describe(e, g)
     local sKey = bIn and MPZ.SetSync and MPZ.SetSync.Key(h)
     local p = W.transform:CalculateWorldPosition(A:GetAnimalVisual(e))
     if not sKey or not p or math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then return nil end
-    local function n(v) return string.format("%.9g", tonumber(tostring(v)) or 0) end
+    local function n(v) return string.format("%.9g", type(v) == "number" and v or tonumber(tostring(v)) or 0) end   -- (as text the game rounds it)
     return table.concat({ g, sKey, n(A:GetGender(e)), A:GetAgeStatus(e) == 0 and "0" or "1", tostring(A:GetSpecies(e)), string.format("%.3f,%.3f,%.3f", p:GetX(), p:GetY(), p:GetZ()),
       n(A:GetAppearanceColourValue(e)), n(A:GetAppearancePatternValue(e)), (tostring(A:GetName(e) or ""):gsub("[|~;%c]", " ")) }, "~")
   end)

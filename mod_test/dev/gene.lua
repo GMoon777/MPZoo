@@ -88,7 +88,7 @@ local function step()
         sOut[#sOut + 1] = record(j.g, e, r)
         drop(j)
       else
-        local n = tLib.put(i - 1, j.sGenes, j.nAge, j.sTail)
+        local n = tLib.put(i - 1, j.sGenes, j.nAge, j.sTail, math.floor((tonumber(tostring(A:GetAge(e))) or 0) * 3600))
         local ok, sAfter = pcall(shown, e)
         if n and n > 0 and ok and sAfter and sameGenes(sAfter, j.sGenes) then
           M.nWritten = M.nWritten + 1
