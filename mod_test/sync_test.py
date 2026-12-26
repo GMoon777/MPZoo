@@ -212,6 +212,11 @@ for i in range(900):
     if i == 80: G[0].execute('MPZ.Coop.N.send("DO|late")')
 check('everybody loads the zoo: the game is never paused', p == 0 and loads() == [a[0] + 1, a[1] + 1] and state() == [IDLE] * 3, (p, a, loads(), state()))
 check('... and what the host does meanwhile is done there too, once', [(G[i].eval('DONE') or '').count('late') - d[i - 1].count('late') for i in (1, 2)] == [1, 1], [G[i].eval('DONE') for i in (1, 2)])
+# what a guest does until the very moment it stops for a new zoo is in that zoo: nothing it did is refused, or lost
+G[0].execute('MPZ.Link.bWantSync = true'); G[1].execute('DID = 0'); w0 = len(WIRE); d0 = host('DONE') or ''
+for i in range(200): G[1].execute('if MPZ.bSession and MPZ.Link.sState == "idle" then DID = DID + 1 MPZ.Coop.N.send("DO|last" .. DID) end'); frames(1)
+frames(700); got = (host('DONE') or '')[len(d0):]; did = G[1].eval('DID')
+check('a guest that builds until it stops for a new zoo: all of it is done in the host\'s', did > 0 and all('last%d;' % i in got for i in range(1, did + 1)) and not any('synchronising' in x[2] for x in WIRE[w0:]) and state() == [IDLE] * 3, (did, got[-200:], [x for x in WIRE[w0:] if 'synchronising' in x[2]][:3], state()))
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

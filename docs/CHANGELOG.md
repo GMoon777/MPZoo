@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8-gm17 - what a guest builds up to a load is kept (fork)
+
+- **A guest's last actions before it loads a zoo were lost**: they reached the host once its zoo was saved, were refused, and the load took them away
+  from the guest's own game (six brush strokes, 26/12/2026). The guests that are about to load stop first and say so, then the zoo is saved.
+
 ## 0.5.8-gm16 - less work for the host while a guest shapes the ground (fork)
 
 - **Another player's brush strokes are made in fewer changes**: the first edit at once, the next ones gathered for eight frames. A host's graphics

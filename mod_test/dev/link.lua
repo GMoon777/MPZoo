@@ -419,6 +419,27 @@ local function joining()
   for k in global.pairs(r or {}) do if not M.tPeers[k].bJoins then r[k] = nil end end
   return r and global.next(r) and r or nil
 end
+-- What a guest did in the moment before it heard of the new zoo came too late for that zoo and was refused, and its own game lost it with the
+-- load (a guest's last strokes of the brush, 26/12/2026). The guests that are about to load stop first and say so; the zoo is saved then. One
+-- that does not answer is waited for four seconds. True: still waiting.
+M.Halting = function(tOnly, t)
+  if not (M.bPlayed and MPZ.Coop and MPZ.Coop.Rejoin) or M.nSyncExclude or MPZ.bNoHalt then M.tHalt = nil return false end
+  if not M.tHalt then
+    local r, n = {}, 0
+    for _, k in global.ipairs(M.Guests()) do
+      local p = M.tPeers[k]
+      if not p.bBusy and not p.bJoins and (not tOnly or tOnly[k]) then
+        r[k] = true n = n + 1
+        sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "") .. "|halt")
+      end
+    end
+    M.tHalt = { t = t, k = r }
+    return n > 0
+  end
+  if t - M.tHalt.t > 4 then L("a guest did not say that it stopped: the zoo is saved without waiting any longer") return false end
+  for k, b in global.pairs(M.tHalt.k) do if b and M.tPeers[k] then return true end end
+  return false
+end
 local function hostSync(tOnly)
   -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
   local tTo, nMask, nAll = {}, 0, 0
@@ -630,7 +651,12 @@ local function onFrame(s, k)
       -- never in the middle of a load: this one is finished first, then the zoo is asked for again
       L("a zoo is announced while another one is being loaded: asked for afterwards")
       M.bStale = true
-    elseif a[2] == "BEGIN" and M.sRole == "guest" then M.sHostMode = (a[3] or ""):match("^%a+$") guestBegin()
+    elseif a[2] == "BEGIN" and M.sRole == "guest" then
+      M.sHostMode = (a[3] or ""):match("^%a+$")
+      guestBegin()
+      M.tHaltAt = a[4] == "halt" and now() or nil   -- (the host waits for this answer before it saves its zoo: all this player did before it is in it)
+      if M.tHaltAt then send("RESYNC|STOPPED") end
+    elseif a[2] == "STOPPED" and M.sRole == "host" then if M.tHalt and M.tHalt.k[k] then M.tHalt.k[k] = false end
     elseif a[2] == "ASK" and M.sRole == "host" then
       if p then p.bBusy = nil end
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
@@ -1196,6 +1222,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.tPeers, M.tWait, M.tRefused = {}, nil, {}
   M.tNeed, M.tFails, M.tNeedLast, M.tTargets, M.tLater, M.bPartial, M.tAskAt, M.tLastAsk = {}, {}, {}, nil, {}, false, nil, nil
   M.tDiffer, M.tAsked, M.bQuiet, M.tLoadAt = {}, {}, false, nil
+  M.tHalt, M.tHaltAt = nil, nil
   M.bStale = nil
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
@@ -1279,6 +1306,12 @@ M.Tick = function()
       end
     end)
   elseif M.sState ~= "receiving" and M.sState ~= "hostwaiting" then M.bToolTold = nil end
+  if M.tHaltAt and M.sState ~= "receiving" then M.tHaltAt = nil
+  elseif M.tHaltAt and t - M.tHaltAt > 20 then   -- (stopped for a zoo that does not come: asked for)
+    L("the zoo that was announced does not come: asked for")
+    M.tHaltAt, M.sState, M.bHold, M.bAsked = nil, "idle", false, true
+    if M.bUp then send("RESYNC|ASK") else M.bAsked = false end
+  end
   if M.tLoadAt and t >= M.tLoadAt then
     local okM, sMode = pcall(function()
       return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
@@ -1533,7 +1566,9 @@ M.Tick = function()
     local bWait = M.tArrivalWait or guestPlacing()
     local tOnly = bWait and joining() or not M.bWantSync and takeNeeded() or nil
     if MPZ.Coop and MPZ.Coop.bBusy then M.bQuiet = true   -- nothing new is begun, and the save starts once this one is over
+    elseif (M.bWantSync or tOnly) and M.Halting(tOnly, t) then   -- (the guests it goes to stop first)
     elseif M.bWantSync or tOnly then
+      if M.tHalt then for k in global.pairs(M.tHalt.k) do if tOnly then tOnly[k] = true end end M.tHalt = nil end
       if not bWait then M.bWantSync = false end
       M.co = coroutine.create(function() hostSync(tOnly) end)
       run()   -- (at once: an action taken up between now and the next frame was half done in the file)
