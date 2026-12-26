@@ -179,6 +179,10 @@ r, same_, d = who(); check('un employe manquant est embauche, sans rien envoyer 
 G.eval('MPZ.Hire')('Janitor', 60); G.execute('MPZ.tOut = {}'); r, _, d = who()
 check('un employe de trop s\'en va', r == 'OK|STAFFA|0|0|1|0' and G.eval('MPZ.StaffSync.Roster()') == H.eval('MPZ.StaffSync.Roster()'), (r, d))
 r, _, d = who(); check('... une seule fois', r == 'OK|STAFFA|0|0|0|0', (r, d))
+H.execute('''local W = api.world.GetWorldAPIs() local V, fOld, fSp = require("Vector3"), W.transform.SetPosition, api.task.Spawn LATER = {} api.task.Spawn = function(f) LATER[#LATER + 1] = coroutine.create(f) return #LATER end
+  W.transform.SetPosition = function(t, e) return fOld(t, e, V:new(0, 0, 0)) end NEWE = MPZ.Hire("Keeper", 71) W.transform.SetPosition = fOld api.task.Spawn = fSp for _ = 1, 3 do coroutine.resume(LATER[1]) end''')
+w = pump(); H.execute('api.world.GetWorldAPIs().transform:SetPosition(NEWE, require("Vector3"):new(71, 0, 2)) coroutine.resume(LATER[1])'); w2 = pump()
+check('embauche pas encore a sa place : annoncee une fois en place', w == [] and w2 and w2[0].startswith('STAFF|HIRE|') and '|71.000,0.000,2.000|' in w2[0], (w, w2))
 r = H.eval('MPZ.Deliver')('STAFFA|x'); check('l\'hote ne prend la liste de personne', r.startswith('REFUSED|'), r)
 H.eval('MPZ.StaffSync.Uninstall()'); H.eval('function(e) %s:SetSalary(e, 1) end' % ST)(E(H, 's1')); check('apres retrait : plus rien n\'est envoye', pump() == [])
 # animals

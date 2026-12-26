@@ -136,7 +136,7 @@ local function ask(sWhy)
   L("the zoos differ (" .. sWhy .. ")")
   -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
   local K = MPZ.Link
-  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Auto(sWhy) end
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not K.tGive then K.Auto(sWhy) end
 end
 -- New animals of the host's are no reason to stop a player's game for forty seconds, and one load in four of a guest ended on the desktop
 -- (26/12/2026): the player is told, and loads when it suits them. Everything else goes on being shared meanwhile.
@@ -192,7 +192,7 @@ MPZ.Coop.H.DRIFT = function(a)
         M.nAsked = M.nAsked + 1
         L("the exhibits differ (" .. M.sLast .. "), asking the host for its zoo")
         local K = MPZ.Link
-        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync() end
+        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not K.tGive then K.Resync() end
       end
     elseif M.bAuto then ask(M.sLast) end
   end
@@ -232,7 +232,7 @@ MPZ.Coop.H.DRIFTQ = function()
   return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",") .. (bWay and "|w" or "")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
-local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
+local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or K.tGive) and true or false end
 -- ---- the host's new animals, without a load
 --   TWINQ|guid,guid...  ->  TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...   (those in no crate, in a habitat)
 -- The game offers no way to give an animal its GUID, its genes or its age (tried in the real game, 26/12/2026: 997 names of functions). So the guest makes
@@ -253,25 +253,62 @@ M.AskTwins = function(tHost, mine, bWay)   -- -> how many of them can't be made 
   if #r > 0 then MPZ.Coop.N.send("TWINQ|" .. table.concat(r, ",")) M.tBad.animals = 0 end
   return nNot
 end
+-- One animal of this zoo as TWINA and NEWA tell it; nil: not in a habitat, or still in its crate.
+-- (only what the game lists right now: asking it about an animal that is gone stops it)
+local function describe(e, g)
+  local ok, s = pcall(function()
+    if not e or not A:IsAlive(e) or A:IsAnimalBoxed(e) or A:IsEscaped(e) then return nil end
+    local h = A:GetAssignedHabitatEntityID(e)
+    local bIn = false
+    for _, x in pairs(h and W.habitat:GetAnimalsInHabitat(h) or {}) do if x == e then bIn = true break end end
+    local sKey = bIn and MPZ.SetSync and MPZ.SetSync.Key(h)
+    local p = W.transform:CalculateWorldPosition(A:GetAnimalVisual(e))
+    if not sKey or not p or math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then return nil end
+    local function n(v) return string.format("%.9g", tonumber(tostring(v)) or 0) end
+    return table.concat({ g, sKey, n(A:GetGender(e)), A:GetAgeStatus(e) == 0 and "0" or "1", tostring(A:GetSpecies(e)), string.format("%.3f,%.3f,%.3f", p:GetX(), p:GetY(), p:GetZ()),
+      n(A:GetAppearanceColourValue(e)), n(A:GetAppearancePatternValue(e)), (tostring(A:GetName(e) or ""):gsub("[|~;%c]", " ")) }, "~")
+  end)
+  if not ok then L("animal " .. g:sub(1, 8) .. " not described: " .. tostring(s)) return nil end
+  return s
+end
+-- Makes one from that description -> its entity, its GUID here; nil when the game does not. Called by a handler (it waits for the game).
+local function make(s)
+  local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.*)$")
+  local h = g and MPZ.SetSync and MPZ.SetSync.Find(sKey)
+  if not h then return nil end
+  local m = W.money
+  local ok, r = pcall(function()
+    local x, y, z = sPos:match("([^,]+),([^,]+),([^,]+)")
+    local v = require("Vector3"):new(tonumber(x), tonumber(y), tonumber(z))
+    local c = m and m:GetCash()
+    local r = W.facilities:CreateAnimalInHabitatAtTransform(h, math.tointeger(tonumber(sG)), math.tointeger(tonumber(sAdult)), sSpecies, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
+    if c and m:GetCash() < c then m:SetCash(c) end   -- (the game asks its price: it was paid in the hub)
+    return r
+  end)
+  local e, tok = nil, nil
+  if ok and type(r) == "table" then e, tok = r.nEntityID, r.completionToken end
+  if not e then L("animal " .. g:sub(1, 8) .. " (" .. tostring(sSpecies) .. ") could not be made here: " .. tostring(r)) return nil end
+  local n = 0
+  while tok ~= nil and n < 600 and not api.entity.HaveRequestsCompleted(tok) do n = n + 1 coroutine.yield() end
+  local bHere = false
+  for _ = 1, 120 do
+    for _, x in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if x == e then bHere = true break end end
+    if bHere then break end
+    coroutine.yield()
+  end
+  if not bHere then L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") never came") return nil end
+  local gHere = tostring(A:EntityIDToAnimalGUID(e))
+  return e, gHere, function()
+    local fName = MPZ.SetSync.tPrev and MPZ.SetSync.tPrev["animals:SetName"] or A.SetName
+    if sName ~= "" then pcall(fName, A, e, sName) end
+    pcall(A.SetAppearanceColourValue, A, e, tonumber(sCol)) pcall(A.SetAppearancePatternValue, A, e, tonumber(sPat))
+  end, sSpecies
+end
 MPZ.Coop.H.TWINQ = function(a)
   if MPZ.sCoopPeer then return "REFUSED|TWINQ|guest" end
   local mine, r = guids(), {}
   for g in (a[2] or ""):gmatch("[^,]+") do
-    local e = mine[g]
-    -- (only what the game lists right now: asking it about an animal that is gone stops it)
-    local ok, s = pcall(function()
-      if not e or not A:IsAlive(e) or A:IsAnimalBoxed(e) or A:IsEscaped(e) then return nil end
-      local h = A:GetAssignedHabitatEntityID(e)
-      local bIn = false
-      for _, x in pairs(h and W.habitat:GetAnimalsInHabitat(h) or {}) do if x == e then bIn = true break end end
-      local sKey = bIn and MPZ.SetSync and MPZ.SetSync.Key(h)
-      local p = W.transform:CalculateWorldPosition(A:GetAnimalVisual(e))
-      if not sKey or not p or math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then return nil end
-      local function n(v) return string.format("%.9g", tonumber(tostring(v)) or 0) end
-      return table.concat({ g, sKey, n(A:GetGender(e)), A:GetAgeStatus(e) == 0 and "0" or "1", tostring(A:GetSpecies(e)), string.format("%.3f,%.3f,%.3f", p:GetX(), p:GetY(), p:GetZ()),
-        n(A:GetAppearanceColourValue(e)), n(A:GetAppearancePatternValue(e)), (tostring(A:GetName(e) or ""):gsub("[|~;%c]", " ")) }, "~")
-    end)
-    if ok and s then r[#r + 1] = s elseif not ok then L("animal " .. g:sub(1, 8) .. " not described: " .. tostring(s)) end
+    r[#r + 1] = mine[g] and describe(mine[g], g)
   end
   return "TWINA|" .. table.concat(r, ";")
 end
@@ -279,41 +316,126 @@ MPZ.Coop.H.TWINA = function(a)
   if not MPZ.sCoopPeer or sharing() then return "OK|TWINA|0" end
   local nMade = 0
   for s in tostring(a[2] or ""):gmatch("[^;]+") do
-    local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.*)$")
-    local h = g and MPZ.SetSync and MPZ.SetSync.Find(sKey)
-    if h and not guids()[g] then
-      local ok, r = pcall(function()
-        local x, y, z = sPos:match("([^,]+),([^,]+),([^,]+)")
-        local v = require("Vector3"):new(tonumber(x), tonumber(y), tonumber(z))
-        return W.facilities:CreateAnimalInHabitatAtTransform(h, math.tointeger(tonumber(sG)), math.tointeger(tonumber(sAdult)), sSpecies, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
-      end)
-      local e, tok = nil, nil
-      if ok and type(r) == "table" then e, tok = r.nEntityID, r.completionToken end
-      if not e then L("animal " .. g:sub(1, 8) .. " (" .. tostring(sSpecies) .. ") could not be made here: " .. tostring(r))
-      else
-        local n = 0
-        while tok ~= nil and n < 600 and not api.entity.HaveRequestsCompleted(tok) do n = n + 1 coroutine.yield() end
-        local bHere = false
-        for _ = 1, 120 do
-          for _, x in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if x == e then bHere = true break end end
-          if bHere then break end
-          coroutine.yield()
-        end
-        if not bHere then L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") never came")
-        else
-          nMade = nMade + 1
-          MPZ.tTwin[tostring(A:EntityIDToAnimalGUID(e))] = g
-          M.tTwinTry[g] = nil
-          local fName = MPZ.SetSync.tPrev and MPZ.SetSync.tPrev["animals:SetName"] or A.SetName
-          if sName ~= "" then pcall(fName, A, e, sName) end
-          pcall(A.SetAppearanceColourValue, A, e, tonumber(sCol)) pcall(A.SetAppearancePatternValue, A, e, tonumber(sPat))
-          L("animal " .. g:sub(1, 8) .. " of the host's (" .. sSpecies .. ") made here without a load")
-        end
+    local g = s:match("^(.-)~")
+    if g and not guids()[g] then
+      local e, gHere, fLook, sSpecies = make(s)
+      if e then
+        nMade = nMade + 1
+        MPZ.tTwin[gHere] = g
+        M.tTwinTry[g] = nil
+        fLook()
+        L("animal " .. g:sub(1, 8) .. " of the host's (" .. sSpecies .. ") made here without a load")
       end
     end
   end
   M.tMine = nil   -- worked out again before the next comparison
   return "OK|TWINA|" .. nMade
+end
+-- ---- a guest's new animals, without a load
+--   NEWA|bill~cash~credits|animals as in TWINA   ->   NEWB|bill|guid=guid at the host,guid=,...   ("guid=": the host's game did not make that one)
+-- The other way round: the host makes one like each animal a guest brought from the hub and pays what they cost. The guest keeps its own, under the GUID
+-- of the host's; the third player gets one like the host's (TWINQ). Before, the guest's whole zoo became everybody's: a load for each other player. The
+-- zoo that is kept is the host's, so an animal a guest brings has other genes and another age in it. MPZ.bNoGuestLook = true: the whole zoo, as before.
+-- What waits to be given is in MPZ.Link.tGive, which outlives a load: { want = { [guid] = true }, rec = { [guid] = text }, bad = { [guid] = tries }, bills = { ... } }
+MPZ.Coop.H.NEWA = function(a)
+  local K = MPZ.Link
+  if MPZ.sCoopPeer or not K then return "REFUSED|NEWA|guest" end
+  K.tGot, K.tPaid = K.tGot or {}, K.tPaid or {}   -- (asked twice when an answer is late: made once, paid once)
+  local r = {}
+  for s in tostring(a[3] or ""):gmatch("[^;]+") do
+    local g = s:match("^(.-)~")
+    if g and not K.tGot[g] then
+      local e, gHere, fLook, sSpecies = make(s)
+      if e then
+        K.tGot[g] = gHere
+        fLook()
+        L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") a guest brought from the hub made here: " .. gHere:sub(1, 8))
+      end
+    end
+    if g then r[#r + 1] = g .. "=" .. (K.tGot[g] or "") end
+  end
+  local sBill, sCash, sCc = tostring(a[2] or ""):match("^(.-)~(.-)~(.*)$")
+  if sBill and sBill ~= "" and not K.tPaid[sBill] then
+    K.tPaid[sBill] = true
+    local ok, err = pcall(function()
+      local m, c, cc = W.money, tonumber(sCash) or 0, tonumber(sCc) or 0
+      if c ~= 0 then m:SetCash(m:GetCash() + c) end
+      if cc ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + cc) end
+    end)
+    L("a guest's shopping in the hub: " .. sCash .. " cash, " .. sCc .. " credits -> " .. tostring(ok) .. " " .. tostring(err or ""))
+  end
+  M.tMine = nil
+  return "NEWB|" .. (sBill or "") .. "|" .. table.concat(r, ",")
+end
+MPZ.Coop.H.NEWB = function(a)
+  local K = MPZ.Link
+  local G = MPZ.sCoopPeer and K and K.tGive
+  if not G then return "OK|NEWB" end
+  if a[2] ~= "" and G.bills[1] and G.bills[1].id == a[2] then table.remove(G.bills, 1) end
+  for g, h in (a[3] or ""):gmatch("([^,=]+)=([^,]*)") do
+    if h ~= "" then
+      if G.want[g] then L("animal " .. g:sub(1, 8) .. " is in the host's zoo now, as " .. h:sub(1, 8)) end
+      G.want[g], G.rec[g], G.bad[g] = nil, nil, nil
+      if K.tNew then K.tNew[g] = nil end
+      -- (the zoo may have been loaded since: the host's animal is here then)
+      local mine = guids()
+      if mine[g] and not mine[h] then MPZ.tTwin[g] = h end
+    elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 end
+  end
+  G.tNext = 0
+  M.tMine = nil
+  return "OK|NEWB"
+end
+-- tNew: GUIDs known to be new; tPlaced: all that are in a habitat or an exhibit. -> false: they have to go with the whole zoo
+M.Give = function(tNew, tPlaced, nCash, nCc)
+  local K = MPZ.Link
+  if MPZ.bNoGuestLook or not (K and K.sRole == "guest") then return false end
+  local mine, G = guids(), K.tGive or { want = {}, rec = {}, bad = {}, bills = {} }
+  local tWant = {}
+  for g in pairs(tNew or {}) do
+    if mine[g] then tWant[g] = true
+    elseif tPlaced and tPlaced[g] then L("an exhibit animal among the new ones: the whole zoo is shared") return false end
+  end
+  for g in pairs(mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
+  local n = 0
+  for g in pairs(tWant) do G.want[g] = true n = n + 1 end
+  if (nCash or 0) ~= 0 or (nCc or 0) ~= 0 then
+    G.bills[#G.bills + 1] = { id = string.format("%.0f%s", api.time.GetTotalTimeUnscaled() * 1000, (next(tWant) or "x"):sub(1, 8)), c = nCash or 0, cc = nCc or 0 }
+  end
+  K.tGive = G
+  G.tNext = 0
+  L(n .. " new animal(s) to tell the host about, one by one")
+  return true
+end
+M.GiveTick = function()
+  local K = MPZ.Link
+  local G = K and K.tGive
+  if not G or not MPZ.sCoopPeer then return end
+  local t = api.time.GetTotalTimeUnscaled()
+  if t < (G.tNext or 0) then return end
+  local mine, r, nLeft, bHard = guids(), {}, 0, false
+  for g in pairs(G.want) do
+    if not G.rec[g] and mine[g] then G.rec[g] = describe(mine[g], g) end
+    if not mine[g] and not G.rec[g] then G.want[g] = nil   -- (sold, or gone with a load before it could be described)
+    else
+      nLeft = nLeft + 1
+      if (G.bad[g] or 0) >= 3 then bHard = true
+      elseif G.rec[g] and #r < 5 then r[#r + 1] = G.rec[g] end
+    end
+  end
+  local b = G.bills[1]
+  if #r > 0 or b then
+    MPZ.Coop.N.send("NEWA|" .. (b and string.format("%s~%.0f~%.0f", b.id, b.c, b.cc) or "") .. "|" .. table.concat(r, ";"))
+    G.tNext = t + 60   -- (told again if no answer comes)
+  elseif nLeft == 0 then
+    K.tGive = nil
+    if K.GiveDone then K.GiveDone() end
+  elseif bHard then
+    -- the host's game can't make these: the whole zoo, as before
+    L("the host's game did not make " .. nLeft .. " of the new animals: the whole zoo is shared")
+    K.tGive = nil
+    K.bHandoffPending = true
+  else G.tNext = t + 5 end   -- (none can be described yet)
 end
 MPZ.Coop.H.DRIFTA = function(a)
   if sharing() then return "OK|DRIFTA" end
@@ -331,7 +453,8 @@ MPZ.Coop.H.DRIFTA = function(a)
   if nMine > 0 then
     L(nMine .. " animal(s) brought from the hub never reached the host")
     local now = api.time.GetTotalTimeUnscaled()
-    if nMissing == 0 and now >= (K.tNewNext or 0) and K.ShareZoo then
+    if M.Give(K.tNew) then return "OK|DRIFTA"
+    elseif nMissing == 0 and now >= (K.tNewNext or 0) and K.ShareZoo then
       K.nNewTries = (K.nNewTries or 0) + 1
       K.tNewNext = now + (({ 60, 180 })[K.nNewTries] or 600)
       K.ShareZoo("animals brought from the hub that the host does not have")
@@ -567,6 +690,7 @@ M.Uninstall = function()
   MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA, MPZ.Coop.H.PARTSQ, MPZ.Coop.H.PARTSA = nil, nil, nil, nil, nil
   MPZ.nDriftGen = MPZ.nDriftGen + 1
   MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA, MPZ.Coop.H.TWINQ, MPZ.Coop.H.TWINA = nil, nil, nil, nil, nil
+  MPZ.Coop.H.NEWA, MPZ.Coop.H.NEWB = nil, nil
 end
 -- An animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua). With escapes off the game puts an animal that is
 -- outside straight back at the gate, and forgets that a caught one had got out (seen on 22/12/2026): they are off only while no animal of

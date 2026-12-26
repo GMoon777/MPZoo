@@ -13,7 +13,7 @@ if MPZ.StaffSync and MPZ.StaffSync.Uninstall then pcall(MPZ.StaffSync.Uninstall)
 local W = api.world.GetWorldAPIs()
 local S, R, T = W.staff, W.research, W.transform
 local Vector3 = require("Vector3")
-local M = { tByKey = {}, tKeyOf = {}, tPrev = {}, nSent = 0, nRecv = 0, nHired = 0, nNotSent = 0, tLog = {} }
+local M = { tByKey = {}, tKeyOf = {}, tPrev = {}, nSent = 0, nRecv = 0, nHired = 0, nNotSent = 0, tLog = {}, tLate = {} }
 MPZ.StaffSync = M
 local tApi = { staff = S, research = R }
 local bApply = false   -- true while a call of the peer is being applied here (so it is not sent back)
@@ -157,11 +157,21 @@ wrap("staff", "SetStaffMemberSuspended", function(n, e, bSusp)
     if sKey then send("STAFF|LIFT|" .. sKey) end   -- a preview being created has no key: nothing to say
     return
   end
+  if sKey and M.tLate[sKey] then return end   -- (told in a moment, with the place it has then)
   if sKey then send("STAFF|MOVE|" .. sKey .. "|" .. pos(e)) return end
   sKey = newKey()
   register(sKey, e)
   M.nHired = M.nHired + 1
-  send("STAFF|HIRE|" .. sKey .. "|" .. staffType(e) .. "|" .. pos(e) .. "|" .. (enc(try(function() return S:GetStaffRawName(e) end)) or "z"))
+  local function tell() send("STAFF|HIRE|" .. sKey .. "|" .. staffType(e) .. "|" .. pos(e) .. "|" .. (enc(try(function() return S:GetStaffRawName(e) end)) or "z")) end
+  -- One just made has no place yet for some frames (real game, 26/12/2026: the first one hired was told at 0,0,0, the middle of the map).
+  if pos(e) ~= "0.000,0.000,0.000" then tell() return end
+  M.tLate[sKey] = true
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local n = 0
+    while n < 300 and MPZ.StaffSync == M and M.tByKey[sKey] == e and try(function() return pos(e) end) == "0.000,0.000,0.000" do n = n + 1 if api.task.YieldFrame() then return end end
+    M.tLate[sKey] = nil
+    if MPZ.StaffSync == M and M.tByKey[sKey] == e then tell() end
+  end)
 end)
 
 -- ---------------------------------------------------------------- applying the peer's calls

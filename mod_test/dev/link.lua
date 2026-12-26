@@ -727,7 +727,7 @@ local function onFrame(s, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
   elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PARTSA" or c == "TWINA" or c == "WHERE" or c == "WHEREA" or c == "SAMEQ" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
-  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
+  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end
@@ -852,6 +852,7 @@ M.Took = function(g, b)
     for i = #t, 1, -1 do if t[i] == g then global.table.remove(t, i) end end
   end
 end
+M.GiveDone = function() send("HANDOFF|DROP") end   -- (the others may send theirs)
 M.WatchArrivalWait = function()
   local w = M.tArrivalWait
   if not w then return end
@@ -899,6 +900,8 @@ M.WatchArrivalWait = function()
   elseif M.sHostMode == "ScenarioCareer" then
     -- a career's story is the host's: its zoo is never replaced by a guest's (cash and medals would be lost or given twice)
     announce("En carrière, seul l'hôte peut faire venir des animaux du hub : ceux-ci ne seront pas gardés.", "In a career, only the host can bring animals from the hub: these will not be kept.")
+  elseif MPZ.Drift and MPZ.Drift.Give and MPZ.Drift.Give(M.tNew, set, M.nHubSpent, M.nHubSpentCc) then
+    M.nHubSpent, M.nHubSpentCc, M.tBefore = nil, nil, nil   -- (the host makes one like each of them: nobody loads, driftsync.lua)
   else
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
   end
@@ -1267,6 +1270,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
   M.tAway, M.bRebaseLate, M.tBackAt, M.tTook, M.sAnimals = nil, nil, nil, nil, nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
+  M.tGive, M.tBefore, M.tGot, M.tPaid = nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
 end
@@ -1399,7 +1403,9 @@ M.Tick = function()
     end
     if M.sRole == "host" then M.tHubs = M.tHubs or {} M.tHubs[0] = M.tHubs[0] or t if M.bUp then send("LOBBY|AWAY|1") end end
     M.nLack = nil
-    if M.sRole == "guest" and M.bUp then send(((M.sAnimals or "HANDOFF|ASK|?"):gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")), "HANDOFF|HUB|1") end
+    -- (its zoo takes nobody's place when its new animals are told one by one: whether it has all of the host's does not matter)
+    if M.sRole == "guest" and M.bUp then send(MPZ.bNoGuestLook and ((M.sAnimals or "HANDOFF|ASK|?"):gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")) or "HANDOFF|HUB|1|?", "HANDOFF|HUB|1") end
+    if M.sRole == "guest" and not M.tBefore and M.sAnimals and M.sAnimals ~= "HANDOFF|ASK|?" then M.tBefore = {} for g in M.sAnimals:sub(13):gmatch("[^,]+") do M.tBefore[g] = true end end
     local sTurn = M.ArrivalsTaken()
     if sTurn and MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sTurn .. " est dans le hub ou fait venir des animaux : vous pouvez acheter, mais attendez son retour pour envoyer.",
       sTurn .. " is in the hub or bringing animals: you can buy, but wait for their turn to end before sending any.", true) end
@@ -1430,6 +1436,10 @@ M.Tick = function()
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
   if M.sRole == "guest" and bStable and not M.bInHub and MPZ.bSession and MPZ.nTicks % 120 == 0 then M.sAnimals = askText() end   -- (told on the way into the hub, where it can no longer be read)
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
+  if M.tGive and M.sRole == "guest" and M.bUp and bStable and not M.bInHub and MPZ.bSession and M.sState == "idle" and not M.bHold and MPZ.nTicks % 30 == 0 and MPZ.Drift and MPZ.Drift.GiveTick
+    and MPZ.Coop and #MPZ.Coop.tInject == 0 and #(M.tAhead or {}) == 0 and not MPZ.Coop.bBusy then
+    local ok, err = pcall(MPZ.Drift.GiveTick) if not ok then L("new animals: " .. tostring(err)) end
+  end
   if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
   -- (not in the first minute of a guest that has just loaded: two loads in a row, three seconds apart, 26/12/2026)
   if M.tShareAt and t >= M.tShareAt and M.sRole == "host" and t - (M.tLastDone or -999) < 60 then M.tShareAt = M.tLastDone + 60 end
@@ -1507,7 +1517,9 @@ M.Tick = function()
         return
       end
       -- the animals this player brought and that did not come with the host's zoo: said, never passed over in silence
+      M.tBefore = nil
       if M.tNew then
+        for g in global.pairs(M.tGive and M.tGive.rec or {}) do M.tNew[g] = nil end   -- (the host is still told about these)
         local tHere, nGone = aliveGuids(), 0
         if tHere then nGone = lacking(M.tNew, tHere) end
         M.tNew = nil

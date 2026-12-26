@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.8-gm26 - a guest's new animals appear without a load (fork)
+
+- **When a guest brings animals from the hub, nobody loads the zoo any more.** The guest used to hand its whole zoo over, and the host and the third player
+  loaded it. It now tells the host about each animal (`NEWA`), and the host's game makes one of the same species, sex, place, name and colours and pays what was
+  spent in the hub. The guest keeps its own animal; the third player gets one like the host's. The price: the host's zoo is the one that is kept, so that
+  animal has other genes and another age in it. `MPZ.bNoGuestLook = true` hands the whole zoo over as before.
+- An answer that is lost makes no second animal and no second bill. What was not told yet outlives a load.
+- A guest whose zoo lacks some of the host's animals no longer has to load before it may send any.
+- The whole zoo is still handed over for exhibit animals, and when the host's game can't make an animal.
+- The first employee hired could be told at 0,0,0 (real game, 26/12/2026). An employee without a place yet is told once it has one.
+
 ## 0.5.8-gm25 - the host's new animals appear without a load (fork)
 
 - **An animal the host buys, brings from the hub or sees born is made in the other games too, within half a minute, and nobody loads the zoo.** Same species, sex,
