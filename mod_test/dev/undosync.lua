@@ -19,7 +19,9 @@ end
 -- the name of a change this player makes
 function U:Key()
   self.nLast = self.nLast + 1
-  return self.sMe .. ":" .. self.nLast
+  local k = self.sMe .. ":" .. self.nLast
+  self:Heard(k)
+  return k
 end
 
 local function known(self, k)
@@ -126,7 +128,7 @@ function U:Told(sText)
   for s in tostring(sText):gmatch("[^,]+") do
     local k, n = s:match("^(.+)~(%d+)$")
     n = math.tointeger(tonumber(n))
-    if not k or not n then return false end
+    if not k or not n or n > 1000000 then return false end
     t[#t + 1] = { k = k, n = n }
   end
   if not t[1] then return false end

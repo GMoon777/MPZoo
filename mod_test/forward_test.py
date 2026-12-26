@@ -22,4 +22,7 @@ r = go('PARTS|' + g.replace('|', '\x1d'), 'OK|PARTS|900:77'); check('... in a se
 g = g.replace(':55,56', 'N'); r = go(g, 'OK|PLACE|900|77'); check('... a group just made: as it came', r == [(g.replace('900', '77'), 1)], r)
 m = 'MOVE|55|1|2|3|0|0|1|0|1|0|1|TG12:56'; r = go(m, 'OK|MOVE|55'); check('... a part moved to another group', r and r[0][0].endswith('|TG12:\x0556\x06'), r)
 r = go(head + '|' + items, 'REFUSED|CHUNKS|x'); check('refused here: nothing goes on', r == [], r)
+for s, res in ((g, 'OK|PLACE|900|77'), (m, 'OK|MOVE|55'), ('DELETE|55~Plant', 'OK|DELETE'), ('PARTS|' + items, 'OK|PARTS|900:77')):
+    OUT.clear(); L.execute('HD.fwd = function(s, k) out(s .. "\\31" .. tostring(HD.sKey), k) end function named(s, res) local a = { sKey = "ab:7" } for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end tForward.DELETE = true forward(a, res, 1) end'); L.globals().named(s, res)
+    check('%s goes on with the name of the change' % s.split('|')[0], len(OUT) == 1 and OUT[0][0].endswith('\x1fab:7') and L.eval('HD.sKey') is None, OUT)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

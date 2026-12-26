@@ -1389,6 +1389,8 @@ prevCommit = function(pt, sName, ...)
   local t = sName and { sName } or HD.tKeys
   if not t or not t[1] then t = { HD.US:Key() } HD.US:Quiet(t[1]) end
   HD.US:Made(t)
+  -- (told to the others, then undone by one of them before it was made here: a commit asked during an action of another player)
+  if HD.US:Next() == "UNDO" and MPZ.Coop.tInject then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end
   return wt
 end
 -- What each step for undo holds (undosync.lua). Kept from one session to the next in the same zoo: the game keeps its steps too.
@@ -1857,6 +1859,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
     MPZ.bInCommit = true
     HD.sKey = HD.US:Key()
     sName = HD.sKey
+    local sNext = HD.sNext and MPZ.nTicks - HD.nNext < 600 and HD.sNext
+    HD.sNext = nil
     HD.nCommits = HD.nCommits + 1
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
@@ -2198,8 +2202,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if sWhy then uncovered(sWhy)
     elseif tStats.nSent == nSent0 and not fnAfterCommit then
       -- nothing the others have to know: nor its undo. Unless it was told before it was made, with a name (HD.nextName)
-      if HD.sNext and MPZ.nTicks - HD.nNext < 600 then sName = HD.sNext else HD.US:Quiet(sName) end
-      HD.sNext = nil
+      if sNext then sName = sNext else HD.US:Quiet(sName) end
     end
   end
   local fn = fnAfterCommit
@@ -3387,7 +3390,7 @@ local function stampDo(a, st)
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
   postOps(clh)
-  prevCheckpoint({ sMode = a[2] == "shape" and "TerrainShapeStampMode" or "TerrainHeightStampMode" })
+  prevCheckpoint(HD.undoData({ sMode = a[2] == "shape" and "TerrainShapeStampMode" or "TerrainHeightStampMode" }))
   return over("OK|STAMP")
 end
 H.STAMP = function(a)
@@ -3573,7 +3576,7 @@ H.LAKE = function(a)
     wt = prevCommit(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
   end
-  prevCheckpoint({})
+  prevCheckpoint(HD.undoData({}))
   return "OK|LAKE"
 end
 -- BARRIER|added posts|added panels|removed post ids|removed panel ids|added gates|removed gates   (ids are the sender's entity ids)
@@ -4149,8 +4152,15 @@ HD.undoStep = function(sWhat)
 end
 HD.undoTold = function(a)
   -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
-  if (a[1] == "REDO" or HD.undoRide() or HD.US:Ride(a[2])) and not HD.leaveTrack() then return "REFUSED|" .. a[1] end
-  acquire() wait(idle) strokeEnd()
+  -- (an even number: something is done again)
+  if (a[1] == "REDO" or (a[2] or "+") == "+" or (a[2] .. ","):find("~%d*[02468],") or HD.undoRide() or HD.US:Ride(a[2])) and not HD.leaveTrack() then
+    if a[2] == "+" then uncovered("an undo this game could not do") end
+    return "REFUSED|" .. a[1]
+  end
+  acquire() wait(idle)
+  -- (a change of this player made just now and not told yet: the others must hear of it before they hear that it is undone)
+  for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end
+  wait(idle) strokeEnd()
   HD.undoCheck()
   if not a[2] then return HD.undoStep(a[1]) and "OK|" .. a[1] or "REFUSED|" .. a[1] end
   local tSay, tNames = {}, {}
@@ -4224,9 +4234,9 @@ local function forward(a, res, nFromK)
   local tOthers = {}
   for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
   if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
-  local c = a[1]
+  local c, sName = a[1], a.sKey
   local function out(s, n)   -- (with the name it came with)
-    HD.sKey = a.sKey
+    HD.sKey = sName
     local ok, err = pcall(HD.fwd, s, n)
     HD.sKey = nil
     if not ok then error(err, 0) end
@@ -4343,12 +4353,15 @@ HD.atTools(function()
           if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
           s = nil
         end
-        if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
+        if s and k ~= 0 and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
           if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "GUEST" and s ~= "OK|GUESTS" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           a.sKey = s:match("\31([^\31]*)$")
-          if a.sKey then s = s:sub(1, -2 - #a.sKey) end
+          if a.sKey then
+            s = s:sub(1, -2 - #a.sKey)
+            if #a.sKey > 40 or not a.sKey:find("^%x+:%d+$") then a.sKey = nil end
+          end
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
           if tReply[a[1]] then
@@ -4391,7 +4404,7 @@ HD.atTools(function()
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
               matchBlueprints(k)
             end
-          elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
+          elseif bLink and k ~= 0 and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
             -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
             -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
             L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")

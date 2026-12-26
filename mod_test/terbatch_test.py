@@ -70,6 +70,7 @@ return function(G)
   return { feed = function(at, k, s) FR[#FR + 1] = { at = at, k = k, s = s } end,
     run = function(n) for _ = 1, n do nF = nF + 1 if coroutine.status(P) ~= "dead" then local ok, e = coroutine.resume(P) if not ok then log("PUMP ERROR " .. tostring(e)) end end end end,
     stop = function() bStop = true end, hold = function(b) MPZ.Link.bHold = b end, nobatch = function() MPZ.bNoTerBatch = true end,
+    inject = function(s, k) tInject[#tInject + 1] = { k = k, s = s } end,
     log = function() return table.concat(LOG, "\\n") end, nTer = function() return tStats.nTer or 0 end, frame = function() return nF end }
 end
 """
@@ -129,8 +130,10 @@ w.hold(False); w.run(30); check('released: the rest follows', ops(w) == 'dig0 di
 # 9. the host's clock read right behind an edit waits for that edit: no longer fresh. Read with nothing before it: fresh
 w = world(); w.run(3); w.feed(4, 1, T('dig', 1)); w.feed(4, 1, 'SIM|1'); w.feed(30, 1, 'SIM|2'); w.run(40)
 check('the clock behind an edit is said to be late, the next one is not', lines(w, 'sim') == ['sim true', 'sim nil'], lines(w, 'sim'))
+# what the host asks of itself (undoRedo) comes through, and nobody is answered
+w = world(); w.inject('UNDO|+', 0); w.run(5); check('an undo the host asks of itself is made, nobody is answered', 'undo' in w.log().split('\n') and not lines(w, 'to'), w.log())
 # 10. each edit has a name (undosync.lua): the change made of several has all of them, a third player gets each edit with its own
 w = world()
-for i in range(3): w.feed(1, 1, T('dig', i) + '\x1fg:%d' % i)
-w.run(40); check('edits put together in one change keep their names, passed on too', lines(w, 'made[') == ['made[dig0 dig1 dig2]F=g:0,g:1,g:2'] and [x[-4:] for x in lines(w, 'fwd2:')] == ['\x1fg:%d' % i for i in range(3)], w.log())
+for i in range(3): w.feed(1, 1, T('dig', i) + '\x1fa:%d' % i)
+w.run(40); check('edits put together in one change keep their names, passed on too', lines(w, 'made[') == ['made[dig0 dig1 dig2]F=a:0,a:1,a:2'] and [x[-4:] for x in lines(w, 'fwd2:')] == ['\x1fa:%d' % i for i in range(3)], w.log())
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

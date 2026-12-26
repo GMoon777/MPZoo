@@ -17,7 +17,7 @@ def quiet(sec=40):
 def plants(pc, dz, n): lua(pc, "MPZ.tGroup={sOp='PLACE',sName='%s',n=%d,x=%s,y=2.25,z=%s} return dofile('%st_group.lua')" % (NAME, n, X, Z + dz, D), 3)
 def stroke(pc, dz): lua(pc, "MPZ.tStroke={x=%s,y=2.2,z=%s,n=8,nStep=0.8,nRadius=4,nStrength=0.3} return dofile('%st_stroke.lua')" % (X, Z + dz, D), 3)
 def ask(pc, k): lua(pc, 'if not api.undo.IsBusy() and api.undo.Can%s() then api.undo.%s() end return 1' % (k, k), 3)
-POLL = {True: "local N=MPZ.N if not MPZ.fnPoll0 then MPZ.fnPoll0=N.poll N.poll=function() return -1 end end return 1", False: "if MPZ.fnPoll0 then MPZ.N.poll=MPZ.fnPoll0 MPZ.fnPoll0=nil end return 1"}
+POLL = {True: "local N=getmetatable(MPZ.Coop.N).__index if not MPZ.fnPoll0 then MPZ.fnPoll0=N.poll N.poll=function() return -1 end end return 1", False: "if MPZ.fnPoll0 then getmetatable(MPZ.Coop.N).__index.poll=MPZ.fnPoll0 MPZ.fnPoll0=nil end return 1"}
 def hold(b): two(*[lambda pc=pc: lua(pc, POLL[b], 3) for pc in (1, 2)])
 def crossed(f1, f2):
     """both act, neither hears of the other until both are done"""

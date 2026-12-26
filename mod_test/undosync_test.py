@@ -155,6 +155,8 @@ bad, und, ref = many(2, p=0.9, keep=10**6); check('two players who never stop: t
 for n in (2, 3): bad, und, ref = many(n, real=True); check('the same with what coop.lua itself does, %d players, %d undos and redos' % (n, und), not bad and ref == 0 and und > 5 * N, (bad[:3], ref))
 bad, und, ref = many(3, p=0.5, keep=49); check('with the 49 steps the game keeps: the same, or refused by a game that has not got the step any more (%d in %d parts)' % (ref, N), not bad, bad[:3])
 bad, und, ref = many(2, old=True); check('(as it was: %d parts out of %d end up different)' % (len(bad), N), len(bad) > N // 4, len(bad))
+import re
+bad = [l for l in re.findall(r'prevCheckpoint\([^\n]*', COOP) if 'undoData' not in l and l != 'prevCheckpoint(...)']; check('every step marked by coop.lua is known here', not bad and COOP.count('prevCheckpoint(') >= 5, bad)
 # one case after the other, by hand
 M.nSteps = 49
 def two(): net = Net(random.Random(1), 2); return net, net.g[0], net.g[1]
