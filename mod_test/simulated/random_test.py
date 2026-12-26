@@ -27,11 +27,11 @@ package.preload["Quaternion"] = function() return { FromFU = function(f, u) retu
 package.preload["TransformQ"] = function() return { FromOrPos = function(q, v) return { q = q, v = v } end } end
 local O = {} O.__index = O
 O.SetTransform = function(o, t) o.c.q, o.c.v = t.q, t.v end
-O.GetPosition = function(o) return o.c.v end O.GetQuaternion = function(o) return o.c.q end O.GetScale = function() return 1 end O.SetScale = function() end
+O.GetPosition = function(o) return o.c.v end O.GetQuaternion = function(o) return o.c.q end O.GetScale = function(o) return SCALE and SCALE[o.c.id] or 1 end O.SetScale = function(o, n) SCALE = SCALE or {} SCALE[o.c.id] = n end
 O.GetPlacementPartID = function(o) return o.c.id end
 local HM = {} HM.__index = HM
 HM.CreateNewPart = function(h, s) local c = { kind = "P", s = s, id = newId() } h.t[#h.t + 1] = c return c end
-HM.EditExistingPart = function(h, id) has1(id, "edit") local c = { kind = "M", id = id, s = (part(PARK.parts[id])) } h.t[#h.t + 1] = c return c end
+HM.EditExistingPart = function(h, id) has1(id, "edit") local c = { kind = "M", id = id, s = (part(PARK.parts[id])), v = W.transform:CalculateWorldPosition(id), q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end } } h.t[#h.t + 1] = c return c end
 HM.DestroyExistingPart = function(h, id) has1(id, "destroy") local c = { kind = "D", id = id } h.t[#h.t + 1] = c return c end
 HM.StartEditingPart_Scenery = function(h, c) if c.kind ~= "P" then has1(c.id, "start") end return setmetatable({ c = c }, O) end
 HM.StartEditingParts_Scenery = function(h, t) local r = {} for i, c in ipairs(t) do r[i] = setmetatable({ c = c }, O) end return r end

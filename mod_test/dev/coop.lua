@@ -4011,14 +4011,15 @@ HD.fixPart = function(p, sGone)
   local k, s = nFrom, nil
   if sGone then s = "DELETE|" .. sGone:gsub("[^%w_,~%-. ]", "")
   else
-    local W = api.world.GetWorldAPIs()
-    local t = W.transform:CalculateWorldTransform(W.scenery_puppets:PlacementIDToEntityID(p.id))
-    local v, f, u = t:GetPos(), t:GetF(), t:GetU()
-    local okS, nS = pcall(function() return t:GetScale() end)
+    -- (its size can only be read from an edit of it, which is then left undone: tried in the real game, 26/12/2026)
+    local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
+    local c = clh:EditExistingPart(p.id, 0, tok)
+    wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+    if PL:GetPartResourceName(p.id) ~= p.sName then error("no longer there", 0) end
+    local sAt = xform(clh:StartEditingPart_Scenery(c))
     p.obj = { GetPlacementPartID = function() return p.id end }
     if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, p.id) end
-    s = "PLACE|" .. p.id .. "|" .. p.sName .. "|" .. table.concat({ f9(v:GetX()), f9(v:GetY()), f9(v:GetZ()), f9(f:GetX()), f9(f:GetY()), f9(f:GetZ()),
-      f9(u:GetX()), f9(u:GetY()), f9(u:GetZ()), f9(okS and tonumber(nS) or 1) }, "|") .. partText(p)
+    s = "PLACE|" .. p.id .. "|" .. p.sName .. "|" .. sAt .. partText(p)
   end
   local q = tQueue[k]
   if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
