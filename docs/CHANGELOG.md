@@ -1,5 +1,327 @@
 # Changelog
 
+## 0.5.8-gm31 - exhibit animals without a load (fork)
+
+- **An animal added to an exhibit, by anybody, appears in every game without a load.** A birth, a death, a sale or a purchase in an exhibit used to leave the zoos different
+  until everybody loaded, and a guest's new exhibit animal sent its whole zoo to the others. Each game now makes or removes the one animal
+  (`EXQ`, `EXA`, exhibit.lua). Its species, sex, name and contraceptive setting are those of the original; its age, colours and genes come right with the next load.
+- **Naming, selling, storing and placing such an animal reaches the others.** Each game gives the animal its own id, so they now go by the host's.
+- **An exhibit animal put in storage can be placed again by any player.** The other games refused it because it was in no exhibit at that moment.
+- An animal the host does not know yet is told to the host, never taken away.
+- To install by hand, copy the whole MPZoo folder: it has one new file, `exhibit.lua`.
+
+## 0.5.8-gm30 - burrow entrances placed by a guest (fork)
+
+- **The host's game accepts a burrow entrance another player places or moves.** It refused every one as "obstructed". The entrance digs a hole in the previewed ground
+  and was judged by the ground as it was before; the game's own tool sets it down again in every frame. What is refused is now set down again too, up to 20
+  frames; one or two are enough (12 of 12 in the real game). Two entrances within a few metres of each other can still be refused.
+- The log names only the true reasons when the game refuses something; the list used to be cut off before the one that mattered.
+
+## 0.5.8-gm29 - one object put right instead of a whole zoo (fork)
+
+- **The crash to desktop a second after a load.** The mod kept the last thing a player had in hand (its list of changes, `HD.clLast`) when a zoo was left. Lua destroyed
+  it in the next zoo, where it no longer belonged, and the game stopped. It depended on when Lua cleaned up, so it seemed random: 2 of 15 loads. With the clean-up
+  forced right after the load it came in 4 of 6 loads with an object in hand and in none without; with the fix in none of 12.
+- **An object that is missing, stands elsewhere or is too many in a guest's zoo is put right by itself**, usually within a minute or two, without a load and without
+  a word. The guest names the ones that differ (`WHEREF`), the host sends what it would have sent when they were built. `MPZ.bNoPartFix = true` switches it off.
+- **The comparison of places had never worked in play.** While a message is answered the mod counts as busy, and the check for a quiet moment took that for somebody
+  building, so every difference was dropped unseen. It also waited for 8 seconds in which nobody builds: 11 comparisons in an hour and a half (guest's log).
+  Now only the player's own hands have to be empty.
+- At most 40 objects at once, and a kind of object at most twice in ten minutes: a ball that the animals push is left alone. Fences, paths and ground are still told, not
+  put right.
+
+## 0.5.8-gm28 - copied animals keep their genes and their age (fork)
+
+- **An animal that arrives without a load has the genes, the grades and the age of the original**, whoever brought it. The game has no function for it, so a small
+  library of ours, `mpzgene.dll`, writes the 72 genes and the age into the animal the game has just made (`GENEQ`, `GENEA`, gene.lua). It finds the animal by its
+  own genes, checks its number and age again just before it writes, and writes all or nothing. `mpzoo.dll` is unchanged. `MPZ.bNoGenes = true` switches it off.
+- Without the library, or when the animal is not found, everything goes as in gm27: species, sex, name and colours are right, the genes come with the next load.
+- Colours and patterns of copied animals are sent in full, no longer rounded.
+- **Escape closes the multiplayer panel inside a zoo too.** gm27 changed the game's general Escape script, but each zoo has its own copy of it.
+- **A load never starts while something is still in a player's hand.** After 60 seconds it used to start anyway; that load never ended, and the game closed itself
+  two minutes later (reproduced in the real game). What is in the way is cancelled now, or the player is asked to put it down.
+- To install by hand, copy the whole MPZoo folder: it has two new files, `gene.lua` and `mpzgene.dll`.
+
+## 0.5.8-gm27 - Escape, the Multiplayer card, and who was disconnected and why (fork)
+
+- **Escape closes the multiplayer window**, in the main menu and in a zoo, also while something is being typed. The same press does nothing else in the game.
+- **The Multiplayer card comes with the others.** The mod waited 180 turns of the game after the main menu was there, about four seconds (guest's log: 3.3 to
+  4.5 s). It waits 10 now, and the script waits by itself for a page that is still being read.
+- **The chat says who was disconnected and why**: left, took too long to load, no answer for 45 seconds, or the connection broke off, with what that player was
+  doing (loading the zoo, in the hub). It says when they are back, and when somebody could not join (another version, wrong password, game full). A guest
+  reads why the host is gone, and when it is connected again. Before, all of these read "left the game" or nothing.
+- Making an animal costs nothing in the game (checked in the real game): the host's cash is left alone.
+
+## 0.5.8-gm26 - a guest's new animals appear without a load (fork)
+
+- **When a guest brings animals from the hub, nobody loads the zoo any more.** The guest used to hand its whole zoo over, and the host and the third player
+  loaded it. It now tells the host about each animal (`NEWA`), and the host's game makes one of the same species, sex, place, name and colours and pays what was
+  spent in the hub. The guest keeps its own animal; the third player gets one like the host's. The price: the host's zoo is the one that is kept, so that
+  animal has other genes and another age in it. `MPZ.bNoGuestLook = true` hands the whole zoo over as before.
+- An answer that is lost makes no second animal and no second bill. What was not told yet outlives a load.
+- A guest whose zoo lacks some of the host's animals no longer has to load before it may send any.
+- The whole zoo is still handed over for exhibit animals, and when the host's game can't make an animal.
+- The first employee hired could be told at 0,0,0 (real game, 26/12/2026). An employee without a place yet is told once it has one.
+
+## 0.5.8-gm25 - the host's new animals appear without a load (fork)
+
+- **An animal the host buys, brings from the hub or sees born is made in the other games too, within half a minute, and nobody loads the zoo.** Same species, sex,
+  place, name and colours. The game offers no way to give it the same GUID, genes or age (tried in the real game): `MPZ.tTwin` keeps under which GUID the host
+  knows it, and every message uses that one. Genes and age are the host's again after the next load.
+- One still in its crate at the host is made once it is out. One the game can't make is told, as before.
+- A guest's own new animals still go by the zoo: the host's game has to load them, or their genes would be lost.
+
+## 0.5.8-gm24 - a difference that is none (fork)
+
+- **A guest loaded the zoo about half a minute after each time building stopped**, and again after that load (host's log of 26/12/2026, six times). The
+  comparison counted every part the game has a name for: one in a player's hand, and the groups of buildings, which have no place. The host's game held 20 to 27
+  such parts more than the zoo it sent. Only what stands in the zoo counts now. The guest's log confirms it: seven of eight such loads were one or two
+  `PartDataBuildingGroup` too many at the host.
+- A real difference of the parts is named, part by part, in the logs of both. The same one after a load is not asked for again.
+- The tests added by the fork are sorted: `mod_test/simulated`, `mod_test/real_game`, `mod_test/probes`.
+
+## 0.5.8-gm23 - the staff is put right without a load (fork)
+
+- **A difference between two lists of employees no longer loads the zoo.** After somebody was hired, a guest's game asked for the whole zoo about 30 s after each
+  load (host's log of 26/12/2026: twice, with a hired employee in the zoo; the guest's log showed later that the cause was another one, see gm24). The guest now asks for the
+  host's list of employees: names are given again, who is missing is hired, who is one too many leaves, a salary is corrected. Also once after each load.
+- Employees who were dismissed no longer count in the comparison: they walk out of each zoo in their own time.
+
+## 0.5.8-gm22 - no load during play that the player did not ask for (fork)
+
+- **A difference between two zoos no longer loads the zoo of a guest by itself.** The guest is told, and clicks Resynchronise when it suits them. Such a
+  load could end on the desktop (six times in an evening for one guest, 26/12/2026). The price: until then that small difference stays. The zoo still
+  comes by itself when a player joins or comes back, when a guest brings animals, and when a guest wants to send animals but lacks some of the host's.
+- The host's log says why a guest asks for the zoo.
+- An employee hired by another player is put down as the game's own tool does it, not made, moved and set to work in one frame.
+
+## 0.5.8-gm21 - a new animal no longer makes anybody load the zoo (fork)
+
+- **When the host gets animals, the other players are told instead of loading the zoo.** They see the animals once they click Resynchronise, when it
+  suits them; everything else goes on being shared. The same for births, and for the animals of the exhibits. A guest who brings animals still
+  hands its zoo over, and one that lacks some of the host's still loads once before it can send any.
+- **A guest's game stopped a split second after a load, five times in an evening** (26/12/2026), never when it joined with a game just started. The
+  modules of the session and the screen of the zoo that was left were kept until just after the load, and destroyed then: they are let go of
+  while that zoo is still there. A likely cause, not proven: no log or dump of that guest was read yet.
+- The log names the first frames after a load.
+
+## 0.5.8-gm20 - changing the fence of an aviary no longer reloads the zoo (fork)
+
+- **A net that follows its fence** was taken for a change no message describes, and every guest loaded the zoo. The game makes the net follow by
+  itself, in each game: the fence is told, as before, and nothing more is needed.
+- When a zoo does have to be shared, a guest that has just loaded is left alone for a minute (two loads three seconds apart, 26/12/2026).
+
+## 0.5.8-gm19 - one load for a delivery, not two (fork)
+
+- **A player who joined while animals were being delivered loaded the zoo twice** (26/12/2026, 22 s apart): the animal that was in its crate was missing
+  there, and the zoo was asked for while the next one was still in its own. It is now asked for once the host's deliveries are over (five minutes at most).
+
+## 0.5.8-gm18 - what stands in one player's game stands in the others' (fork)
+
+- **The host's game refused every burrow entrance a guest placed** as "obstructed" (12 out of 12, 26/12/2026). An action the game refuses is tried once
+  more with its collision checks off (the options of the game's own settings), and the player's own options come back right after. The log tells
+  what they were. The exact reason the host found it obstructed is not known; this does not depend on it.
+- A part placed by another player waits, as the game's own tools do, until the game has built it before asking whether it fits.
+
+## 0.5.8-gm17 - what a guest builds up to a load is kept (fork)
+
+- **A guest's last actions before it loads a zoo were lost**: they reached the host once its zoo was saved, were refused, and the load took them away
+  from the guest's own game (six brush strokes, 26/12/2026). The guests that are about to load stop first and say so, then the zoo is saved.
+
+## 0.5.8-gm16 - less work for the host while a guest shapes the ground (fork)
+
+- **Another player's brush strokes are made in fewer changes**: the first edit at once, the next ones gathered for eight frames. A host's graphics
+  driver failed at the end of half a minute of a guest's painting, 450 changes of the ground one by one (26/12/2026; the driver may be the whole cause).
+- **A guest whose animals were lost to a zoo that arrived first** made the host load a zoo without any new animal, and pay the difference between the
+  money of the two zoos. That share is dropped, and the player is told to look in Animal Storage.
+
+## 0.5.8-gm15 - the game no longer stops while somebody loads (fork)
+
+- **No pause for the others while a player loads the zoo**, also when the only guest or every guest loads. It was already so for one guest out of two;
+  with two players every load stopped the game for both. What is done meanwhile reaches the player who loads afterwards. Still paused: the start of
+  a game, and while the host takes over the zoo of a guest who brought animals.
+
+## 0.5.8-gm14 - a tool that can place nothing any more gets out of it (fork)
+
+- **A guest could place nothing after a load that took more than a minute** (26/12/2026; the piece could not be seen, the game said "blocked"). The
+  cause is not known yet. Three ways into it are closed: the emergency that lets a hanging load go ends as soon as the new zoo is there, a preview left
+  open by nobody is taken away after five seconds, a preview the mod had set aside and forgotten is made again. If nothing helps, the player is told.
+- The log says why the game refuses what a player places, and what the mod holds at that moment.
+- The log names each animal that is listed in, or stands in, another habitat than its own.
+
+## 0.5.8-gm13 - guests can send animals again, the version is shown (fork)
+
+From the first minutes of gm12 in the real game. Replaces gm12.
+
+- **A guest could not send animals from the hub** once the host had any (gm9 to gm12). The guest's list of animals was read on its way into the hub, where the
+  game shows no animal at all: it was told that its zoo lacked all of them, its send was held and it loaded the zoo again, at each visit. The list is
+  now read while the player is still in the zoo.
+- The log says which animals the game holds for each habitat.
+- The Multiplayer window and the session panel show the installed version of the mod.
+- A join refused over versions names both of them, at the host and at the guest.
+
+## 0.5.8-gm12 - a player who joins no longer waits for the animals (fork)
+
+From the first minutes of gm10 in the real game. Replaces gm11. Simulated tests only so far.
+
+- **A player who joins gets the zoo at once**, even while somebody's new animals are on their way; the zoo with the animals follows. It waited with an empty
+  screen, up to ten minutes, and leaving began the wait again. While the host is in the hub, the player who joins is told so.
+- **The zoo waits for every animal that was sent to a habitat**, also for those the game has not made yet: it makes them one after another, and none of its lists
+  holds them before. An animal sold or sent away on the way is not waited for.
+
+## 0.5.8-gm11 - coming back from the hub no longer stops the game (fork)
+
+From a guest's own log of the same evening. Replaces gm10. Simulated tests only so far.
+
+- **A session no longer starts on a zoo in the background.** A guest went back to the hub right after sharing animals. The host's answer started the mod's
+  session again there, on an empty world (0 parts, 0 animals); back in the zoo, the first path of the host was built with it and the game stopped. The session
+  now waits for the way back.
+- **What the others built meanwhile waits until the player has settled**: three seconds after a load or the hub, and while the game asks where new animals go.
+  Then it is done one action at a time. The chat goes on.
+- **No zoo is sent to a guest in the hub.** It answers nothing there, and after 30 s without an answer the host sent it the whole zoo, behind the hub.
+- The log names every message of a session's first seconds before it is done, to find two other crashes seen about two seconds after a load.
+
+## 0.5.8-gm10 - the new zoo is loaded at once, habitats have one name (fork)
+
+From the same evening. Replaces gm9. Simulated tests only so far.
+
+- **A guest who is sent a new zoo loads it straight away.** The changes that still waited in its game were tried one by one first, each up to 17 s behind a
+  preview that never ended: the zoo was looked at three and a half minutes later, and the guest went on playing in a zoo nobody shared any more. They are in
+  the new zoo already, so they are dropped.
+- **A habitat has the same name for everybody.** Each game counted "Habitat 1", "Habitat 2"... for itself, and only names typed by a player were shared.
+  The host's names are now everybody's. The log says to which habitat, by name and by place, an animal is sent.
+- After a zoo is taken from a guest, an animal that woke up in another habitat than its own is sent to the right one.
+- A guest whose animals did not reach the host shares its zoo again, less and less often, and is told how many are missing after a load.
+- An animal whose body is not made yet is not steered by the mod (one possible cause of a crash seen just after a load).
+
+## 0.5.8-gm9 - animals from the hub no longer lost (fork)
+
+From the same evening. Replaces gm8. Simulated tests only so far.
+
+- **No zoo is shared while an animal is still in its crate.** Five animals were sent off to a habitat and one was left once everybody had that zoo. The zoo is
+  now shared once every animal is out of its crate, those of an earlier trip to the hub too, and the host's own as well.
+- **One player's zoo never takes the place of the host's if it lacks one of its animals.** The lists are compared first. The host's zoo is copied to the disk
+  before it is replaced (`before_1` to `before_3.bin` in the MPZoo folder), compared again after the load, and put back if an animal is missing.
+- **One player at a time sends animals from the hub**, the first one there. The others are told when they come in, before they buy. A send that is held says
+  that the animals were NOT sent and where they are, and a message comes when it is their turn.
+- Animals a player brought are no longer removed from that player's game because the host never received them: the zoo is shared again.
+
+## 0.5.8-gm8 - a load that hangs lets go by itself (fork)
+
+Replaces gm7. Simulated tests only so far.
+
+- **A load that never ends, whatever tool or preview is behind it.** The game leaves the old zoo only once its open tool is closed, and a tool that waits for
+  a preview nobody answers for is never closed. After 40 s of loading, the mod tells such a tool that its wait is over, and the load goes on.
+- A player who has not come back from a load after 100 s is named to everybody. The log says where a long load is.
+
+## 0.5.8-gm7 - the entrance of a burrow (fork)
+
+From the same evening. Replaces gm6. Simulated tests only so far.
+
+- **The entrance of a burrow was refused by the host's game**, four times out of four, and the guest who had placed it loaded the zoo again. The game has a
+  tool of its own for the parts that only go on the ground. A part that is refused is tried once more the way that tool sets it down, and the log now
+  says why the game refuses.
+- **An object the host's game does not take** is taken away from the game of the guest who placed it, with a word in the chat, instead of the whole zoo loaded again.
+
+## 0.5.8-gm6 - loads that never end, pins that vanish (fork)
+
+From the same evening, still on gm4. Replaces gm5. Simulated tests only so far.
+
+- **A load that never ends.** The open tool was put down when a load began, but the zoo takes a while to arrive: an object picked up in between was still
+  in hand when the load was asked, and such a load never ends. Tools stay closed until the zoo is loaded.
+- **A zoo loaded while nobody built anything.** When everybody rests, the paths and the ground are compared. The ground was a little higher or lower at
+  17 points of 392, most likely after a blueprint that levels it, and that player loaded the whole zoo. Only a missing path or more than 1.5 m of ground counts now;
+  the rest is written in the log.
+- **Species pinned to a habitat vanish, or do not show.** A pin was sent once and never looked at again. The host's pins are now compared with every
+  player's every few seconds and put right, and those a load loses come back.
+
+## 0.5.8-gm5 - fewer loads while everybody builds (fork)
+
+From the host's log of the first evening with three real players on gm4 (six rounds of loading in 26 minutes). Simulated tests only so far.
+
+- **A guest that received nothing any more behind its own open tool.** After a long brush stroke of another player, a preview stayed open that no tool
+  answered for. Each action waited 17 s for it and failed, the zoo was sent again, and it came back. The mod now knows every preview the game makes: one
+  that nobody holds is taken away after half a second, one cancelled before it is made is cancelled once it is, and an action that fails takes its own away.
+- **An open tool gets its preview back once a second at most** during a series of actions of another player, not between each of them.
+- **Paths and ground compared while a tool was open**: what a player holds in hand was read as if it were laid, the likely cause of two loads for both
+  guests. Nothing is compared while a tool shows something, and a player loads the zoo for such a difference once in ten minutes at most.
+- **A blueprint placed just before the ground around it was changed** no longer makes a late guest load the zoo: the ground is looked at right away, and
+  again when nobody builds.
+- The log says which points differ, and which tool is in the way.
+
+## 0.5.8-gm4 - 0.5.8 and the fork's fixes together (fork)
+
+Everything of 0.5.7 and 0.5.8 below, with everything of gm1 to gm3. Where both had changed the same thing:
+
+- **An open tool while another player acts**: the tool waits for its preview (0.5.8), and is put down when what it holds was taken away (gm2).
+- **Ctrl+Z** waits its turn and is not sent when there is nothing to undo (0.5.8), and says which step it takes back (gm2).
+- **The host loading a guest's zoo** waits for its tool to be closed (both), and asks again when the game refuses (gm2).
+- **Fixed: a tool closed in the very moment the session stopped, its preview still being made**, left that preview open for ever; a zoo loaded
+  behind it never ended to load. It is closed as soon as it is made.
+- **Changes to a fence** let some frames pass between the preview and the commit, as the game's own tool does (rare crash, see gm3).
+
+## 0.5.7-gm3 - who is in, the third player, and zoos that stay the same (fork)
+
+Tried in the real game with one real host and two scripted guests: `realgame_test.py` (joining, list, leaving), `roundtrip_test.py` (each kind of
+build done by the host, taken back, done again by a guest: the same zoo) and `challenge_test.py` (money of a 50k zoo). Two real copies of the
+game were not compared. What is not tried in the real game yet is marked (*).
+
+- **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
+- **A player who comes back while still loading** is recognised: no second zoo in the middle of the first.
+- **Exit to desktop** no longer stays on a black screen: the mod says goodbye, closes its connection and ends its own task.
+- **Changes to a fence that stands** (height, material, curve, a post moved, colours (*)) are shared. The game keeps them in lists the mod never read,
+  and everybody loaded the whole zoo again for each of them; also for the first post of a new fence, which turned unseen.
+- **Undo**: nothing is taken back during the second when a zoo is saved for a joining player (*); after two players moved or deleted the same
+  object, a zoo is sent only when undo reaches that very step; an undo no longer makes the mod forget the fences.
+- **Numbers used again** (*): the answer about a deleted object was taken for the one of the new object with its number, and a delete then took
+  away something else in that player's game. **Moves that cross** (*) several times in a row end in the same place.
+- **A zoo is no longer kept back** (*) up to five minutes after a guest that wanted to share its own and got the host's.
+- **Gates, windows, pillars and nets of the fences** are shared. **Rides** (*): open, close, test, price, name, trains, speed and colours.
+  **Names** (*) of buildings and objects.
+- **Paths taken away** are found from a point inside them, and a refused path change is no longer ignored.
+- **Blueprints**: the parts are paired by place. **Little money**: what another player built is built here too.
+- **The zoos compare where things stand** (*), not only how many there are; paths and ground are looked at where somebody just built.
+- **Paths made by another player** follow the steps of the game's own tool: no edit is opened while a preview is on screen. Fences are not read
+  while something is being edited.
+- **Known problem**: a rare crash while an existing fence is changed (5 in about 2,200 scripted changes), cause not known yet.
+- The test console answers this PC only (needs a new `mpzoo.dll`) (*).
+
+## 0.5.7-gm2 - build tools, undo, and the same object in two hands (fork)
+
+Found by reading the whole mod and by `random_test.py`: a host and two guests who place, move, delete, undo and crash at random against a
+mocked game that counts what is known to crash the real one. 250 sessions out of 250 end with the same parts at the same places and no
+such crash; with 0.5.7 and 0.5.7-gm1, about 30 out of 125 do. **Not tried in the real game yet.** The mock has no paths, fences, terrain or animals.
+
+- **An open build tool and another player's action.** A part in hand that another player deleted or undid, an object placed at the very
+  moment its preview was being taken away, a session that restarted with a tool open: each gave the game a part or a preview that was gone.
+- **The host puts its tool down before it loads a guest's zoo**, as guests did: a load asked with a tool open never ends.
+- **Undo** says which step it takes back. When another player's action came in between, it took away something else in the other games.
+- **Two players moving the same object** left it in two places for ever. The host's order rules.
+- **A failed move** is noticed. **A multiple deletion** no longer fails as a whole because one of the objects is gone.
+- **The zoo is not saved in the middle of an action**, and late answers no longer mix up the part numbers of a player who just loaded it.
+- **Fences**: every post is looked for before anything is begun (a missing one left the change open in the game). The posts of a fence that
+  closes no habitat are looked for by their place after a load, if the game allows it (to be checked in the real game).
+- A setting can no longer reach the wrong kind of object at the same place; an animal is never sent to a habitat that is not there.
+- The same difference sends the zoo to a player at most 5 times in half an hour; births make guests load it less and less often.
+
+## 0.5.7-gm1 - three players and more (fork)
+
+Written from the log of a host with two guests (0.5.5: 24 full reloads in an hour and a half). Tested against a mocked game with three
+players (`sync_test.py`); **not tried in the real game yet**.
+
+- **Only the player who needs the zoo loads it.** Joining, coming back after a crash, asking for a synchronisation, refusing an undo, a
+  fence, a path or a lake: that player alone gets the zoo, the others wait paused and keep theirs. What they do during the save is done after it.
+- **A synchronisation asked for while the zoo is on its way** no longer makes everybody load a second time.
+- **What a guest did and the host could not do** makes that guest take the host's zoo (that action is lost) instead of everybody loading.
+- **A load the game refuses because another is pending** is asked again; one that failed is sent again twice, then the players are told.
+  That player used to go on alone in a zoo nobody updated.
+- **An action the game never finishes** is given up after 40 s, and that player gets the zoo again. It used to block everything after it, then
+  close the connection after 45 s as if the other player had crashed.
+- **A session that stopped working** (what the others did was read and thrown away in silence) starts again and synchronises.
+- **An open tool that blocks the others' actions** is put down after 300 frames.
+- **Staff hired by two guests** no longer get the same name in the messages (the second one was refused everywhere).
+- "Stop waiting" asks for a second click: it disconnects the players still loading.
+
 ## 0.5.8 - crashes when building while another player acts; hour, season and weather for everybody
 
 - **New: the hour, the season and the weather chosen in the panel of the clock are the same for everybody.** The clock of the
