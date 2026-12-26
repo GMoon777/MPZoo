@@ -175,6 +175,17 @@ MPZ.tHubWrap = MPZ.tHubWrap or {}
 M.WatchArrivals = function()
   local P = api.planetHub
   if global.type(P) ~= "table" then return end
+  -- What is bought in the market is paid with the money of this game, and the host's comes back over it in the zoo: the purchase is remembered,
+  -- to be told to the host (BackFromHub). Logged with the two balances: nothing told why a purchase was not made.
+  local fBuy = P.MarketUIBuyAnimal
+  if global.type(fBuy) == "function" and fBuy ~= MPZ.tHubWrap.MarketUIBuyAnimal then
+    MPZ.tHubWrap.MarketUIBuyAnimal = function(...)
+      local K = MPZ.Link
+      if K and K.sRole and K.Purchase then pcall(K.Purchase) end
+      return fBuy(...)
+    end
+    global.rawset(P, "MarketUIBuyAnimal", MPZ.tHubWrap.MarketUIBuyAnimal)
+  end
   for _, k in global.ipairs(tSendNames) do
     local f = P[k]
     if global.type(f) == "function" and f ~= MPZ.tHubWrap[k] then
@@ -204,6 +215,18 @@ M.WatchArrivals = function()
       global.rawset(P, k, MPZ.tHubWrap[k])
     end
   end
+end
+M.Balance = function()
+  local m = M.tMoney
+  if not m then return nil end
+  local c, bU, cc, bUcc = m:GetHUDData()
+  return global.tonumber(global.tostring(c)), global.tonumber(global.tostring(cc)), global.string.format("%s cash%s, %s credits%s", global.tostring(c), bU and " (unlimited)" or "", global.tostring(cc), bUcc and " (unlimited)" or "")
+end
+M.Purchase = function()
+  M.bBought = true
+  local ok, c, cc, s = pcall(M.Balance)
+  L("an animal is asked for in the market, with " .. global.tostring(ok and s or c))
+  M.tBuyLook = { t = now() + 5, s = ok and s }
 end
 M.WatchQuit = function()
   local ok, bw = pcall(function() return api.game.GetEnvironment():RequireInterface("Interfaces.IBackgroundWorldDataManager") end)
@@ -760,11 +783,20 @@ M.BackFromHub = function()
   M.tBackAt = now()
   local bArr = MPZ.bArrivals
   MPZ.bArrivals = false
-  if bArr and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
+  local bBought = M.bBought
+  M.bBought, M.tBuyLook = nil, nil
+  if (bArr or bBought) and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
     local okC, c, cc = pcall(function() return M.tMoney:GetCash(), M.tMoney:GetConservationCredits() end)
     M.nHubSpent = (okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0
     M.nHubSpentCc = (okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0
     L(string.format("spent in the hub: %.0f cash, %.0f credits", M.nHubSpent, M.nHubSpentCc))
+    -- (bought and left in the hub's storage: nothing arrives with it, the host is told what it cost all the same)
+    if not bArr then
+      local c1, c2 = global.math.min(0, M.nHubSpent), global.math.min(0, M.nHubSpentCc)
+      M.nHubSpent, M.nHubSpentCc = nil, nil
+      M.tBefore = nil   -- (nothing new to look for)
+      if (c1 ~= 0 or c2 ~= 0) and MPZ.Drift and MPZ.Drift.Give then MPZ.Drift.Give({}, nil, c1, c2) end
+    end
   end
   if M.bHubHold then
     MPZ.bFrozen = false
@@ -1410,6 +1442,11 @@ M.Tick = function()
   end
   for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end
   if MPZ.nTicks % 120 == 0 then M.WatchQuit() M.WatchArrivals() end
+  if M.tBuyLook and t >= M.tBuyLook.t then
+    local ok, _, _, s = pcall(M.Balance)
+    L("five seconds later: " .. global.tostring(ok and s) .. (ok and s == M.tBuyLook.s and ": nothing was paid" or ""))
+    M.tBuyLook = nil
+  end
   -- 0. the hub: the session pauses (its modules work on the zoo's world); back in the zoo, the host sends its zoo again (what
   -- was bought or researched in the hub comes with it) and a guest asks for the host's current one
   -- The session is frozen meanwhile (its streams stop, nothing is applied to the zoo in the background) and the other
