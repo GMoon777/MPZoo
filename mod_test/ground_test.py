@@ -71,4 +71,11 @@ for sand in (False, True):
 r = g.run2('PLACE|11|never' + X); check('one it never takes: still refused, the options as before', r.startswith('REFUSED|PLACE|11|') and g.cfg() == SAME, (r, g.cfg()))
 r = L.eval('HD.again(function() error("boom") end, { "PLACE", "12" }, "REFUSED|PLACE|12|1")'); check('an error on the way: the same', r == 'REFUSED|PLACE|12|1' and g.cfg() == SAME, (r, g.cfg()))
 L.execute('api.gamevolatileconfig = nil'); r = L.eval('HD.again(function() return "OK|PLACE" end, { "PLACE", "13" }, "REFUSED|PLACE|13|1")'); check('a game without these options: no crash', r.startswith('REFUSED'), r)
+# the net of an aviary follows its fence: no reason to load the zoo. One that changes by itself still is
+L.execute('local L = function() end ' + cut('HD.fenceOdd = function', '-- Posts and panels that stay') + r'''
+function net(nPanels, bNet) sUncovered = nil
+  local function n(k) return function() local t = {} for i = 1, k do t[i] = { GetAllData = function() return {} end } end return t end end
+  HD.fenceOdd({ GetAddedPanels = n(0), GetChangedNewRoofPillars = n(0), GetHabitatEntityIDsForChangedRoofs = n(bNet and 1 or 0), GetAddedControlPosts = n(0), GetChangedNewControlPosts = n(0), GetChangedPanels = n(nPanels), GetRemovedControlPosts = n(0), GetRemovedPanels = n(0) })
+  return tostring(sUncovered) end''')
+check('a net that follows its fence: nothing more to tell', g.net(2, True) == 'nil', g.net(2, True)); check('... one that changes by itself: the zoo is shared', g.net(0, True) == 'a net that changed', g.net(0, True))
 print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

@@ -3645,7 +3645,18 @@ HD.fenceOdd = function(b)
   local ok, s = pcall(function()
     for _, o in pairs(b:GetAddedPanels() or {}) do if o:GetAllData().oAttachedProp ~= nil then return "a gate that changed with its fence" end end
     for _ in pairs(b:GetChangedNewRoofPillars() or {}) do return "pillars moved with a selection" end
-    for _ in pairs(b:GetHabitatEntityIDsForChangedRoofs() or {}) do return "a net that changed" end
+    for _ in pairs(b:GetHabitatEntityIDsForChangedRoofs() or {}) do
+      -- (a net follows the posts and panels it hangs on, by the game itself, here and in the other games: when they are told, so is the net. It
+      -- was taken for a change by itself, and a guest loaded the whole zoo for it three seconds after another load, 26/12/2026)
+      local n = 0
+      for _, g in ipairs({ "GetAddedControlPosts", "GetAddedPanels", "GetChangedNewControlPosts", "GetChangedPanels", "GetRemovedControlPosts", "GetRemovedPanels" }) do
+        local okG, t = pcall(function() return b[g](b) end)
+        if okG and type(t) == "table" then for _ in pairs(t) do n = n + 1 end end
+      end
+      if n == 0 then return "a net that changed" end
+      L("a net follows its fence (" .. n .. " posts and panels)")
+      return
+    end
   end)
   if ok and s then sUncovered = s end
 end

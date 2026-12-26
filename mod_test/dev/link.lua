@@ -662,6 +662,7 @@ local function onFrame(s, k)
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
       if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k) end
     elseif a[2] == "DONE" and M.sRole == "host" then
+      M.tLastDone = now()
       -- (what it wanted to share was in the zoo it just left: the host kept every zoo back for five minutes waiting for it)
       if M.tPlacing then M.tPlacing[k] = nil end
       M.tFails[k] = nil syncAnswered(k)
@@ -1389,6 +1390,8 @@ M.Tick = function()
   if M.sRole == "guest" and bStable and not M.bInHub and MPZ.bSession and MPZ.nTicks % 120 == 0 then M.sAnimals = askText() end   -- (told on the way into the hub, where it can no longer be read)
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
   if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
+  -- (not in the first minute of a guest that has just loaded: two loads in a row, three seconds apart, 26/12/2026)
+  if M.tShareAt and t >= M.tShareAt and M.sRole == "host" and t - (M.tLastDone or -999) < 60 then M.tShareAt = M.tLastDone + 60 end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
     M.tShareAt, M.tLastShare = nil, t
     if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end

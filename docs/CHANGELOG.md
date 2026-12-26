@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8-gm20 - changing the fence of an aviary no longer reloads the zoo (fork)
+
+- **A net that follows its fence** was taken for a change no message describes, and every guest loaded the zoo. The game makes the net follow by
+  itself, in each game: the fence is told, as before, and nothing more is needed.
+- When a zoo does have to be shared, a guest that has just loaded is left alone for a minute (two loads three seconds apart, 26/12/2026).
+
 ## 0.5.8-gm19 - one load for a delivery, not two (fork)
 
 - **A player who joined while animals were being delivered loaded the zoo twice** (26/12/2026, 22 s apart): the animal that was in its crate was missing

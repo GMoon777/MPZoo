@@ -217,6 +217,14 @@ G[0].execute('MPZ.Link.bWantSync = true'); G[1].execute('DID = 0'); w0 = len(WIR
 for i in range(200): G[1].execute('if MPZ.bSession and MPZ.Link.sState == "idle" then DID = DID + 1 MPZ.Coop.N.send("DO|last" .. DID) end'); frames(1)
 frames(700); got = (host('DONE') or '')[len(d0):]; did = G[1].eval('DID')
 check('a guest that builds until it stops for a new zoo: all of it is done in the host\'s', did > 0 and all('last%d;' % i in got for i in range(1, did + 1)) and not any('synchronising' in x[2] for x in WIRE[w0:]) and state() == [IDLE] * 3, (did, got[-200:], [x for x in WIRE[w0:] if 'synchronising' in x[2]][:3], state()))
+# a change nobody can be told in words, made while a guest loads: its next load waits a minute, it had two in a row
+a = loads(); G[1].execute('MPZ.Link.Resync()'); i = 0
+while loads()[0] == a[0] and i < 900: frames(1); i += 1
+G[0].execute('MPZ.Link.tLastShare = nil MPZ.Link.ShareZoo("a test")'); T0 = host('api.time.GetTotalTimeUnscaled()'); b = loads()
+while host('api.time.GetTotalTimeUnscaled()') - T0 < 50: frames(1)
+c = loads()
+while host('api.time.GetTotalTimeUnscaled()') - T0 < 110: frames(1)
+check('a zoo to share while a guest has just loaded: a minute later, not at once', c == b and loads() == [b[0] + 1, b[1] + 1], (a, b, c, loads()))
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)
