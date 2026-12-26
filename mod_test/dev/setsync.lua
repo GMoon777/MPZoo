@@ -220,7 +220,10 @@ local function jobTarget(x, n)
 end
 -- A slider calls its function many times a second: the first value goes at once, then the latest one every 0.3 s.
 local tSoon = {}   -- api|function|target -> { t = when it was last sent, s = the value that waits }
-local function sendNow(s) M.nSent = M.nSent + 1 L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
+local function sendNow(s)
+  -- (the change of the uniforms is made here just after: one undo takes it back in every game, undosync.lua)
+  if s:find("|ApplyFlexiColoursToStaffType|", 1, true) and MPZ.Coop.NextName then s = s .. "\31" .. MPZ.Coop.NextName() end
+  M.nSent = M.nSent + 1 L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
 local function sendSoon(s, sFn)
   local sKey = sFn:sub(1, 3) == "Set" and s:match("^(SET|[^|]*|[^|]*|[^|]*)|")
   if not sKey then M.Flush(true) sendNow(s) return end   -- a reset or an order after a slider: its last value goes first

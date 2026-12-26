@@ -35,6 +35,8 @@ return function(G)
   local function peers() return { 1, 2 } end
   local function out(s, nEx) for _, k in ipairs(peers()) do if k ~= nEx then log("fwd" .. k .. ":" .. s) end end end
   local function pid(x) return x end
+  HD.fwd = function(s, n) out(s .. (HD.sKey and "\\31" .. HD.sKey or ""), n) end
+  HD.US = { Heard = function() end }
   local api = { undo = { IsOperationComplete = function(w) return nF >= w end, CanCommitPreview = function(pt) return not pt.bad end,
       CancelPreview = function() log("cancel") return nF end },
     task = { YieldFrame = function() coroutine.yield() return false end }, time = { GetTotalTimeUnscaled = function() return 0 end } }
@@ -49,7 +51,7 @@ return function(G)
   local ed = {}
   local function prevCreateTer() local h = { ops = {} } h.GetFullUndoChangeList = function() return h end h.GetTerrainEditOperation = function() return h end return h end
   local function prevPreview(cl) return nF + 2, cl end
-  local function prevCommit(h) log("made[" .. table.concat(h.ops, " ") .. "]" .. (h.flags or "")) return nF + 2 end
+  local function prevCommit(h) log("made[" .. table.concat(h.ops, " ") .. "]" .. (h.flags or "") .. (HD.tKeys and HD.tKeys[1] and "=" .. table.concat(HD.tKeys, ",") or "")) return nF + 2 end
   local function decList(s) return { s }, 1 end
   local tPkgMade, tTrk = {}, {}
   local function lakeNear() return 7 end
@@ -127,4 +129,8 @@ w.hold(False); w.run(30); check('released: the rest follows', ops(w) == 'dig0 di
 # 9. the host's clock read right behind an edit waits for that edit: no longer fresh. Read with nothing before it: fresh
 w = world(); w.run(3); w.feed(4, 1, T('dig', 1)); w.feed(4, 1, 'SIM|1'); w.feed(30, 1, 'SIM|2'); w.run(40)
 check('the clock behind an edit is said to be late, the next one is not', lines(w, 'sim') == ['sim true', 'sim nil'], lines(w, 'sim'))
+# 10. each edit has a name (undosync.lua): the change made of several has all of them, a third player gets each edit with its own
+w = world()
+for i in range(3): w.feed(1, 1, T('dig', i) + '\x1fg:%d' % i)
+w.run(40); check('edits put together in one change keep their names, passed on too', lines(w, 'made[') == ['made[dig0 dig1 dig2]F=g:0,g:1,g:2'] and [x[-4:] for x in lines(w, 'fwd2:')] == ['\x1fg:%d' % i for i in range(3)], w.log())
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

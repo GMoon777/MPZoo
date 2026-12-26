@@ -552,7 +552,7 @@ end
 -- the others are told whether a step was marked, which is known a moment later.
 HD.nCkpt = 0
 HD.hold = function(s, n0)
-  local t = { s = s, n = n0 }
+  local t = { s = s, n = n0, sKey = HD.sKey }
   if HD.nCkpt ~= n0 then HD.held() HD.send(s .. "|1") return end   -- (its step is marked already)
   HD.held() HD.tHeld = t
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -563,7 +563,12 @@ HD.hold = function(s, n0)
 end
 HD.held = function()
   local t = HD.tHeld
-  if t then HD.tHeld = nil HD.send(t.s .. "|" .. (HD.nCkpt ~= t.n and "1" or "0")) end
+  if t then
+    local k = HD.sKey
+    HD.tHeld, HD.sKey = nil, t.sKey
+    HD.send(t.s .. "|" .. (HD.nCkpt ~= t.n and "1" or "0"))
+    HD.sKey = k
+  end
 end
 -- The track editor of this player, open on the ride another one changes (or on any, sKey nil): it keeps pieces that are about to
 -- go. It is closed as the game closes it when its ride is gone.
@@ -1271,8 +1276,10 @@ local function flush(k)
   if n > 0 then L("sent to " .. k .. " what waited: " .. n .. ", left " .. #q) end
 end
 -- sends to every peer, each with its own ids for the parts marked by pid()
+-- HD.sKey: the name of the change being told (undosync.lua). It goes at the very end, and is taken off before anything reads the message.
 local function out(s, nExcept)
   if HD.tHeld then HD.held() end   -- (in the order things were done)
+  if HD.sKey then s = s .. "\31" .. HD.sKey end
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
   for _, k in ipairs(peers()) do
@@ -1374,10 +1381,37 @@ prevPreview = function(...)
   if bRemote and pt ~= nil then HD.tPeer = { wt = wt, pt = pt } end
   return wt, pt
 end
-prevCommit = function(pt, ...)
+-- sName: the name of the change of this player being made. One received has the name its message came with (HD.tKeys); without a
+-- name (the tests give some to one game only), it is one nobody else hears of.
+prevCommit = function(pt, sName, ...)
   if HD.tPeer and HD.tPeer.pt == pt then HD.tPeer = nil end
-  return HD.tPrev0[2](pt, ...)
+  local wt = HD.tPrev0[2](pt, ...)
+  local t = sName and { sName } or HD.tKeys
+  if not t or not t[1] then t = { HD.US:Key() } HD.US:Quiet(t[1]) end
+  HD.US:Made(t)
+  return wt
 end
+-- What each step for undo holds (undosync.lua). Kept from one session to the next in the same zoo: the game keeps its steps too.
+do
+  local t = MPZ.tUndoSync
+  if not t or t.sWorld ~= HD.worldName() or t.sWorld == "?" then
+    -- (the name of this game among the players, for this zoo: nothing of the player in it)
+    local h, s = 5381, tostring({}) .. tostring(api.time.GetTotalTimeUnscaled()) .. tostring(MPZ.nTicks) .. tostring(MPZ.sCoopPeer ~= nil)
+    for i = 1, #s do h = (h * 33 + s:byte(i)) % 2147483647 end
+    t = { sWorld = HD.worldName(), US = dofile(MPZ.sBase .. "undosync.lua").New(string.format("%x", h)) }
+    MPZ.tUndoSync = t
+  end
+  HD.US = t.US
+end
+-- the number of the last step, as it was left in it (Checkpoint); a step this mod did not see has none
+HD.undoCheck = function()
+  local function num(fn) local ok, t = pcall(fn) return ok and type(t) == "table" and rawget(t, "nMpzStep") or nil end
+  if not HD.US:Check(num(api.undo.GetCheckpointData)) then L("undo: the steps of the game are not the ones known, forgotten") end
+end
+HD.undoData = function(t, bRide) t.nMpzStep = HD.US:Mark(bRide) return t end
+-- the name of the change this player is about to make, for a message that goes before it (setsync.lua: the colours of a staff uniform)
+HD.nextName = function() HD.sNext, HD.nNext = HD.US:Key(), MPZ.nTicks return HD.sNext end
+HD.nLater = 0   -- changes of this player that are made, but told a moment later
 HD.peerLeft = function()
   local p, sW = HD.tPeer, HD.worldName()
   HD.tPeer = nil
@@ -1483,7 +1517,7 @@ HD.ticketWatch = function()
   if pt ~= nil then
     sl.ptReal, sl.wtPrev, sl.bRedo = pt, wt, nil
     L("local tool: its preview is made")
-    if sl.bCommit then prevCommit(pt) if tLoc == sl then tLoc = nil end end
+    if sl.bCommit then prevCommit(pt, sl.sName) if tLoc == sl then tLoc = nil end end
   else
     sl.nTry = (sl.nTry or 0) + 1
     if sl.nTry > 600 then sl.bRedo = nil L("could not make the local preview") end
@@ -1643,7 +1677,7 @@ local function release()
       L("local tool: preview back after " .. n .. " frame(s)")
       if sl.bCommit then
         L("commit asked during a suspension: done now")
-        prevCommit(pt)
+        prevCommit(pt, sl.sName)
         if tLoc == sl then tLoc = nil end
       end
     elseif pt ~= nil then
@@ -1816,10 +1850,13 @@ do
   local hb = api.world.GetWorldAPIs().habitatboundary
 end
 rawset(undo, "CommitPreview", function(pt, ...)
+  local sName
   if not bRemote then
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
     MPZ.bInCommit = true
+    HD.sKey = HD.US:Key()
+    sName = HD.sKey
     HD.nCommits = HD.nCommits + 1
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
@@ -2148,6 +2185,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         if #t > 0 then out("DELETE|" .. table.concat(t, ",")) end
       end
     end)
+    HD.sKey = nil
     if not ok then L("commit error " .. tostring(err)) end
     MPZ.bInCommit = false
     local rec = tOwner[pt]
@@ -2157,7 +2195,12 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
-    if sWhy then uncovered(sWhy) end
+    if sWhy then uncovered(sWhy)
+    elseif tStats.nSent == nSent0 and not fnAfterCommit then
+      -- nothing the others have to know: nor its undo. Unless it was told before it was made, with a name (HD.nextName)
+      if HD.sNext and MPZ.nTicks - HD.nNext < 600 then sName = HD.sNext else HD.US:Quiet(sName) end
+      HD.sNext = nil
+    end
   end
   local fn = fnAfterCommit
   fnAfterCommit = nil
@@ -2165,14 +2208,18 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if sl then
     tAlias[pt] = nil
     if sl.ptReal and not sl.bRedo then pt = sl.ptReal sl.ptReal = nil if tLoc == sl then tLoc = nil end
-    else sl.bCommit = true if not fn then return sl.wtDone end pt = nil end
+    else sl.bCommit = true sl.sName = sName if not fn then return sl.wtDone end pt = nil end
   end
-  if not fn then return prevCommit(pt, ...) end
-  local wt = pt ~= nil and prevCommit(pt, ...) or sl.wtDone
+  if not fn then return prevCommit(pt, sName, ...) end
+  local wt = pt ~= nil and prevCommit(pt, sName, ...) or sl.wtDone
+  HD.nLater = HD.nLater + 1
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() or bStop then return end end
     if api.task.YieldFrame() or bStop then return end   -- the session stopped: this zoo is being replaced
+    HD.sKey = sName
     local ok, err = pcall(fn) if not ok then L("deferred send error " .. tostring(err)) end
+    HD.sKey = nil
+    HD.nLater = HD.nLater - 1
   end)
   return wt
 end)
@@ -2191,8 +2238,12 @@ rawset(undo, "Checkpoint", function(...)
   nTerOpen = 0   -- (any step marked here, by this player or for another, closes what was open)
   -- (what the game keeps with the step says whether a ride was changed in it: see HD.undoRide)
   local tData = ...
-  if type(tData) == "table" then pcall(rawset, tData, "nMpzRide", HD.nRideDone ~= HD.nRideStep and 1 or 0) end
+  if type(tData) == "table" then
+    pcall(rawset, tData, "nMpzRide", HD.nRideDone ~= HD.nRideStep and 1 or 0)
+    HD.undoData(tData, HD.nRideDone ~= HD.nRideStep)
+  end
   HD.nRideStep = HD.nRideDone
+  if type(tData) ~= "table" then return prevCheckpoint(HD.undoData({}, true)) end
   return prevCheckpoint(...)
 end)
 -- Told to the others only when this game did it: with nothing left to undo (the game keeps 49 steps), Ctrl+Z does nothing here
@@ -2202,7 +2253,7 @@ end)
 HD.tUndoAsk = {}
 HD.undoNow = function()
   local x = HD.tUndoAsk[1]
-  if not x or bSusp or not x.bGone and api.undo.IsBusy() then return end
+  if not x or bSusp or not x.bGone and (api.undo.IsBusy() or HD.nLater > 0) then return end
   table.remove(HD.tUndoAsk, 1)
   if x.bGone then return end
   -- (nobody asked whether it was done for a while: the tool was left. Not a minute later, on whatever is the last step then.)
@@ -2214,14 +2265,31 @@ end
 local function undoRedo(sWhat, prev)
   local function go(...)
     if sWhat == "UNDO" and bTerOpen then bTerOpen = false out("CKPT") end
+    -- another player is in the middle of a stroke: what of it is here is in no step yet, and the game would take it away for good
+    -- whichever is asked. A redo waits for the end of the stroke; an undo takes that part away as a step.
+    if nTerOpen > 0 then
+      if sWhat == "REDO" then return nil end
+      MPZ.Coop.StrokeEnd()
+    end
+    HD.undoCheck()
     local wt = prev(...)
-    if wt ~= nil then HD.nRide = (HD.nRide or 0) + 1 out(sWhat) MPZ.Coop.tFences = {} end
+    if wt ~= nil then
+      HD.nRide = (HD.nRide or 0) + 1
+      -- the others are told which changes went or came back, by their names: their last step may be another one (undosync.lua).
+      -- A step this session did not see made has none: nobody else has it to undo, their answer is a refusal (the zoo is shared).
+      local t = HD.US:Took(sWhat)
+      local x = t and HD.US:Text(t) or not t and "?~1"
+      if x then out(sWhat .. "|" .. x) end
+      MPZ.Coop.tFences = {}
+      if HD.US:Next() then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end   -- (the same change is in another step here as well)
+    end
     return wt
   end
   return function(...)
     if bRemote then return prev(...) end
     -- (bBusy: an action of another player is under way, even while it waits for an object before it takes the undo system)
-    if not (bSusp or MPZ.Coop.bBusy or HD.tBat) then return go(...) end
+    -- (nLater: a change just made is not told yet; its undo must not be told before it)
+    if not (bSusp or MPZ.Coop.bBusy or HD.tBat or HD.nLater > 0) then return go(...) end
     local x = { nAsk = MPZ.nTicks }
     x.go = function() x.bGone = true x.wt = go() end
     HD.tUndoAsk[#HD.tUndoAsk + 1] = x
@@ -2319,7 +2387,7 @@ local NP = setmetatable({ send = function(s)
   end
   return N.send(s)
 end }, { __index = N })
-MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
+MPZ.Coop = { H = H, N = NP, NextName = HD.nextName, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -3133,7 +3201,7 @@ end
 local function strokeEnd()
   for s, p in pairs(tPkgMade) do pcall(function() p:ReleaseContents() end) tPkgMade[s] = nil end
   for id, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[id] = nil end
-  if nTerOpen > 0 then nTerOpen = 0 prevCheckpoint({}) return true end
+  if nTerOpen > 0 then nTerOpen = 0 prevCheckpoint(HD.undoData({})) return true end
   return false
 end
 MPZ.Coop.StrokeEnd = strokeEnd
@@ -3150,7 +3218,7 @@ HD.terPlain = function(a) return (a[6] or "") == "" and (a[7] or "") == "" end
 HD.batGoes = function(ba, s, k)
   if not s or k ~= ba.k or #ba.tA >= HD.nBatMax or s:sub(1, 8) ~= "TERRAIN|" then return false end
   local a = {}
-  for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
+  for part in (s:gsub("\31.*$", "") .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
   if a[2] ~= ba.sFlags or not HD.terPlain(a) then return false end
   for _, x in ipairs(HD.tPlus[k] or {}) do if x[2] ~= ba.sFlags or not HD.terPlain(x) then return false end end
   return true
@@ -4065,8 +4133,65 @@ for sK, sF in pairs({ TRACK = "Track", RIDE = "Ride", RIDEDEL = "Remove", RIDEMO
     return MPZ.TrackMsg[sF](a, { newHier = newHier, commit = commit, setXform = setXform, rigid = HD.rigid, wait = wait, move = api.track.MoveTrack, applyMove = HD.applyMove, ground = HD.rideGround })
   end
 end
-H.UNDO = function() if HD.undoRide() and not HD.leaveTrack() then return "REFUSED|UNDO" end HD.nRide = HD.nRide + 1 acquire() wait(idle) strokeEnd() if not api.undo.CanUndo() then return "REFUSED|UNDO" end local t = prevUndo() if t == nil then return "REFUSED|UNDO" end wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
-H.REDO = function() if not HD.leaveTrack() then return "REFUSED|REDO" end HD.nRide = HD.nRide + 1 acquire() wait(idle) strokeEnd() if not api.undo.CanRedo() then return "REFUSED|REDO" end local t = prevRedo() if t == nil then return "REFUSED|REDO" end wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
+-- UNDO or REDO | name~number,... of the changes that went or came back in another game ("+": this game's own, see undoRedo). This game undoes
+-- and does again as many of its steps as it takes, and tells the others what went or came back with them (undosync.lua).
+-- Without names (tests): the last step, whatever it holds.
+HD.undoStep = function(sWhat)
+  if (sWhat == "REDO" or HD.undoRide()) and not HD.leaveTrack() then return nil end
+  HD.nRide = HD.nRide + 1
+  acquire() wait(idle)
+  if sWhat == "UNDO" and not api.undo.CanUndo() or sWhat == "REDO" and not api.undo.CanRedo() then return nil end
+  local t
+  if sWhat == "UNDO" then t = prevUndo() else t = prevRedo() end
+  if t == nil then return nil end
+  wait(function() return api.undo.IsOperationComplete(t) end)
+  return HD.US:Took(sWhat) or {}
+end
+HD.undoTold = function(a)
+  -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
+  if (a[1] == "REDO" or HD.undoRide() or HD.US:Ride(a[2])) and not HD.leaveTrack() then return "REFUSED|" .. a[1] end
+  acquire() wait(idle) strokeEnd()
+  HD.undoCheck()
+  if not a[2] then return HD.undoStep(a[1]) and "OK|" .. a[1] or "REFUSED|" .. a[1] end
+  local tSay, tNames = {}, {}
+  if a[2] ~= "+" then
+    local ok, tBack = HD.US:Told(a[2])
+    if not ok then return "REFUSED|" .. a[1] end
+    for _, k in ipairs(tBack) do tSay[k] = true L("undo: " .. k .. " cannot be done again here, it stays undone") end
+    -- the other guests, for the changes that were made here (one refused here was never passed on)
+    for k in a[2]:gmatch("([^,]+)~%d+") do if HD.US.tMade[k] and not tSay[k] then tNames[#tNames + 1] = k end end
+    local x = HD.US:Text(tNames)
+    if x then out(a[1] .. "|" .. x, nFrom) end
+  end
+  local sRes, n = "OK|" .. a[1], 0
+  -- (how many answers this game gave lately)
+  local now = api.time.GetTotalTimeUnscaled()
+  if now - (HD.nUndoTalk0 or -99) > 10 then HD.nUndoTalk0, HD.nUndoTalk = now, 0 end
+  while true do
+    local sWhat = HD.US:Next()
+    if sWhat == "REDO" and HD.nUndoTalk >= 8 then
+      L("undo: the games answer each other without end, nothing more is done again")
+      for _, k in ipairs(HD.US:Down()) do tSay[k] = true end
+      sWhat = HD.US:Next()
+    end
+    if not sWhat then break end
+    n = n + 1
+    local t = n <= 200 and HD.undoStep(sWhat)
+    if not t then sRes = "REFUSED|" .. a[1] break end
+    for _, k in ipairs(t) do tSay[k] = true end
+  end
+  if n > 1 then L("undo: " .. n .. " steps here for what was one there") end
+  local t = {} for k in pairs(tSay) do t[#t + 1] = k end
+  table.sort(t)
+  local x = HD.US:Text(t)
+  if x then
+    HD.nUndoTalk = HD.nUndoTalk + 1
+    if HD.nUndoTalk <= 60 then out("UNDO|" .. x) else uncovered("undos that never end") end   -- (never seen)
+  end
+  if a[2] == "+" and sRes:sub(1, 2) ~= "OK" then uncovered("an undo this game could not do") end
+  return sRes
+end
+H.UNDO, H.REDO = HD.undoTold, HD.undoTold
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -4092,16 +4217,23 @@ MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
 local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
-  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, TRAINS = true, PIPE = true, TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, RPRINT = true, UNDO = true, REDO = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+  TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, TRAINS = true, PIPE = true, TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, RPRINT = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+HD.fwd = out
 local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
   for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
   if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
   local c = a[1]
+  local function out(s, n)   -- (with the name it came with)
+    HD.sKey = a.sKey
+    local ok, err = pcall(HD.fwd, s, n)
+    HD.sKey = nil
+    if not ok then error(err, 0) end
+  end
   if c == "TERRAIN" then   -- (the messages of one edit go together, once it is made here)
     if a[8] == "+" then return end
-    for _, x in ipairs(a.tBefore or {}) do out(table.concat(x, "|"), nFromK) end
+    for _, x in ipairs(a.tBefore or {}) do out(table.concat(x, "|"), nFromK) end   -- (one edit: one name)
   end
   -- (the part that names a group: this game's number, marked again for each guest)
   local function group(s)
@@ -4202,6 +4334,8 @@ HD.atTools(function()
           if type(s) == "string" and s:sub(1, 4) == "SIM|" and not MPZ.bSimInOrder and MPZ.SimSync then MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1 end   -- (read after that change: no longer fresh)
           s, bGot = nil, true
           coFrom, coA, coBat = ba.k, ba.tA[1], ba
+          HD.tKeys = {}
+          for _, x in ipairs(ba.tA) do HD.tKeys[#HD.tKeys + 1] = x.sKey end
           MPZ.Coop.bBusy = true
           co = coroutine.create(function() local ok, r = pcall(HD.terCommit, ba.h, #ba.tA) release() if not ok then error(r, 0) end return r end)
         end
@@ -4213,6 +4347,8 @@ HD.atTools(function()
         if s then
           if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "GUEST" and s ~= "OK|GUESTS" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
+          a.sKey = s:match("\31([^\31]*)$")
+          if a.sKey then s = s:sub(1, -2 - #a.sKey) end
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
           if tReply[a[1]] then
@@ -4268,6 +4404,8 @@ HD.atTools(function()
             tStats.nRecv = tStats.nRecv + 1
             if a[1] ~= "GUESTQ" and a[1] ~= "DRIFTQ" then tStats.nAct = (tStats.nAct or 0) + 1 end   -- (questions change nothing: driftsync.lua)
             coFrom, coA, coBat = k, a, nil
+            HD.tKeys = { a.sKey }
+            if a.sKey then HD.US:Heard(a.sKey) end
             a.bBat = true
             MPZ.Coop.bBusy = true
             co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)
@@ -4281,7 +4419,7 @@ HD.atTools(function()
         bRemote = false
         if not ok then res = "ERROR|" .. tostring(coA and coA[1]) .. "|" .. tostring(res) end
         if not ok or coroutine.status(co) == "dead" then
-          co = nil
+          co, HD.tKeys = nil, nil
           MPZ.Coop.bBusy = false
           if res == "HOLD" then   -- (answered once the change is made)
           elseif coBat then
@@ -4295,7 +4433,7 @@ HD.atTools(function()
             end
           else
           if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and res ~= "OK|GUESTS" and tostring(res):sub(1, 5) ~= "GUEST" then L("reply " .. tostring(res)) end
-          N.send_to(coFrom, tostring(res))
+          if coFrom ~= 0 then N.send_to(coFrom, tostring(res)) end   -- (0: this game itself)
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
           end

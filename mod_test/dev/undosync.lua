@@ -1,0 +1,170 @@
+-- Which steps an undo takes back, so that it is the same ones in every game.
+-- The game undoes the last step of its own stack. Two players acting at the same moment have their two steps in another order in
+-- each game: "undo the last step" then took back another step there than here (long test of 26/12/2026: 21 undos out of 145).
+-- Here every change has a name, the same in every game: "<game>:<number>", given by the game whose player made it, sent with it.
+-- This file remembers which names each step of this game holds, and counts, for each name, how many times it was undone or done again:
+-- an odd number is a change that is undone, an even one a change that is there. An undo tells the names and their numbers, and
+-- the higher number is the last word, in whatever order the messages come. Each game then undoes or does again as many steps
+-- as it takes (Next); what it had to take back with them is told to the others in turn (Told), which do the same.
+-- Nothing here calls the game: coop.lua does.     Tested without the game: undosync_test.py
+local M = {}
+local U = {}
+U.__index = U
+M.nKeep = 6000   -- names remembered (those still in a step always are)
+
+function M.New(sMe)
+  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {} }, U)
+end
+
+-- the name of a change this player makes
+function U:Key()
+  self.nLast = self.nLast + 1
+  return self.sMe .. ":" .. self.nLast
+end
+
+local function known(self, k)
+  if self.tN[k] then return end
+  self.tN[k] = 0
+  local t = self.tOrder
+  t[#t + 1] = k
+  if #t > M.nKeep then
+    -- (the older half goes, but for what a step still holds)
+    local tHeld, r = {}, {}
+    for _, l in ipairs({ self.tSteps, self.tUndone, { self.tOpen } }) do for _, st in ipairs(l) do for x in pairs(st.t) do tHeld[x] = true end end end
+    for i, x in ipairs(t) do
+      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x] = nil, nil, nil end
+    end
+    self.tOrder = r
+  end
+end
+
+-- How the stack of the game behaves (tried in the game, 26/12/2026): a change belongs to the open step until Checkpoint closes it. Checkpoint
+-- makes a step even of nothing, and empties what could be done again. Undo and Redo, while a step is open, both take away what is
+-- in it for good: it cannot be done again. 49 steps can be undone.
+M.nSteps = 49
+-- a change of these names was made in this game (committed): it is in the step that is open
+function U:Made(tKeys)
+  self.tOpen = self.tOpen or { t = {} }
+  for _, k in ipairs(tKeys) do known(self, k) self.tMade[k] = true self.tOpen.t[k] = true end
+end
+-- a message of that name came, whether or not it changed anything in this game
+function U:Heard(k) known(self, k) end
+-- a change of this player the others neither have nor need (what the game adds by itself): never told
+function U:Quiet(k) known(self, k) self.tQuiet[k] = true end
+
+-- the step is closed (Checkpoint): the game makes one even when nothing was changed since the last. Returns its mark, which coop.lua leaves
+-- in the game's own step: see Check. bRide: a ride was changed in it
+function U:Mark(bRide)
+  self.nMark = self.nMark + 1
+  local st, t = self.tOpen or { t = {} }, self.tSteps
+  st.n, st.bRide = self.sMe .. "#" .. self.nMark, bRide or nil
+  t[#t + 1] = st
+  if #t > M.nSteps then table.remove(t, 1) end
+  self.tOpen, self.tUndone = nil, {}
+  return st.n
+end
+-- Is the last step of the game the one known here? The game forgets its oldest steps, and all of them with the zoo.
+-- n: the mark found in the game's last step (nil: none). Steps above it are gone from the game.
+function U:Check(n)
+  if self.tOpen then return true end
+  local t = self.tSteps
+  if not t[#t] then return true end   -- (nothing here can be undone: the last step of the game is one it keeps only for its name)
+  if t[#t].n == n then return true end
+  for i = #t, 1, -1 do
+    if t[i].n == n then for j = #t, i + 1, -1 do t[j] = nil end return true end
+  end
+  self.tSteps, self.tUndone = {}, {}
+  return false
+end
+
+local function odd(self, k) return (self.tN[k] or 0) % 2 == 1 end
+-- The game undid (or did again) its last step. Returns the names in it whose number changed.
+function U:Took(sWhat)
+  local st = self.tOpen
+  if st then self.tOpen, sWhat = nil, "UNDO"
+  elseif sWhat == "UNDO" then
+    st = table.remove(self.tSteps)
+    if st then self.tUndone[#self.tUndone + 1] = st end
+  else
+    st = table.remove(self.tUndone)
+    if st then self.tSteps[#self.tSteps + 1] = st end
+  end
+  if not st then return nil end
+  local r = {}
+  for k in pairs(st.t) do
+    if odd(self, k) ~= (sWhat == "UNDO") then self.tN[k] = (self.tN[k] or 0) + 1 r[#r + 1] = k end
+  end
+  table.sort(r)
+  return r
+end
+
+-- "name~number,..." of these names; nil when there is nothing the others have to know
+function U:Text(tKeys)
+  local r = {}
+  for _, k in ipairs(tKeys) do if not self.tQuiet[k] then r[#r + 1] = k .. "~" .. self.tN[k] end end
+  return r[1] and table.concat(r, ",") or nil
+end
+
+-- may a step that has to be undone for this message hold a change of a ride? (the track editor is closed first)
+function U:Ride(sText)
+  local t = {}
+  for k in tostring(sText or ""):gmatch("([^,]+)~%d+") do t[k] = true end
+  local bRide = false
+  for i = #self.tSteps, 1, -1 do
+    bRide = bRide or self.tSteps[i].bRide == true
+    for k in pairs(self.tSteps[i].t) do if t[k] or odd(self, k) then if bRide then return true end end end
+  end
+  return false
+end
+
+local function has(l, k) for _, st in ipairs(l) do if st.t[k] then return true end end return false end
+-- What another game tells. Returns false when one of the names was never heard of here (this game loaded the zoo since), or is there
+-- but in no step any more: it cannot be done here. Else true, and what this game has to say in return: a change that cannot
+-- be done again here (something else was made since) stays undone for everybody.
+function U:Told(sText)
+  local t, tBack = {}, {}
+  for s in tostring(sText):gmatch("[^,]+") do
+    local k, n = s:match("^(.+)~(%d+)$")
+    n = math.tointeger(tonumber(n))
+    if not k or not n then return false end
+    t[#t + 1] = { k = k, n = n }
+  end
+  if not t[1] then return false end
+  for _, x in ipairs(t) do
+    local nMe = self.tN[x.k]
+    if not nMe then return false end
+    if x.n > nMe and x.n % 2 == 1 and nMe % 2 == 0 and self.tMade[x.k] and not (self.tOpen and self.tOpen.t[x.k]) and not has(self.tSteps, x.k) then return false end
+  end
+  for _, x in ipairs(t) do
+    local nMe = self.tN[x.k]
+    if x.n > nMe then
+      self.tN[x.k] = x.n
+      -- (a step is open: this player is in the middle of something, which a redo would take away)
+      if x.n % 2 == 0 and nMe % 2 == 1 and self.tMade[x.k] and (self.tOpen or not has(self.tUndone, x.k)) then
+        self.tN[x.k] = x.n + 1
+        tBack[#tBack + 1] = x.k
+      end
+    end
+  end
+  return true, tBack
+end
+-- What this game must do now, one step at a time: "UNDO", "REDO", or nil when each step is as its names say.
+function U:Next()
+  local function any(st, bOdd) for k in pairs(st.t) do if odd(self, k) == bOdd then return true end end return false end
+  if self.tOpen and any(self.tOpen, true) then return "UNDO" end
+  for _, st in ipairs(self.tSteps) do if any(st, true) then return "UNDO" end end
+  for _, st in ipairs(self.tUndone) do if any(st, false) then return "REDO" end end
+  return nil
+end
+-- Two games that ask each other for opposite things could go on for ever, one undoing what the other does again (seen in the
+-- simulation, three players). Past a few answers (coop.lua counts them) nothing more is done again: only undos are left, and they come to
+-- an end. Returns the names that stay undone.
+function U:Down()
+  local r = {}
+  for _, st in ipairs(self.tUndone) do
+    for k in pairs(st.t) do if not odd(self, k) then self.tN[k] = (self.tN[k] or 0) + 1 r[#r + 1] = k end end
+  end
+  return r
+end
+MPZ.UndoSync = M
+return M

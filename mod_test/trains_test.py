@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); src = open(os.path.join(HERE,
 def cut(a, b): i = src.index(a); return src[i:src.index(b, i)]
 hook = cut('HD.trainFn, HD.trainPrev', '-- A ride moved with a selection (flatrides')
 send = cut('      if rec.tTrains and', '      -- (a brush that shapes')
-hand = cut('H.TRAINS = function(a)', 'H.UNDO = function()')
+hand = cut('H.TRAINS = function(a)', '-- the track of a ride (trackmsg.lua)')
 def game(off):
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     L.execute("""local nOff, HOOK, SEND, HAND = ...

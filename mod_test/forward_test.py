@@ -5,7 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); src = open(os.path.join(HERE,
 i = src.index('local function forward('); fn = src[i:src.index('\nend\n', i) + 5]
 L = lupa.LuaRuntime(unpack_returned_tuples=True); OUT = []; RES = []
 L.execute('MPZ = { Link = { sRole = "host" } } bLink = true tForward = { PARTS = true, CHUNKS = true, PLACE = true, MOVE = true } peers = function() return { 1, 2 } end pid = function(s) return "\\1" .. s .. "\\2" end')
-L.globals().out = lambda s, k=None: OUT.append((s, k)); L.execute(fn.replace('local function forward', 'function forward'))
+L.globals().out = lambda s, k=None: OUT.append((s, k)); L.execute('HD = { fwd = out }'); L.execute(fn.replace('local function forward', 'function forward'))
 L.execute('function go(s, res, k) local a = {} for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end forward(a, res, k) end')
 def go(s, res): OUT.clear(); L.globals().go(s, res, 1); return list(OUT)
 def check(n, c, i=''): RES.append(c); print('%s %-70s %s' % ('PASS' if c else 'FAIL', n, '' if c else i), flush=True)

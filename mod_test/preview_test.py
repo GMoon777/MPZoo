@@ -11,8 +11,9 @@ und = src[src.index('HD.tUndoAsk = {}'):src.index('-----------------------------
 blk = src[src.index('local tAlias = setmetatable({}, weakK)'):src.index('-- the safety net: a change this file cannot describe')]
 m = re.search(r'^\s*MPZ\.tPrevLeft = \(tLoc and[^\n]*\n[^\n]*$', src, re.M)   # (what Uninstall leaves for the next session)
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
+L.globals().BASE = os.path.join(HERE, 'dev').replace('\\', '/') + '/'
 L.execute("""
-MPZ = { nTicks = 1 }
+MPZ = { nTicks = 1, sBase = BASE }
 OPEN, NEXT, STALE, COMMITS, BUSY, STEPS, SENT = nil, 0, 0, 0, false, 0, {}
 MODE, MAKING, EARLY = nil, 0, 0   -- the edit mode of the game; frames a preview still needs; previews cancelled before they were made
 require = function() return { GetModeHelperEntity = function() return 1 end } end
@@ -35,14 +36,14 @@ undo = {}
 WORLD = "zoo 1"
 HD = {}
 PUP = { PlacementIDToAllEntityIDs = function(self, id) if OPEN then return { id } end return nil end }
-api = { world = { GetWorldAPIs = function() return { scenery_puppets = PUP, ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo }
+api = { world = { GetWorldAPIs = function() return { scenery_puppets = PUP, ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo, time = { GetTotalTimeUnscaled = function() return 1 end } }
 -- a session of coop.lua: the part of the file that minds the tool's preview, as it is
 function session()
   for k, f in pairs(RAW) do undo[k] = f end   -- (what Uninstall puts back)
   local weakK = { __mode = "k" }
   local function L(s) end
   local tStats = {}
-  local bRemote, bStop, bTerOpen = false, false, false
+  local bRemote, bStop, bTerOpen, nTerOpen = false, false, false, 0
   MPZ.Coop = {}
   local function out(m) SENT[#SENT + 1] = m end
 """ + grd + """
@@ -86,7 +87,7 @@ g = L.globals(); ok = n = 0
 def check(name, cond, info=''):
     global ok, n; n += 1; ok += bool(cond); print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else '   ' + str(info)))
 def lua(s): return L.eval(s)
-def reset(): L.execute('OPEN, STALE, COMMITS, TOOLASKS = nil, 0, 0, nil MPZ.tPrevLeft = nil')
+def reset(): L.execute('OPEN, STALE, COMMITS, TOOLASKS = nil, 0, 0, nil MPZ.tPrevLeft = nil MPZ.tUndoSync = nil')
 # 1. one session: the tool's preview is taken away and given back under another name, the tool still gets its answers
 reset(); g.session()
 w, t1 = lua('undo.PreviewChangeList("cl1")'); L.execute('TOOLASKS = "%s"' % t1)
@@ -175,7 +176,7 @@ check('the session stops: the ticket does not wait for ever, the game never sees
 # 10. Ctrl+Z with nothing left to undo, or in the middle of an action of another player: nothing is told to the others
 reset(); L.execute('STEPS, SENT = 2, {}'); g.session()
 for _ in range(4): L.execute('undo.Undo()')
-check('four Ctrl+Z with two steps left: the others are told two', lua('table.concat(SENT, " ")') == 'UNDO UNDO', lua('table.concat(SENT, " ")'))
+check('four Ctrl+Z with two steps left: the others are told two', lua('table.concat(SENT, " ")') == 'UNDO|?~1 UNDO|?~1', lua('table.concat(SENT, " ")'))
 L.execute('STEPS, SENT = 5, {}'); g.HOLD(True); L.execute('BUSY = true UW = undo.Undo()'); a = (lua('STEPS'), lua('undo.IsOperationComplete(UW)'))
 L.execute('BUSY = false'); g.HOLD(False); b = lua('undo.IsOperationComplete(UW)'); c = lua('STEPS'); L.execute('HD.undoNow() HD.undoNow()')
 check('Ctrl+Z in the middle of an action of another player: done and told once, when nothing more is received', a == (5, False) and b is False and c == 5 and lua('undo.IsOperationComplete(UW)') is True and lua('STEPS') == 4 and lua('#SENT') == 1, (a, b, c, lua('STEPS'), lua('#SENT')))
