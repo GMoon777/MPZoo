@@ -722,6 +722,7 @@ end
 M.Placing = function() return placingGuids() ~= nil end
 -- every living habitat animal of this zoo, by GUID; nil when the game does not tell (never taken for "no animal")
 local function aliveGuids()
+  if M.InHub() then return nil end   -- (the hub is another world, without any animal: a guest was told that its zoo lacked all of them, and could send none)
   local ok, t = pcall(function()
     local W, r, n = api.world.GetWorldAPIs(), {}, 0
     for _, id in global.pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do
@@ -924,7 +925,7 @@ local function handoffAccept()
 end
 -- how many of this zoo's animals a guest's list ("guid,guid...", "?": not known) does not have
 local function lackingIn(s)
-  local tMine = s and s ~= "?" and aliveGuids()
+  local tMine = s and s ~= "?" and s ~= "" and aliveGuids()
   if not tMine then return 0 end
   local tHis = {}
   for g in s:gmatch("[^,]+") do tHis[g] = true end
@@ -1185,7 +1186,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
-  M.tAway, M.bRebaseLate, M.tBackAt, M.tTook = nil, nil, nil, nil
+  M.tAway, M.bRebaseLate, M.tBackAt, M.tTook, M.sAnimals = nil, nil, nil, nil, nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -1305,7 +1306,7 @@ M.Tick = function()
     end
     if M.sRole == "host" then M.tHubs = M.tHubs or {} M.tHubs[0] = M.tHubs[0] or t if M.bUp then send("LOBBY|AWAY|1") end end
     M.nLack = nil
-    if M.sRole == "guest" and M.bUp then send((askText():gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")), "HANDOFF|HUB|1") end
+    if M.sRole == "guest" and M.bUp then send(((M.sAnimals or "HANDOFF|ASK|?"):gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")), "HANDOFF|HUB|1") end
     local sTurn = M.ArrivalsTaken()
     if sTurn and MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sTurn .. " est dans le hub ou fait venir des animaux : vous pouvez acheter, mais attendez son retour pour envoyer.",
       sTurn .. " is in the hub or bringing animals: you can buy, but wait for their turn to end before sending any.", true) end
@@ -1334,6 +1335,7 @@ M.Tick = function()
     if M.bWantZoo then M.bWantZoo = nil if M.sRole == "guest" and M.bUp and not M.tArrivalWait then M.bWantTold = true send("RESYNC|ASK") end end
   end
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
+  if M.sRole == "guest" and bStable and not M.bInHub and MPZ.bSession and MPZ.nTicks % 120 == 0 then M.sAnimals = askText() end   -- (told on the way into the hub, where it can no longer be read)
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end
   if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then

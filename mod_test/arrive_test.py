@@ -7,7 +7,7 @@ src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf8').read()
 src = src.replace('MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.Lobby = { tPeers')
 src = src[:src.index("game(0); G[0].execute('PARK")]
 # animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game
-src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }
+src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} if MPZ.Link and MPZ.Link.InHub() then return r end for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }
 W.animals = { IsAlive = function() return true end, EntityIDToAnimalGUID = function(_, e) return e end, IsAnimalBoxed = function(_, e) return PARK.animals[e] == "box" end,
   AnimalGUIDToEntityID = function(_, g) return PARK.animals[g] and g or nil end, GetAssignedHabitatEntityID = function(_, e) return HOME[e] or 1 end,
   CanTransportToEntity = function() return true, 8 end, ClaimBoxing = nop, AttemptRequestToTransportAnimalToTarget = function(_, e, h) HOME[e] = h MOVED = (MOVED or "") .. e .. ">" .. h .. ";" return true end,
@@ -46,7 +46,8 @@ game(0); G[0].execute('PARK = { animals = { hare1 = "home", hare2 = "home" }, pa
 frames(100); join(1); frames(400); join(2); frames(600)
 check('three players in the same zoo', zoos() == ['hare1 hare2'] * 3 and state() == [IDLE] * 3, zoos())
 # a guest brings two animals; one takes long to get home
-hub(1); check('the others are told whose turn it is', G[2].eval('MPZ.Link.ArrivalsTaken()') is not None and host('MPZ.Link.ArrivalsTaken()') is not None and G[1].eval('MPZ.Link.ArrivalsTaken()') is None)
+frames(200); hub(1); frames(30); check('a guest whose zoo is the host\'s is not told that it lacks animals on its way into the hub', not any(s.startswith('HANDOFF|LACK') for _, _, s in WIRE), [s for _, _, s in WIRE if 'HANDOFF' in s])
+check('the others are told whose turn it is', G[2].eval('MPZ.Link.ArrivalsTaken()') is not None and host('MPZ.Link.ArrivalsTaken()') is not None and G[1].eval('MPZ.Link.ArrivalsTaken()') is None)
 send(1, 'a1'); check('the first one in the hub may send', G[1].globals().SENTHUB == 'a1;')
 hub(0); check('the host is told on its way in', said(0, 'wait for their turn'))
 send(0, 'b1'); check('the host\'s send is held, and it says so', host('SENTHUB') is None and said(0, 'NOT SENT'))
@@ -60,7 +61,7 @@ home(0, 'bint1', 'bint2'); frames(2500); check('the host\'s animals reach everyb
 # a birth in the host's zoo that the guest never received
 G[0].execute('PARK.animals.baby = "home"'); hub(2); G[2].execute('SENTHUB = nil'); send(2, 'a2'); n = G[2].globals().LOADS
 check('a guest whose zoo lacks an animal of the host\'s: its send is held', G[2].globals().SENTHUB is None and said(2, 'brought up to date first'))
-back(2); frames(1500); check('... its zoo is brought up to date, then it is told to send', G[2].globals().LOADS == n + 1 and 'baby' in zoo(2) and said(2, 'It is your turn'), (zoos(), G[2].globals().LOADS - n))
+WIRE.clear(); back(2); frames(1500); check('... its zoo is brought up to date, then it is told to send', G[2].globals().LOADS == n + 1 and 'baby' in zoo(2) and said(2, 'It is your turn'), (zoos(), G[2].globals().LOADS - n))
 # ... and one after the animals were sent
 G[0].execute('MPZ.Link.Resync()'); frames(900)
 hub(1); send(1, 'a2'); arrive(1, 'dog1'); G[0].execute('PARK.animals.baby2 = "home"'); back(1); frames(100); home(1, 'dog1'); n = host('LOADS'); frames(2500)

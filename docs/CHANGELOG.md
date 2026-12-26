@@ -1,7 +1,13 @@
 # Changelog
 
-## 0.5.8-gm13 - the version is shown (fork, in progress)
+## 0.5.8-gm13 - guests can send animals again, the version is shown (fork)
 
+From the first minutes of gm12 in the real game. Replaces gm12.
+
+- **A guest could not send animals from the hub** once the host had any (gm9 to gm12). The guest's list of animals was read on its way into the hub, where the
+  game shows no animal at all: it was told that its zoo lacked all of them, its send was held and it loaded the zoo again, at each visit. The list is
+  now read while the player is still in the zoo.
+- The log says which animals the game holds for each habitat.
 - The Multiplayer window and the session panel show the installed version of the mod.
 - A join refused over versions names both of them, at the host and at the guest.
 

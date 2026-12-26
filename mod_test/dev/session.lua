@@ -40,6 +40,21 @@ local function state()
     c.nSent, c.nRecv, c.nOk, c.nRefused, c.nError)
 end
 MPZ.SessionState = state
+-- which animals the game holds for each habitat (what its window lists), written when it changes
+local sWho
+local function who()
+  local r = {}
+  for _, h in ipairs(W.habitat:GetHabitats()) do
+    local t, l = {}, {}
+    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do local s = tostring(W.animals:GetSpecies(e)) t[s] = (t[s] or 0) + 1 end
+    for s, n in pairs(t) do l[#l + 1] = n .. " " .. s end
+    table.sort(l)
+    if #l > 0 then r[#r + 1] = tostring(api.ui2.GetEntityName(h)) .. ": " .. table.concat(l, ", ") end
+  end
+  table.sort(r)
+  local s = table.concat(r, "; ")
+  if s ~= sWho then sWho = s MPZ.log("ANIMALS " .. s) end
+end
 MPZ.tTasks = MPZ.tTasks or {}
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   local tNext = 0
@@ -49,6 +64,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       tNext = t + 30
       local ok, s = pcall(state)
       MPZ.log(ok and s or ("STATE error " .. tostring(s)))
+      pcall(who)
     end
     if api.task.YieldFrame() then return end
   end
