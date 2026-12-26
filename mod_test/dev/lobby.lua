@@ -320,6 +320,11 @@ B.OnFrame = function(a, k)
       end
     elseif c == "AWAY" then
       B.bHostAway = a[3] == "1"
+      -- (somebody who waits for the zoo saw nothing happen, left, and began to wait again)
+      if a[3] == "1" and not MPZ.bSession then
+        B.Chat("sys", "MPZoo", T("L'hôte est dans le hub : le zoo vous est envoyé dès son retour. Restez connecté.", "The host is in the hub: you get the zoo as soon as they are back. Stay connected."))
+        return
+      end
       B.Chat("sys", "MPZoo", a[3] == "1" and T("L'hôte est dans le hub (marché, recherche…) : vos actions lui parviendront à son retour.",
         "The host is in the hub (market, research…): your actions reach them when they come back.")
         or T("L'hôte est revenu dans le zoo.", "The host is back in the zoo."))

@@ -57,6 +57,11 @@ local function wrap(sApi, sFn, fnAfter, bBefore)
       if ok then sMsg = r else L("record error " .. sFn .. " " .. tostring(r)) end
     end
     local tR = table.pack(prev(self, ...))
+    -- (which animals are being carried to a habitat: the zoo is not shared before they are in it, see link.lua. One sold or sent away is not waited for)
+    if not bApply and sApi == "animals" and MPZ.Link and MPZ.Link.Took and (tCalls.animals[sFn] == "et" or sFn == "InstantlySellAnimal" or sFn == "ReleaseAnimalIntoWild" or sFn == "RehomeAnimal" or sFn == "AttemptToSendToTradeCentre" or sFn == "RequestTransportToQuarantine") then
+      local g = sMsg and sMsg:match("^ANIMAL|[^|]*|[^|]*|([^|]*)")
+      if g then pcall(MPZ.Link.Took, g, tCalls.animals[sFn] == "et" and tR[1] ~= false) end
+    end
     if sMsg then
       M.nSent = M.nSent + 1
       L("send " .. sMsg .. " -> " .. tostring(MPZ.Coop.N.send(sMsg)) .. " result=" .. tostring(tR[1]))

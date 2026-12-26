@@ -53,4 +53,6 @@ check('a name typed by a guest stays, in every game', same(all_('names')) and '1
 H.execute('api.ui2.SetEntityName(byName("Habitat 2"), "A=b;c%|d")'); play(40); check('a name typed by the host', same(all_('names')), all_('names'))
 for L in (B, H, A): L.globals().build(50)
 B.execute('NAME[9050] = "Habitat 9"'); play(5); check('a habitat built later has one name', same(all_('names')), all_('names'))
+A.execute('TOOK = "" W.animals.AttemptRequestToTransportAnimalToTarget = W.animals.AttemptRequestToTransportAnimalToTarget MPZ.Link = { Took = function(g, b) TOOK = TOOK .. g .. tostring(b) .. " " end }')
+A.eval('sendTo("hare", "Habitat 3")'); play(1); check('the animals this player sends are followed until they are home, those of the others are not', A.globals().TOOK == 'haretrue ', A.globals().TOOK)
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

@@ -408,6 +408,15 @@ local function takeNeeded()   -- the guests whose turn has come; nil: none
   end
   return r
 end
+-- somebody who has no zoo yet does not wait for the animals on their way: what is there now comes at once, and the zoo with the new animals after
+-- (first evening on gm10: a player who joined meanwhile saw nothing happen for a minute, left, and began to wait again). Not while this
+-- player is asked where the animals go: the save would put that away.
+local function joining()
+  if M.Placing() then return nil end
+  local r = takeNeeded()
+  for k in global.pairs(r or {}) do if not M.tPeers[k].bJoins then r[k] = nil end end
+  return r and global.next(r) and r or nil
+end
 local function hostSync(tOnly)
   -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
   local tTo, nMask, nAll = {}, 0, 0
@@ -418,7 +427,7 @@ local function hostSync(tOnly)
   M.nSyncExclude = nil
   if #tTo == nAll or not (MPZ.bSession and MPZ.Coop and MPZ.Coop.Rejoin) then tOnly = nil end   -- everybody: from scratch, as before
   M.tTargets, M.tLater, M.bPartial = {}, {}, tOnly ~= nil
-  for _, k in global.ipairs(tTo) do M.tTargets[k] = true M.tNeed[k] = nil M.tNeedLast[k] = now() end
+  for _, k in global.ipairs(tTo) do M.tPeers[k].bJoins = nil M.tTargets[k] = true M.tNeed[k] = nil M.tNeedLast[k] = now() end
   -- A guest that lost its connection and made it again during the save has the same slot and was not told of this zoo: it got a file it did
   -- not expect, and the host waited three minutes for it. It is left out here, and its HELLO asked for the next one.
   local tWho = {}
@@ -593,6 +602,8 @@ local function onFrame(s, k)
     M.tFails[k], M.tNeedLast[k] = nil, nil
     -- A game that is still loading refuses another zoo, and one that was told to begin again in the middle of a load stopped (a host's log of
     -- 25/12/2026: twice the player who came back while the other guest was loading, silent for good a minute later). It asks once it is done.
+    M.tPeers[k].bJoins = true   -- (it has no zoo at all yet)
+    if M.tHubs and M.tHubs[0] then sendTo(k, "LOBBY|AWAY|1") end   -- (why it waits: the zoo comes once the host is back in it)
     if M.tPeers[k].bBusy then L("guest " .. k .. " still loads the zoo sent before: it gets the new one after") else M.Need(k) end
   elseif c == "KA" then return
   elseif c == "LOBBY" or c == "CHAT" then
@@ -761,6 +772,16 @@ local function placedGuids()
   end)
   return set
 end
+-- the animals this player sent to a habitat, until they are in it. The game makes them one after another as they leave the trade centre: they are
+-- in none of its lists before that, and a zoo was shared with five animals still to come (a guest's log of 26/12/2026)
+M.Took = function(g, b)
+  M.tTook = M.tTook or {}
+  M.tTook[g] = b and now() or nil
+  if not b and M.tArrivalWait and M.tArrivalWait.tGuids then
+    local t = M.tArrivalWait.tGuids
+    for i = #t, 1, -1 do if t[i] == g then global.table.remove(t, i) end end
+  end
+end
 M.WatchArrivalWait = function()
   local w = M.tArrivalWait
   if not w then return end
@@ -776,20 +797,24 @@ M.WatchArrivalWait = function()
   local nWay = onTheirWay()
   if w.nWay ~= nWay then w.nWay = nWay L("animals still in their crate: " .. nWay) end
   local bDone, sWhy = false, nil
+  local set, nCome = placedGuids(), 0
+  for g, t0 in global.pairs(M.tTook or {}) do
+    if set[g] or t - t0 > 1800 then M.tTook[g] = nil else nCome = nCome + 1 M.tNew = M.tNew or {} M.tNew[g] = true end
+  end
+  if w.nCome ~= nCome then w.nCome = nCome L("animals sent to a habitat and not in it yet: " .. nCome) end
   if w.tGuids then
-    local set = placedGuids()
     bDone = true
     for _, g in global.ipairs(w.tGuids) do if not set[g] then bDone = false break end end
     sWhy = "the new animals are in their habitat"
   elseif t - w.t0 > 30 then bDone, sWhy = true, "no animal to place was shown" end
   -- (also those of an earlier trip to the hub, which the list above does not hold)
-  if bDone and nWay > 0 then
+  if bDone and (nWay > 0 or nCome > 0) then
     bDone = false
     if not w.bSaid and t - w.t0 > 60 then w.bSaid = true
       if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Des animaux sont encore dans leur caisse : votre zoo sera partagé quand ils seront dans leur enclos.", "Some animals are still in their crate: your zoo is shared once they are in their habitat.", true) end
     end
   end
-  if not bDone and nWay == 0 and t - w.t0 > 600 or t - w.t0 > 1800 then bDone, sWhy = true, "waited long enough" end
+  if not bDone and nWay == 0 and nCome == 0 and t - w.t0 > 600 or t - w.t0 > 1800 then bDone, sWhy = true, "waited long enough" end
   if not bDone and M.sRole == "guest" and M.bUp and t - (w.tSaid or w.t0) > 120 then w.tSaid = t send("HANDOFF|PLACING") end   -- (still at it: the host goes on waiting)
   if not bDone then return end
   M.tArrivalWait = nil
@@ -1160,7 +1185,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
-  M.tAway, M.bRebaseLate, M.tBackAt = nil, nil, nil
+  M.tAway, M.bRebaseLate, M.tBackAt, M.tTook = nil, nil, nil, nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -1483,11 +1508,12 @@ M.Tick = function()
     if coroutine.status(M.co) == "dead" then M.co = nil end
   end
   if M.co then run()
-  elseif (M.bWantSync or takeNeeded()) and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" and not M.tArrivalWait and not guestPlacing() then
-    local tOnly = not M.bWantSync and takeNeeded() or nil
+  elseif (M.bWantSync or takeNeeded()) and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and not M.bInHub and M.sState == "idle" and (joining() or not M.tArrivalWait and not guestPlacing()) then
+    local bWait = M.tArrivalWait or guestPlacing()
+    local tOnly = bWait and joining() or not M.bWantSync and takeNeeded() or nil
     if MPZ.Coop and MPZ.Coop.bBusy then M.bQuiet = true   -- nothing new is begun, and the save starts once this one is over
     elseif M.bWantSync or tOnly then
-      M.bWantSync = false
+      if not bWait then M.bWantSync = false end
       M.co = coroutine.create(function() hostSync(tOnly) end)
       run()   -- (at once: an action taken up between now and the next frame was half done in the file)
     end

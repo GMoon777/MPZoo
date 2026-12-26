@@ -85,6 +85,22 @@ hub(1); frames(1500)
 check('a guest in the hub when its zoo is taken: no session is started there', G[1].eval('NSTART') == 0 and G[1].eval('MPZ.Link.bRebaseLate') is True and 'yak1' in zoo(0), (G[1].eval('NSTART'), G[1].eval('MPZ.Link.bRebaseLate'), zoos()))
 n = G[1].globals().LOADS; G[0].execute('MPZ.Link.Need(1)'); frames(900); check('... it is not made to load a zoo behind the hub', G[1].globals().LOADS == n and G[1].eval('MPZ.Link.bInHub') is True, G[1].globals().LOADS - n)
 back(1); frames(2500); check('... it starts on the way back, and all is shared', G[1].eval('NSTART') >= 1 and not G[1].eval('BADSTART') and all('yak1' in z for z in zoos()) and state() == [IDLE] * 3, (G[1].eval('NSTART'), G[1].eval('BADSTART'), zoos(), state()))
+# three animals sent to a habitat, which the game makes one after another: the first is home long before the others exist
+n = host('LOADS'); hub(1); send(1, 'b7'); back(1); G[1].execute('for _, g in ipairs({ "ox1", "ox2", "ox3" }) do MPZ.Link.Took(g, true) end'); home(1, 'ox1'); frames(1500)
+check('animals still to be made: the zoo waits for them', host('LOADS') == n, (host('LOADS') - n, zoos()))
+home(1, 'ox2'); frames(300); G[1].execute('MPZ.Link.Took("ox3", false)'); frames(2500)
+check('... then it is shared, one sold on the way is not waited for', all('ox1' in z and 'ox2' in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
+# somebody joins while the host's animals are on their way: the zoo comes at once, and again with the animals
+def rejoin(k):
+    del G[k]; UP.discard(k); G[0].execute('IN = {} EV[#EV + 1] = -%d' % k); frames(60); join(k)
+hub(0); send(0, 'c1'); arrive(0, 'fox1'); back(0); frames(100); G[0].execute('PLACING = nil'); rejoin(2); frames(700)
+check('a player who joins while animals are on their way gets the zoo at once', G[2].globals().LOADS == 1 and 'hare1' in zoo(2) and 'fox1*' in zoo(0), (G[2].globals().LOADS, zoos()))
+home(0, 'fox1'); frames(2500); check('... and the new animals after', all('fox1' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
+hub(1); send(1, 'c2'); arrive(1, 'fox2'); back(1); frames(100); G[1].execute('PLACING = nil'); rejoin(2); frames(700)
+check('... a guest\'s animals on their way: the same', G[2].globals().LOADS == 1 and 'hare1' in zoo(2) and 'fox2*' in zoo(1), (G[2].globals().LOADS, zoos()))
+home(1, 'fox2'); frames(3000); check('... and those come to everybody after', all('fox2' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
+hub(0); rejoin(2); frames(200); check('the host is in the hub: the player who joins is told why it waits', G[2].globals().LOADS == 0 and any(d == 2 and s == 'LOBBY|AWAY|1' for _k, d, s in WIRE), G[2].globals().LOADS)
+back(0); frames(900); check('... and gets the zoo when the host is back', G[2].globals().LOADS >= 1 and state() == [IDLE] * 3, (G[2].globals().LOADS, state()))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

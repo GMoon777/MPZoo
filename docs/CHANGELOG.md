@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.8-gm12 - a player who joins no longer waits for the animals (fork)
+
+From the first minutes of gm10 in the real game. Replaces gm11. Simulated tests only so far.
+
+- **A player who joins gets the zoo at once**, even while somebody's new animals are on their way; the zoo with the animals follows. It waited with an empty
+  screen, up to ten minutes, and leaving began the wait again. While the host is in the hub, the player who joins is told so.
+- **The zoo waits for every animal that was sent to a habitat**, also for those the game has not made yet: it makes them one after another, and none of its lists
+  holds them before. An animal sold or sent away on the way is not waited for.
+
 ## 0.5.8-gm11 - coming back from the hub no longer stops the game (fork)
 
 From a guest's own log of the same evening. Replaces gm10. Simulated tests only so far.
