@@ -7,7 +7,7 @@ SENT={} CUR=nil
 MPZ={log=function() end,Coop={H={},N={send=function(s) SENT[#SENT+1]=s return 1 end}}}
 api={world={GetActive=function() return 1 end,GetScript=function() return {GetHUD=function() return CUR end} end}}
 require=function() return HM end''')
-s=open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dev', 'speed.lua'), encoding='utf8').read()
+s=open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'dev', 'speed.lua'), encoding='utf8').read()
 L.globals().S=s
 L.execute('''local f=assert(load(S)) f()
 function hud() return setmetatable({}, {__index=HM,__gc=function() GONE=true end}) end

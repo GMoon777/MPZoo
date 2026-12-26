@@ -5,7 +5,7 @@ closed at any moment. No action of the other player may wait long, and nothing m
 import os, re, sys
 try: from lupa.lua53 import LuaRuntime as LUA
 except ImportError: from lupa import LuaRuntime as LUA
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 src = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
 def cut(a, b): i = src.index(a); return src[i:src.index(b, i)]
 grd = cut('MPZ.tUndoNil = MPZ.tUndoNil or {}', 'local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList')

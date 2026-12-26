@@ -2,7 +2,7 @@
 Run: python pins_test.py"""
 import os, sys
 from lupa.lua53 import LuaRuntime
-HERE = os.path.dirname(os.path.abspath(__file__)); SRC = open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read()
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SRC = open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read()
 MOCK = r"""local nOff = OFF
 NOW, OUT, PIN, HABS, LOGS = 0, {}, {}, { nOff + 1, nOff + 2 }, {}
 local function vec(x) return { GetX = function() return x end, GetY = function() return 0 end, GetZ = function() return 5 end } end

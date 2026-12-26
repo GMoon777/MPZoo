@@ -1,9 +1,9 @@
 """A guest is sent a new zoo while many changes of the others still wait behind a preview that never ends in its game: it must drop them and load at
 once, and end with the host's zoo (the real link.lua and coop.lua, the game closed).   python newzoo_test.py"""
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import random_test as R
-src = open(os.path.join(HERE, 'random_test.py'), encoding='utf8').read()
+src = open(os.path.join(HERE, 'simulated', 'random_test.py'), encoding='utf8').read()
 body = src[src.index('def run('):src.index("if __name__ == '__main__'")]
 # the same three games as random_test.py, with a scene of our own in place of its random players
 a, b = body.index("        cfg = 'PLAY"), body.index("        setall('PLAY = nil')")

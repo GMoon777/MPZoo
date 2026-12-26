@@ -28,16 +28,30 @@ local function L(s) MPZ.log("DRIFT " .. tostring(s)) end
 local function hash(s) local h = 0 for i = 1, #s do h = (h * 31 + s:byte(i)) % 1000000007 end return h end
 -- parts: spread over several frames, 4000 ids per frame, up to 8000 ids past the last part found. The names are summed
 -- without their rank: the ids, and so the order, are not the same in the two games.
+-- Only what stands in the zoo counts: a part in a player's hand, one taken away that the game still knows, and the group of a building (it has a name
+-- and no place) are in one game and not in the other. They made a difference no load could cure, and a guest loaded the zoo half a minute
+-- after each time building stopped (26/12/2026: 20 to 27 parts of that kind in the host's game).
+local function stands(id)
+  if P.HasCommittedData then local ok, b = pcall(P.HasCommittedData, P, id) if ok and b == false then return false end end
+  local ok, p = pcall(function() local e = W.scenery_puppets:PlacementIDToEntityID(id) return e and W.transform:CalculateWorldPosition(e) end)
+  return ok and p and true or false
+end
 local function partsNoOrder(Y)
-  local n, sum, id, last = 0, 0, 1, 0
+  local n, sum, id, last, tN = 0, 0, 1, 0, {}
   while id <= M.nMaxPart and id <= last + 8000 do
+    local nLook = 0
     for _ = 1, MPZ.nDriftStep or 4000 do
       local x = P:GetPartResourceName(id)
-      if x then n = n + 1 last = id sum = (sum + hash(x)) % 1000000007 end
+      if x then
+        last = id nLook = nLook + 1
+        if stands(id) then n = n + 1 sum = (sum + hash(x)) % 1000000007 tN[x] = (tN[x] or 0) + 1 end
+      end
       id = id + 1
+      if nLook >= 400 then break end
     end
     if Y() then return nil end
   end
+  M.tNames = tN
   return n .. "/" .. sum
 end
 -- the dead animals of this game, by GUID. A game may keep a dead animal among its animals for a while (seen in a guest's
@@ -155,7 +169,12 @@ MPZ.Coop.H.DRIFT = function(a)
       if k == "animals" and M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") end
       -- (the staff is put right one by one, staffsync.lua: never a reason to load the zoo)
       if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") MPZ.Coop.N.send("STAFFQ") end
-      if M.tBad[k] >= 3 and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
+      if k == "parts" and M.tBad[k] == 2 then MPZ.Coop.N.send("PARTSQ") end   -- (which ones: for the log)
+      -- (the same parts again after a load: another load cannot cure it, and the player is not told to try)
+      local bAgain = k == "parts" and M.sPartsOdd and (M.sPartsOdd == "" or M.sPartsOdd == MPZ.sPartsTold)
+      if bAgain and M.tBad[k] == 3 then L("the parts differ as before, a load does not cure it: " .. M.sPartsOdd) end
+      if k == "parts" and M.tBad[k] == 3 and not bAgain and M.bAuto then MPZ.sPartsTold = M.sPartsOdd end
+      if M.tBad[k] >= 3 and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
   if #tWhy > 0 then
@@ -176,6 +195,23 @@ MPZ.Coop.H.DRIFT = function(a)
     elseif M.bAuto then ask(M.sLast) end
   end
   return "OK|DRIFT"
+end
+-- how many of each part stand in the host's zoo:  PARTSQ -> PARTSA|name=n;...   What differs is named in the log of the guest and of the host.
+MPZ.Coop.H.PARTSQ = function()
+  local r = {}
+  for s, n in pairs(M.tNames or {}) do r[#r + 1] = s .. "=" .. n end
+  table.sort(r)
+  return "PARTSA|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.PARTSA = function(a)
+  local t, r = {}, {}
+  for s, n in pairs(M.tNames or {}) do t[s] = -n end
+  for s, n in tostring(a[2] or ""):gmatch("([^=;]+)=(%d+)") do t[s] = (t[s] or 0) + tonumber(n) end
+  for s, n in pairs(t) do if n ~= 0 then r[#r + 1] = s .. (n > 0 and " missing here " or " only here ") .. math.abs(n) end end
+  table.sort(r)
+  M.sPartsOdd = table.concat(r, ", ", 1, math.min(12, #r))
+  L("parts that differ from the host's: " .. (#r == 0 and "none any more" or M.sPartsOdd))
+  return "OK|PARTSA|" .. #r .. "|" .. M.sPartsOdd
 end
 local function guids()
   local t, d = {}, deadSet()
@@ -279,7 +315,7 @@ local function places(Y)
       if s then
         last = id
         local ok, p = pcall(function() local e = W.scenery_puppets:PlacementIDToEntityID(id) return e and W.transform:CalculateWorldPosition(e) end)
-        if ok and p then add(s, p) end
+        if ok and p and stands(id) then add(s, p) end
       end
       id = id + 1
     end
@@ -443,7 +479,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
 end)
 M.Uninstall = function()
   if HD then HD.touched, HD.sameBack = nil, nil end
-  MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA = nil, nil, nil
+  MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA, MPZ.Coop.H.PARTSQ, MPZ.Coop.H.PARTSA = nil, nil, nil, nil, nil
   MPZ.nDriftGen = MPZ.nDriftGen + 1
   MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA = nil, nil, nil
 end

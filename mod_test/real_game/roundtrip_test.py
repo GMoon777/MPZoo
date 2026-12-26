@@ -204,7 +204,7 @@ def main(n, mode, zoo):
     SITE[0] = x
     check("the game still answers", val("'up'") == "up"); check("the zoo was never sent again", G.zoos == 1, G.zoos)
     say("RESULT %d / %d" % (sum(RES), len(RES)))
-    for i, l in enumerate(open(os.path.join(HERE, "guests.log"), encoding="utf8").read().split("RESULT")[-2].split("\n")):
+    for i, l in enumerate(open(os.path.join(HERE, "logs", "guests.log"), encoding="utf8").read().split("RESULT")[-2].split("\n")):
         if " FAIL " in l: print("   ", l[:400])
     G.send("BYE|left"); time.sleep(1); G.stop = True
 if __name__ == "__main__":
