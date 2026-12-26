@@ -18,7 +18,7 @@ if MPZ.Drift and MPZ.Drift.Uninstall then pcall(MPZ.Drift.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P, A = W.placement, W.animals
 local M = { nSent = 0, nRecv = 0, nDiff = 0, nAsked = 0, tMine = nil, tBad = { parts = 0, animals = 0, staff = 0, zones = 0 }, tAsk = {}, sLast = "", tSeenHost = {}, tSeenMine = {} }
-if MPZ.Drift then M.tExAsk = MPZ.Drift.tExAsk M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
+if MPZ.Drift then M.tExAsk = MPZ.Drift.tExAsk M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 M.tSaid = MPZ.Drift.tSaid end   -- the limit outlives a session restart
 MPZ.Drift = M
 MPZ.nDriftGen = (MPZ.nDriftGen or 0) + 1
 local nGen = MPZ.nDriftGen
@@ -121,6 +121,19 @@ local function ask(sWhy)
   local K = MPZ.Link
   if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync() end
 end
+-- New animals of the host's are no reason to stop a player's game for forty seconds, and one load in four of a guest ended on the desktop
+-- (26/12/2026): the player is told, and loads when it suits them. Everything else goes on being shared meanwhile.
+local function offer(sFr, sEn, sKey)
+  local now = api.time.GetTotalTimeUnscaled()
+  M.tSaid = M.tSaid or {}
+  local x = M.tSaid[1]
+  if x and x.sKey == sKey and now - x.t < 600 then return end
+  M.tSaid[1] = { sKey = sKey, t = now }
+  L("told, not loaded: " .. sEn)
+  if MPZ.Lobby and MPZ.Lobby.Announce then
+    pcall(MPZ.Lobby.Announce, sFr .. " Pour les voir, cliquez sur Resynchroniser dans le panneau MPZoo quand cela vous arrange (un chargement).", sEn .. " To see them, click Resynchronise in the MPZoo panel when it suits you (one load).", true)
+  end
+end
 MPZ.Coop.H.DRIFT = function(a)
   M.nRecv = M.nRecv + 1
   local mine = M.tMine
@@ -136,15 +149,17 @@ MPZ.Coop.H.DRIFT = function(a)
     if tHost[k] ~= mine[k] and tHost[k] ~= "?" and mine[k] ~= "?" and tHost[k] ~= "-" and mine[k] ~= "-" then
       M.tBad[k] = bStill and ((M.tBad[k] or 0) + 1) or 1
       M.nDiff = M.nDiff + 1
-      if k == "animals" and M.tBad[k] == 2 then MPZ.Coop.N.send("DRIFTQ") end
-      if M.tBad[k] >= 3 then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
+      if k == "animals" and M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") end
+      if M.tBad[k] >= 3 and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
   if #tWhy > 0 then
     M.sLast = table.concat(tWhy, ", ")
     -- the animals of the exhibits alone (a birth, a death in the host's game): the host's zoo is asked for at most every ten
     -- minutes, apart from the limit on real differences. Species of the exhibits breed by litters.
-    if #tWhy == 1 and M.sLast:find("^exhibits") then
+    if #tWhy == 1 and M.sLast:find("^exhibits") and not MPZ.bLoadForAnimals then
+      offer("Des animaux des vivariums de l'hôte ne sont pas encore dans votre jeu.", "Some of the host's exhibit animals are not in your game yet.", "exhibits")
+    elseif #tWhy == 1 and M.sLast:find("^exhibits") then
       local now = api.time.GetTotalTimeUnscaled()
       if M.bAuto and now - (M.tExAsk or -1e9) >= (MPZ.nExhibitAskEvery or 600) then
         M.tExAsk = now
@@ -198,7 +213,7 @@ MPZ.Coop.H.DRIFTA = function(a)
     end
     if #tExtra == 0 and nMissing == 0 then return "OK|DRIFTA" end
   end
-  if nMissing == 0 and #tExtra > 0 then
+  if (nMissing == 0 or not MPZ.bLoadForAnimals) and #tExtra > 0 then
     local fRemove = (MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"]) or A.RemoveAnimal
     local tDead = {}
     for g in (a[3] or ""):gmatch("[^,]+") do tDead[g] = true end
@@ -216,12 +231,19 @@ MPZ.Coop.H.DRIFTA = function(a)
     end
     M.tBad.animals = 0
     M.tMine = nil   -- worked out again before the next comparison
-  elseif nMissing > 0 and a[4] == "w" and api.time.GetTotalTimeUnscaled() - (M.tWaySince or api.time.GetTotalTimeUnscaled()) < 300 then
+  end
+  local bWait = nMissing > 0 and a[4] == "w" and api.time.GetTotalTimeUnscaled() - (M.tWaySince or api.time.GetTotalTimeUnscaled()) < 300
+  if bWait then
     -- A player who joins while animals are being delivered lacks those that were in a crate: asked for at once, the zoo came a second time with
     -- the next one still in its crate (a host's log of 26/12/2026). One load, once all of them are there; asked all the same after five minutes.
-    if not M.tWaySince then M.tWaySince = api.time.GetTotalTimeUnscaled() L("animals are still being delivered at the host: its zoo is asked for afterwards") end
+    if not M.tWaySince then M.tWaySince = api.time.GetTotalTimeUnscaled() L("animals are still being delivered at the host: what is missing here is looked at afterwards") end
     M.tBad.animals = 0   -- (compared again, and the list asked for again)
-  elseif nMissing > 0 and M.bAuto then
+  elseif nMissing > 0 and not MPZ.bLoadForAnimals then
+    M.tBad.animals = 0   -- (compared again: more may come, others may go)
+    M.sLast = "animals: " .. nMissing .. " of the host's missing here"
+    offer(nMissing .. (nMissing == 1 and " animal de l'hôte n'est pas encore dans votre jeu." or " animaux de l'hôte ne sont pas encore dans votre jeu."),
+      nMissing .. (nMissing == 1 and " of the host's animals is not in your game yet." or " of the host's animals are not in your game yet."), "animals " .. nMissing)
+  elseif nMissing > 0 and M.bAuto and MPZ.bLoadForAnimals then
     M.sLast = "animals: " .. nMissing .. " of the host's missing here"
     ask(M.sLast)
   end

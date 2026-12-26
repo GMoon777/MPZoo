@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8-gm21 - a new animal no longer makes anybody load the zoo (fork)
+
+- **When the host gets animals, the other players are told instead of loading the zoo.** They see the animals once they click Resynchronise, when it
+  suits them; everything else goes on being shared. The same for births, and for the animals of the exhibits. A guest who brings animals still
+  hands its zoo over, and one that lacks some of the host's still loads once before it can send any.
+- **A guest's game stopped a split second after a load, five times in an evening** (26/12/2026), never when it joined with a game just started. The
+  modules of the session and the screen of the zoo that was left were kept until just after the load, and destroyed then: they are let go of
+  while that zoo is still there. A likely cause, not proven: no log or dump of that guest was read yet.
+- The log names the first frames after a load.
+
 ## 0.5.8-gm20 - changing the fence of an aviary no longer reloads the zoo (fork)
 
 - **A net that follows its fence** was taken for a change no message describes, and every guest loaded the zoo. The game makes the net follow by

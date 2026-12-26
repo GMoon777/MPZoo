@@ -37,9 +37,15 @@ L.execute('Z.gone = 1 list("a", "hare1", "hare2")'); check('an animal that left 
 L.execute('Z = { a = 1, hare1 = "unmade" } NOW = NOW + 10 MPZ.Coop.H.ANIM({ "ANIM", "1", "a,1,2,3;hare1,1,2,3" })')
 check('an animal whose body is not made yet is not steered', L.eval('table.concat(WENT, " ")') == 'a', L.eval('table.concat(WENT, " ")'))
 # animals still being delivered at the host: one load once all are there, not one for each
-L.execute('ASKED = 0 MPZ.Link.tNew = {} MPZ.Link.Resync = function() ASKED = ASKED + 1 end Z = { a = 1 } MPZ.Link.tTook = { b = 1 } MPZ.Link.OnTheirWay = function() return 0 end')
+L.execute('MPZ.bLoadForAnimals = true ASKED = 0 MPZ.Link.tNew = {} MPZ.Link.Resync = function() ASKED = ASKED + 1 end Z = { a = 1 } MPZ.Link.tTook = { b = 1 } MPZ.Link.OnTheirWay = function() return 0 end')
 L.execute('function host(z) local mine = Z Z = z local s = MPZ.Coop.H.DRIFTQ() Z = mine local t = {} for x in (s .. "|"):gmatch("(.-)|") do t[#t + 1] = x end MPZ.Coop.H.DRIFTA(t) end')
 L.execute('for _ = 1, 5 do NOW = NOW + 20 host({ a = 1, b = 1 }) end'); check('animals still on their way at the host: its zoo is not asked for yet', L.eval('ASKED') == 0, L.eval('ASKED'))
 L.execute('MPZ.Link.tTook = {} NOW = NOW + 20 host({ a = 1, b = 1, c = 1 })'); check('... all there: asked for once', L.eval('ASKED') == 1, L.eval('ASKED'))
 L.execute('Z = { a = 1, b = 1, c = 1 } host(Z) MPZ.Link.OnTheirWay = function() return 1 end for _ = 1, 20 do NOW = NOW + 20 host({ a = 1, b = 1, c = 1, d = 1 }) end'); check('... a crate that never opens: asked for after five minutes', L.eval('ASKED') >= 2, L.eval('ASKED'))
+# since gm21: told, not loaded
+L.execute('''MPZ.bLoadForAnimals = nil ASKED = 0 SAID = {} MPZ.Link.OnTheirWay = function() return 0 end MPZ.Lobby = { Announce = function(_, s) SAID[#SAID + 1] = s end }
+  Z = { a = 1, old = 1 } for _ = 1, 10 do NOW = NOW + 20 host({ a = 1, b = 1, c = 1 }) end''')
+check('new animals of the host: the player is told once, nothing is loaded', L.eval('ASKED') == 0 and L.eval('#SAID') == 1 and '2 of the host' in L.eval('SAID[1]'), (L.eval('ASKED'), L.eval('#SAID')))
+check('... one the host no longer has goes all the same', zoo() == 'a', zoo())
+L.execute('NOW = NOW + 20 host({ a = 1, b = 1, c = 1, d = 1 })'); check('... one more: told again', L.eval('#SAID') == 2, L.eval('#SAID'))
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

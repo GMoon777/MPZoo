@@ -112,6 +112,13 @@ M.DropWorld = function()
   if MPZ.bCoop and c and c.Uninstall then pcall(c.Uninstall) end   -- (a session that failed half way through its start)
   if c then MPZ.Coop = { H = {}, N = c.N, tInject = {}, tStats = c.tStats, bStopped = true } c = nil end   -- (c: it would keep them itself)
   MPZ.PartSet, MPZ.tPrevLeft = nil, nil
+  -- The other modules of the session, and the functions the game's own objects call: they hold the interfaces and the tables of that zoo, and
+  -- stayed until the next session took their place, a split second after the load, where a guest's game stopped five times on 26/12/2026.
+  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
+  if MPZ.Drift then MPZ.Drift = { tExAsk = MPZ.Drift.tExAsk, tOutAsk = MPZ.Drift.tOutAsk, tAsk = MPZ.Drift.tAsk, nAsked = MPZ.Drift.nAsked, tSaid = MPZ.Drift.tSaid } end
+  if MPZ.SimSync then MPZ.SimSync = { nSlow = MPZ.SimSync.nSlow } end
+  if MPZ.Anim then MPZ.Anim = { nGen = MPZ.Anim.nGen, sFishMode = MPZ.Anim.sFishMode, bFish = MPZ.Anim.bFish } end
+  for _, t in global.pairs({ MPZ.tCoopCb or {}, MPZ.tPartCb or {} }) do for k in global.pairs(t) do t[k] = nil end end
   if M.tStopped and now() - M.tStopped > 1 then MPZ.tTasks = {} end   -- (all ended by then: they end at their next frame)
   global.collectgarbage() global.collectgarbage()   -- (twice: what a destroyed object held goes with the second)
   return true
@@ -182,8 +189,8 @@ M.WatchArrivals = function()
         if MPZ.Link and MPZ.Link.nLack then
           MPZ.log("LINK animals kept in the hub: this zoo lacks animals of the host's")
           MPZ.Link.bKept, MPZ.Link.bWantZoo = true, true
-          if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "VOS ANIMAUX N'ONT PAS ÉTÉ ENVOYÉS : votre zoo doit d'abord être mis à jour. Ils sont en sécurité dans le hub (stockage des animaux) ; un message vous dira quand les envoyer.",
-            "YOUR ANIMALS WERE NOT SENT: your zoo has to be brought up to date first. They are safe in the hub, in Animal Storage; a message will tell you when to send them.", true) end
+          if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "VOS ANIMAUX N'ONT PAS ÉTÉ ENVOYÉS : il manque à votre zoo des animaux de l'hôte, il sera chargé une fois à votre retour. Ils sont en sécurité dans le hub (stockage des animaux) ; un message vous dira quand les envoyer.",
+            "YOUR ANIMALS WERE NOT SENT: your zoo lacks some of the host's animals, so it is brought up to date first, with one load when you go back. They are safe in the hub, in Animal Storage; a message will tell you when to send them.", true) end
           return
         end
         MPZ.bArrivals = true
@@ -861,7 +868,10 @@ M.WatchArrivalWait = function()
   if not bDone then return end
   M.tArrivalWait = nil
   L("new animals: the zoo goes to the others (" .. sWhy .. ")")
-  if M.sRole == "host" then
+  if M.sRole == "host" and not MPZ.bLoadForAnimals then
+    -- (nobody loads for them: each guest is told that they are there, and loads when it wants to, driftsync.lua)
+    L("the others are told about them, they load the zoo when they want to")
+  elseif M.sRole == "host" then
     announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
     M.nBroughtBy = 0 M.bOwed = true
     M.bWantSync = true
@@ -1285,6 +1295,11 @@ M.Tick = function()
   if MPZ.tPrevLeft then pcall(M.CloseLost) end
   if MPZ.tOpen and MPZ.tOpen.fnEnd then pcall(MPZ.tOpen.fnEnd) end   -- (a preview cancelled before it was made, coop.lua)
   if M.tDrop then M.DropAgain() end
+  if M.nBorn then   -- (the first frames after a load are named: a game that stops there leaves nothing else behind)
+    local n = (MPZ.nTicks or 0) - M.nBorn
+    if n <= 5 or n == 10 or n == 20 or n == 40 or n == 80 or n == 160 or n == 320 then L("frame " .. n .. " after the load") end
+    if n >= 320 then M.nBorn = nil end
+  end
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
   -- The load of a zoo that was sent waits for the guest's open tool to be really closed (asked in guestBegin): the game's mode is
@@ -1477,7 +1492,10 @@ M.Tick = function()
         end
       end
       pcall(function() L(string.format("after the load: preview open %s, undo busy %s, a tool was let go %s", tostring(api.undo.IsPreviewingChangeList()), tostring(api.undo.IsBusy()), tostring(MPZ.bWasLetGo))) MPZ.bWasLetGo = nil end)
+      -- (a preview of the zoo that was left: nobody may cancel it here any more)
+      pcall(function() if not api.undo.IsPreviewingChangeList() then MPZ.tOpen = nil end end)
       startSession()
+      M.nBorn = MPZ.nTicks
       -- the host's actions made after its save are handed to the session, in order
       if MPZ.Coop and MPZ.Coop.tInject then for _, s in global.ipairs(M.tBuf) do MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = s end end
       L("replaying " .. #M.tBuf .. " buffered frames")
