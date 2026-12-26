@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8-gm28 - copied animals keep their genes and their age (fork)
+
+- **An animal that arrives without a load has the genes, the grades and the age of the original**, whoever brought it. The game has no function for it, so a small
+  library of ours, `mpzgene.dll`, writes the 72 genes and the age into the animal the game has just made (`GENEQ`, `GENEA`, gene.lua). It finds the animal by its
+  own genes, checks its number and age again just before it writes, and writes all or nothing. `mpzoo.dll` is unchanged. `MPZ.bNoGenes = true` switches it off.
+- Without the library, or when the animal is not found, everything goes as in gm27: species, sex, name and colours are right, the genes come with the next load.
+- Colours and patterns of copied animals are sent in full, no longer rounded.
+- **Escape closes the multiplayer panel inside a zoo too.** gm27 changed the game's general Escape script, but each zoo has its own copy of it.
+- To install by hand, copy the whole MPZoo folder: it has two new files, `gene.lua` and `mpzgene.dll`.
+
 ## 0.5.8-gm27 - Escape, the Multiplayer card, and who was disconnected and why (fork)
 
 - **Escape closes the multiplayer window**, in the main menu and in a zoo, also while something is being typed. The same press does nothing else in the game.
