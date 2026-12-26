@@ -4004,6 +4004,25 @@ HD.echoUndone = function(s)   -- s: the step just taken back
   for k, e in pairs(HD.tEcho) do if n <= e.n or s == e.s then t[#t + 1] = k end end
   for _, k in ipairs(t) do HD.tEcho[k] = nil uncovered("an undo of a move that two players made of the same part", k) end
 end
+-- One part of this (the host's) zoo given to the guest whose message is being answered, as if it had just been placed; or, without a part,
+-- the ones too many in that guest's game taken away there ("id~name,...", that game's own numbers). See WHEREF in driftsync.lua.
+HD.unanswered = function(k) k = k or 1 return tQueue[k] ~= nil or next(tPend[k] or {}) ~= nil end
+HD.fixPart = function(p, sGone)
+  local k, s = nFrom, nil
+  if sGone then s = "DELETE|" .. sGone:gsub("[^%w_,~%-. ]", "")
+  else
+    local W = api.world.GetWorldAPIs()
+    local t = W.transform:CalculateWorldTransform(W.scenery_puppets:PlacementIDToEntityID(p.id))
+    local v, f, u = t:GetPos(), t:GetF(), t:GetU()
+    local okS, nS = pcall(function() return t:GetScale() end)
+    p.obj = { GetPlacementPartID = function() return p.id end }
+    if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, p.id) end
+    s = "PLACE|" .. p.id .. "|" .. p.sName .. "|" .. table.concat({ f9(v:GetX()), f9(v:GetY()), f9(v:GetZ()), f9(f:GetX()), f9(f:GetY()), f9(f:GetZ()),
+      f9(u:GetX()), f9(u:GetY()), f9(u:GetZ()), f9(okS and tonumber(nS) or 1) }, "|") .. partText(p)
+  end
+  local q = tQueue[k]
+  if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
+end
 HD.movedBy = function(id, k)
   if not id then return false end
   local x, t = HD.tMoved[id], api.time.GetTotalTimeUnscaled()

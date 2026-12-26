@@ -174,8 +174,10 @@ MPZ.Coop.H.DRIFT = function(a)
       if k == "parts" and M.tBad[k] == 2 then MPZ.Coop.N.send("PARTSQ") end   -- (which ones: for the log)
       -- (the same parts again after a load: another load cannot cure it, and the player is not told to try)
       local bAgain = k == "parts" and M.sPartsOdd and (M.sPartsOdd == "" or M.sPartsOdd == MPZ.sPartsTold)
-      if bAgain and M.tBad[k] == 3 then L("the parts differ as before, a load does not cure it: " .. M.sPartsOdd) end
-      if k == "parts" and M.tBad[k] == 3 and not bAgain and M.bAuto then MPZ.sPartsTold = M.sPartsOdd end
+      if bAgain and M.tBad[k] == (MPZ.bNoPartFix and 3 or 18) then L("the parts differ as before, a load does not cure it: " .. M.sPartsOdd) end
+      -- (they are put right piece by piece meanwhile, WHEREF: only what lasts longer is told)
+      if k == "parts" and not MPZ.bNoPartFix and M.tBad[k] >= 3 and M.tBad[k] < 18 then bAgain = true end
+      if k == "parts" and M.tBad[k] == (MPZ.bNoPartFix and 3 or 18) and not bAgain and M.bAuto then MPZ.sPartsTold = M.sPartsOdd end
       if M.tBad[k] >= 3 and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
@@ -511,11 +513,24 @@ local function quiet()
   if n ~= nQuietAct or bTool or MPZ.bFrozen or MPZ.Link and MPZ.Link.bHostSyncing then nQuietAct, tQuiet = n, t end
   return t - tQuiet
 end
+-- How long this player has had nothing in hand, in seconds. Enough to compare where things stand: it is done in 32 heaps, and only a heap that
+-- shows the same difference twice, half a minute apart, is looked at, so what the others build meanwhile does not matter. (Waiting until nobody had
+-- built for 8 seconds, it was done 11 times in an hour and a half with two players building: a log of 26/12/2026.)
+local tHand = 0
+local function still()
+  local t, b = api.time.GetTotalTimeUnscaled(), false
+  pcall(function() b = MPZ.Coop.bBusy or api.undo.IsBusy() or api.undo.IsPreviewingChangeList() end)
+  if b or MPZ.bFrozen or MPZ.Link and MPZ.Link.bHostSyncing then tHand = t end
+  return t - tHand
+end
+-- (While a message is answered bBusy says so of that very message: asked there, still() was always 0, and no difference was ever looked at. The
+-- loop below keeps the time every frame.)
+local function wasStill() return api.time.GetTotalTimeUnscaled() - tHand end
 -- every part and every panel of a habitat's fence, in heaps: { [heap] = { { name, x, y, z }, ... } }
 local function places(Y)
   local t = {}
   for i = 0, HEAPS - 1 do t[i] = {} end
-  local function add(s, p) local h = t[hash(s) % HEAPS] h[#h + 1] = { s, p:GetX(), p:GetY(), p:GetZ() } end
+  local function add(s, p, id) local h = t[hash(s) % HEAPS] h[#h + 1] = { s, p:GetX(), p:GetY(), p:GetZ(), id } end
   local id, last = 1, 0
   while id <= M.nMaxPart and id <= last + 8000 do
     for _ = 1, 800 do
@@ -523,7 +538,7 @@ local function places(Y)
       if s then
         last = id
         local ok, p = pcall(function() local e = W.scenery_puppets:PlacementIDToEntityID(id) return e and W.transform:CalculateWorldPosition(e) end)
-        if ok and p and stands(id) then add(s, p) end
+        if ok and p and stands(id) then add(s, p, id) end
       end
       id = id + 1
     end
@@ -560,7 +575,7 @@ end
 MPZ.tWhereOdd = MPZ.tWhereOdd or {}   -- names that stood elsewhere again after a synchronisation (a ball the animals push): left alone
 local tWhere, tHeapOk, tHeapBad = nil, {}, {}
 MPZ.Coop.H.WHERE = function(a)   -- the guest: the host's sums
-  if not MPZ.sCoopPeer or not tWhere or quiet() < 10 then tHeapBad = {} return "OK|WHERE" end
+  if not MPZ.sCoopPeer or not tWhere then return "OK|WHERE" end
   local mine, i, nAsked = sums(tWhere), 0, 0
   for s in (a[2] or ""):gmatch("[^,]+") do
     i = i + 1
@@ -588,7 +603,7 @@ M.Unpaired = function(t1, t2)
   local tAt = {}
   local function key(s, x, z) return s .. "@" .. x .. "," .. z end
   for _, p in ipairs(t2) do local k = key(p[1], math.floor(p[2]), math.floor(p[4])) tAt[k] = tAt[k] or {} table.insert(tAt[k], { p[2], p[3], p[4] }) end
-  local tBad, nBad, sEx = {}, 0, nil
+  local tBad, nBad, sEx, tList = {}, 0, nil, {}
   for _, p in ipairs(t1) do
     local best, nBest, tIn
     for i = -1, 1 do for j = -1, 1 do
@@ -599,22 +614,73 @@ M.Unpaired = function(t1, t2)
       end
     end end
     if best then table.remove(tIn, best)
-    else tBad[p[1]] = (tBad[p[1]] or 0) + 1 nBad = nBad + 1 sEx = sEx or string.format("%s at %.1f %.1f %.1f", p[1], p[2], p[3], p[4]) end
+    else tBad[p[1]] = (tBad[p[1]] or 0) + 1 nBad = nBad + 1 tList[nBad] = p sEx = sEx or string.format("%s at %.1f %.1f %.1f", p[1], p[2], p[3], p[4]) end
   end
-  return tBad, nBad, sEx
+  return tBad, nBad, sEx, tList
+end
+-- ---- one thing put right, instead of a whole zoo
+--   WHEREF|heap|the host's sum|n,n...|id~name,id~name...     a guest: these of your list (WHEREA) are missing here, these stand here only
+-- The host answers with what it would have sent when they were built: a DELETE of the ones too many, a PLACE of each one that is missing.
+-- (at most 40 at once; twice for a kind of thing, then it is left alone: a ball the animals push stands elsewhere every time)
+local nFixMost = 40
+M.tFixed = M.tFixed or {}
+M.AskFix = function(i, sSum, tMissing, tExtra)
+  -- (only what stood still since the difference was seen, on both sides, with nothing of this player's own still on its way)
+  local x = tHeapBad[i]
+  if not x or x.s ~= sSum .. " " .. sums(tWhere)[i] or HD and HD.unanswered and HD.unanswered() then return true end
+  if MPZ.bNoPartFix or #tMissing + #tExtra == 0 or #tMissing + #tExtra > nFixMost then return false end
+  local tN, tE, tKind = {}, {}, {}
+  for _, t in ipairs({ tMissing, tExtra }) do for k = #t, 1, -1 do if (MPZ.tWhereOdd[t[k][1]] or 0) >= 2 then table.remove(t, k) end end end
+  for _, p in ipairs(tMissing) do if not p.n or p[1]:sub(1, 6) == "fence " then return false end tN[#tN + 1] = p.n tKind[p[1]] = true end
+  for _, p in ipairs(tExtra) do if not p[5] or p[1]:sub(1, 6) == "fence " then return false end tE[#tE + 1] = p[5] .. "~" .. p[1] tKind[p[1]] = true end
+  local now = api.time.GetTotalTimeUnscaled()
+  for s in pairs(tKind) do local f = M.tFixed[s] if f and now - f.t > 600 then M.tFixed[s] = nil elseif f and f.n >= 2 then return false end end
+  for s in pairs(tKind) do local f = M.tFixed[s] or { n = 0 } M.tFixed[s] = f f.n, f.t = f.n + 1, now end
+  M.tLastFix = tKind
+  L("put right piece by piece: " .. #tN .. " missing here, " .. #tE .. " here only")
+  MPZ.Coop.N.send("WHEREF|" .. i .. "|" .. sSum .. "|" .. table.concat(tN, ",") .. "|" .. table.concat(tE, ","))
+  return true
+end
+MPZ.Coop.H.WHEREN = function()   -- the host has something in hand, or built since: another time, and this one does not count
+  for s in pairs(M.tLastFix or {}) do local f = M.tFixed[s] if f and f.n > 0 then f.n = f.n - 1 end end
+  M.tLastFix = nil
+  return "OK|WHEREN"
+end
+MPZ.Coop.H.WHEREF = function(a)
+  local i = tonumber(a[2])
+  local t = tWhere and i and tWhere[i - 1]
+  if MPZ.sCoopPeer or not (HD and HD.fixPart) then return "REFUSED|WHEREF" end
+  if not t or wasStill() < 1 or sums(tWhere)[i] ~= a[3] then return "WHEREN|" .. tostring(a[2]) end
+  local tP, n = {}, 0
+  for s in (a[4] or ""):gmatch("%d+") do
+    local p = t[tonumber(s)]
+    if p and p[5] and P:GetPartResourceName(p[5]) == p[1] and stands(p[5]) and #tP < nFixMost then tP[#tP + 1] = { id = p[5], sName = p[1] } end
+  end
+  if (a[5] or "") ~= "" then HD.fixPart(nil, a[5]) end
+  for _, p in ipairs(tP) do
+    local ok, err = pcall(HD.fixPart, p)
+    if ok then n = n + 1 else L("a " .. p.sName .. " can't be given again: " .. tostring(err)) end
+  end
+  L("a guest's zoo is put right: " .. n .. " thing(s) given again" .. ((a[5] or "") ~= "" and ", taken away there: " .. a[5]:sub(1, 200) or ""))
+  return "OK|WHEREF|" .. n
 end
 MPZ.Coop.H.WHEREA = function(a)
   local i = tonumber(a[2])
-  if not MPZ.sCoopPeer or not i or not tWhere or not tWhere[i - 1] or quiet() < 5 then return "OK|WHEREA" end
+  if not MPZ.sCoopPeer or not i or not tWhere or not tWhere[i - 1] or wasStill() < 1 then return "OK|WHEREA" end
   local tNames, tHost = {}, {}
   for s in (a[3] or ""):gmatch("[^;]+") do tNames[#tNames + 1] = s end
-  for no, x, y, z in (a[4] or ""):gmatch("(%d+),([^,;]+),([^,;]+),([^,;]+)") do tHost[#tHost + 1] = { tNames[tonumber(no)] or "?", tonumber(x), tonumber(y), tonumber(z) } end
-  local tBad, nBad, sEx = M.Unpaired(tHost, tWhere[i - 1])
+  for no, x, y, z in (a[4] or ""):gmatch("(%d+),([^,;]+),([^,;]+),([^,;]+)") do tHost[#tHost + 1] = { tNames[tonumber(no)] or "?", tonumber(x), tonumber(y), tonumber(z), n = #tHost + 1 } end
+  local tBad, nBad, sEx, tMissing = M.Unpaired(tHost, tWhere[i - 1])
+  local tBad2, nBad2, sEx2, tExtra = M.Unpaired(tWhere[i - 1], tHost)
   local n = 0
   for s, c in pairs(tBad) do if (MPZ.tWhereOdd[s] or 0) < 2 then n = n + c end end
+  -- (what stands here only was never looked at: the sums told of it, and nothing came of it)
+  if nBad == 0 then for s, c in pairs(tBad2) do if (MPZ.tWhereOdd[s] or 0) < 2 then n = n + c end end end
   if n == 0 then tHeapOk[i] = tostring(a[5]) .. " " .. sums(tWhere)[i] return "OK|WHEREA" end
+  if nBad == 0 then tBad, sEx = tBad2, sEx2 end
   M.sLast = n .. " thing(s) not where the host has them, e.g. " .. tostring(sEx)
   L(M.sLast)
+  if M.AskFix(i, tostring(a[5]), tMissing, tExtra) then tHeapBad[i] = nil return "OK|WHEREA" end
   for s in pairs(tBad) do MPZ.tWhereOdd[s] = (MPZ.tWhereOdd[s] or 0) + 1 end
   if M.bAuto then ask(M.sLast) end
   return "OK|WHEREA"
@@ -668,14 +734,14 @@ M.LookSame = function()   -- one picture of at most 8 places
   return true
 end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-  local Y = function() return api.task.YieldFrame() or MPZ.nDriftGen ~= nGen end
+  local Y = function() still() return api.task.YieldFrame() or MPZ.nDriftGen ~= nGen end
   local tWhereNext, tLookNext = api.time.GetTotalTimeUnscaled() + 25, 0
   while MPZ.nDriftGen == nGen do
-    local t, q = api.time.GetTotalTimeUnscaled(), quiet()
-    if t >= tWhereNext and q > 8 then
+    local t, q, nHand = api.time.GetTotalTimeUnscaled(), quiet(), still()
+    if t >= tWhereNext and nHand > 2 then
       local ok, r = pcall(places, Y)
       if MPZ.nDriftGen ~= nGen then return end
-      if ok and r and quiet() > 8 then
+      if ok and r and still() > 2 then
         tWhere = r
         if not MPZ.sCoopPeer then MPZ.Coop.N.send("WHERE|" .. table.concat(sums(r), ",")) end
       elseif not ok then L("places: " .. tostring(r)) end
@@ -687,7 +753,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
 end)
 M.Uninstall = function()
   if HD then HD.touched, HD.sameBack = nil, nil end
-  MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA, MPZ.Coop.H.PARTSQ, MPZ.Coop.H.PARTSA = nil, nil, nil, nil, nil
+  MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA, MPZ.Coop.H.WHEREF, MPZ.Coop.H.WHEREN, MPZ.Coop.H.PARTSQ, MPZ.Coop.H.PARTSA = nil, nil, nil, nil, nil, nil, nil
   MPZ.nDriftGen = MPZ.nDriftGen + 1
   MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA, MPZ.Coop.H.TWINQ, MPZ.Coop.H.TWINA = nil, nil, nil, nil, nil
   MPZ.Coop.H.NEWA, MPZ.Coop.H.NEWB = nil, nil

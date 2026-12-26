@@ -181,6 +181,7 @@ def run(seed, secs, undos, hot, crash, share=0, flaky=0):
                     if 2 in q: Q[q] = []
                 frames(100); FROZEN.clear(); join(2); G[2].execute(cfg); l0 = [l0[0], l0[1] - l1[1]]
         setall('PLAY = nil'); frames(4000)
+        if 'drill' in globals(): return drill(G, frames, loads)
         z = [L.eval('zoo()').split() for L in G.values()]
         diff = [sorted(set(z[0]) ^ set(x)) for x in z[1:]]
         cr = [(k, c) for k in G for c in G[k].globals().CRASHES.values()]
