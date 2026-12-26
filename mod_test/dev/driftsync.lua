@@ -211,7 +211,9 @@ local nQuietAct, tQuiet = nil, 0
 local function quiet()
   local n, t = activity(), api.time.GetTotalTimeUnscaled()
   local bTool = false
-  pcall(function() bTool = MPZ.Coop.bBusy or api.undo.IsBusy() end)
+  -- (a path, a part or a brush in hand is shown in the zoo of that player alone, and read as if it were placed: with the path tool open, the
+  -- host's picture held a path nobody had, and both guests loaded the zoo again, twice in two minutes. A log of 26/12/2026.)
+  pcall(function() bTool = MPZ.Coop.bBusy or api.undo.IsBusy() or api.undo.IsPreviewingChangeList() end)
   if n ~= nQuietAct or bTool or MPZ.bFrozen or MPZ.Link and MPZ.Link.bHostSyncing then nQuietAct, tQuiet = n, t end
   return t - tQuiet
 end
@@ -348,7 +350,13 @@ if not MPZ.sCoopPeer and HD then
     -- it may have been building when it looked: asked once more, after another quiet while
     tOther[k] = (tOther[k] or 0) + 1
     L("guest " .. k .. ": paths or ground not the same (" .. tostring(a[5]) .. "), " .. tOther[k] .. " time(s)")
-    if tOther[k] >= 2 then tOther[k] = nil if M.bAuto and MPZ.Link and MPZ.Link.Differs then pcall(MPZ.Link.Differs, k, "the paths or the ground are not the same") end
+    if tOther[k] >= 2 then
+      tOther[k] = nil
+      -- (nobody is held up again and again for the edge of a path: once in ten minutes at most)
+      MPZ.tGroundLoad = MPZ.tGroundLoad or {}
+      local t = api.time.GetTotalTimeUnscaled()
+      if t - (MPZ.tGroundLoad[k] or -1e9) < 600 then L("guest " .. k .. " is not sent the zoo again for it yet")
+      elseif M.bAuto and MPZ.Link and MPZ.Link.Differs then MPZ.tGroundLoad[k] = t pcall(MPZ.Link.Differs, k, "the paths or the ground are not the same") end
     else for _, p in ipairs(tAsked.t) do p.b = true end end
   end
 end

@@ -985,6 +985,7 @@ M.CloseLost = function()
 end
 M.Tick = function()
   if MPZ.tPrevLeft then pcall(M.CloseLost) end
+  if MPZ.tOpen and MPZ.tOpen.fnEnd then pcall(MPZ.tOpen.fnEnd) end   -- (a preview cancelled before it was made, coop.lua)
   if M.tDrop then M.DropAgain() end
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()

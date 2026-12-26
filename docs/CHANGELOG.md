@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.8-gm5 - fewer loads while everybody builds (fork)
+
+From the host's log of the first evening with three real players on gm4 (six rounds of loading in 26 minutes). Simulated tests only so far.
+
+- **A guest that received nothing any more behind its own open tool.** After a long brush stroke of another player, a preview stayed open that no tool
+  answered for. Each action waited 17 s for it and failed, the zoo was sent again, and it came back. The mod now knows every preview the game makes: one
+  that nobody holds is taken away after half a second, one cancelled before it is made is cancelled once it is, and an action that fails takes its own away.
+- **An open tool gets its preview back once a second at most** during a series of actions of another player, not between each of them.
+- **Paths and ground compared while a tool was open**: what a player holds in hand was read as if it were laid, the likely cause of two loads for both
+  guests. Nothing is compared while a tool shows something, and a player loads the zoo for such a difference once in ten minutes at most.
+- **A blueprint placed just before the ground around it was changed** no longer makes a late guest load the zoo: the ground is looked at right away, and
+  again when nobody builds.
+- The log says which points differ, and which tool is in the way.
+
 ## 0.5.8-gm4 - 0.5.8 and the fork's fixes together (fork)
 
 Everything of 0.5.7 and 0.5.8 below, with everything of gm1 to gm3. Where both had changed the same thing:

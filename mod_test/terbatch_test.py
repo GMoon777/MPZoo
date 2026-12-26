@@ -17,7 +17,7 @@ return function(G)
   local function log(s) LOG[#LOG + 1] = s end
   local function L(s) end
   local HD, H = { ticketWatch = function() end, undoNow = function() return false end, tBuild = { TERRAIN = true }, tUndone = {}, tSteps = {}, stepName = function() return "?" end,
-    step = function(s) G.steps = (G.steps or 0) + 1 end, echoUndone = function() end, lend = function() return false end, payBack = function() end }, {}
+    step = function(s) G.steps = (G.steps or 0) + 1 end, echoUndone = function() end, lend = function() return false end, payBack = function() end, giveBack = function() end }, {}
   local tStats, tInject, bLink, bStop, bRemote, nFrom = { nRecv = 0 }, {}, true, false, false, 1
   local nPumpGen = 1
   local FR, TODO, nF = {}, {}, 0
