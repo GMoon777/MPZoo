@@ -59,10 +59,52 @@ if 'hand4' in sys.argv:
             if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
         time.sleep(10); ok = place(2, 'Plant_Candelabra_Aloe_Medium_01', 66, -396, 10); r = UNDO(); time.sleep(10)
         check('second rechargement plante en main, pose puis annuler : les jeux tiennent', ok and alive(1) and alive(2) and cnt(1) == cnt(2), '%s %d/%d' % (r, cnt(1), cnt(2)))
-elif 'hand3' in sys.argv:
+elif 'hand6' in sys.argv:
+    # The guest has a plant in hand, the host places an object (the guest's game takes the preview away from its tool for that,
+    # then gives it one back: no longer the one the tool knows), then the guest's zoo is loaded again. The tool, told to close,
+    # cancelled the preview it knew; the other stayed, the load waited 15 s and went on, and the guest's game stopped at the
+    # first action it was asked (three times out of three: 23/12 15:29 and 15:59, 24/12 21:33).
+    for n in (1, 2):
+        hand(2); place(1, 'Plant_Candelabra_Aloe_Medium_01', 60 + 3 * n, -388, 5)
+        susp = val(2, 'tostring(MPZ.Coop.tStats.nSusp or 0)')
+        n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite (apercu %s) :' % val(2, PREV), lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0], flush=True); t = time.time()
+        while time.time() - t < 180:
+            time.sleep(5); a, b = both('MPZ.Link.State()')
+            if not alive(2) or (val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b): break
+        check('rechargement %d : l\'outil de l\'invite avait perdu puis retrouve son apercu' % n, susp not in ('0', 'nil'), 'apercu repris %s fois' % susp)
+        check('rechargement %d : zoo recharge, plante en main apres une action de l\'hote' % n, alive(2) and val(2, 'MPZ.Link.nSyncs') != n0 and alive(1), '%.0f s' % (time.time() - t))
+        if not alive(2): break
+        check('rechargement %d : plus aucun apercu ouvert dans le jeu de l\'invite' % n, val(2, 'tostring(api.undo.IsPreviewingChangeList())') == 'false', val(2, PREV))
+        ok = place(1, 'Plant_Candelabra_Aloe_Medium_01', 60 + 3 * n, -384, 8) and place(2, 'Plant_Candelabra_Aloe_Large_01', 60 + 3 * n, -380, 8)
+        if not ok or not alive(2): break
+        a0, b0 = cnt(1), cnt(2); r = UNDO(); time.sleep(8)
+        check('rechargement %d : annuler par l\'invite, retire chez les deux, les jeux tiennent' % n, alive(1) and alive(2) and cnt(1) == a0 - 1 and cnt(2) == b0 - 1, '%s PC1 %d->%d PC2 %d->%d' % (r, a0, cnt(1), b0, cnt(2)))
+elif 'hand8' in sys.argv:
+    # The guest's zoo loaded again six times in the same game with a plant in hand, every other time after an action of the host.
+    # About seven loads out of ten stopped the guest's game (23-25/12/2026): the objects of the old zoo were destroyed after it was gone.
+    for n in range(1, 7):
+        hand(2)
+        if n % 2 == 0: place(1, 'Plant_Candelabra_Aloe_Medium_01', 57 + 3 * n, -388, 4)
+        n0 = val(2, 'MPZ.Link.nSyncs'); lua(2, "MPZ.Link.Resync() return 'asked'", 4); t = time.time()
+        while time.time() - t < 120:
+            time.sleep(3); a, b = both('MPZ.Link.State()')
+            if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break
+            if time.time() - t > 45 and not alive(2): break
+        dt = time.time() - t; time.sleep(8)
+        if not check('rechargement %d sur 6, plante en main : les jeux tiennent' % n, alive(2) and alive(1) and val(2, 'MPZ.Link.nSyncs') != n0, '%.0f s, apercu %s' % (dt, val(2, PREV) if alive(2) else 'jeu arrete')): break
+        if not place(2, 'Plant_Candelabra_Aloe_Large_01', 57 + 3 * n, -384, 4): break
+elif 'hand3' in sys.argv or 'hand7' in sys.argv:
     # issue 1, read again: every crash or freeze of the host came after the guest (re)joined while the host was already building.
     # The host has a plant in hand, THEN the zoo is sent again (the session restarts in the host's game), then the guest places.
-    hand(1); n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite :', lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0]); t = time.time()
+    hand(1)
+    if 'hand7' in sys.argv:
+        # hand7: before the zoo is sent again, the guest places an object. The host's game takes the preview away from its tool
+        # for that and gives it one back, which the tool does not know by the same name: after the session restarted in the
+        # host's game, nothing knew that preview any more, and every action of the guest waited behind it for ever.
+        place(2, 'Plant_Candelabra_Aloe_Medium_01', 57, -386, 5)
+        susp = val(1, 'tostring(MPZ.Coop.tStats.nSusp or 0)')
+        check('l\'outil de l\'hote avait perdu puis retrouve son apercu avant le nouvel envoi', susp not in ('0', 'nil'), 'apercu repris %s fois' % susp)
+    n0 = val(2, 'MPZ.Link.nSyncs'); print('   nouvel envoi du zoo demande par l\'invite :', lua(2, "MPZ.Link.Resync() return 'asked'", 4)[0]); t = time.time()
     while time.time() - t < 180:
         time.sleep(5); a, b = both('MPZ.Link.State()')
         if val(2, 'MPZ.Link.nSyncs') != n0 and 'state=idle session=true' in a and 'state=idle session=true' in b: break

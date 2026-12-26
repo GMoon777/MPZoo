@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.8-gm4 - 0.5.8 and the fork's fixes together (fork)
+
+Everything of 0.5.7 and 0.5.8 below, with everything of gm1 to gm3. Where both had changed the same thing:
+
+- **An open tool while another player acts**: the tool waits for its preview (0.5.8), and is put down when what it holds was taken away (gm2).
+- **Ctrl+Z** waits its turn and is not sent when there is nothing to undo (0.5.8), and says which step it takes back (gm2).
+- **The host loading a guest's zoo** waits for its tool to be closed (both), and asks again when the game refuses (gm2).
+- **Fixed: a tool closed in the very moment the session stopped, its preview still being made**, left that preview open for ever; a zoo loaded
+  behind it never ended to load. It is closed as soon as it is made.
+- **Changes to a fence** let some frames pass between the preview and the commit, as the game's own tool does (rare crash, see gm3).
+
 ## 0.5.7-gm3 - who is in, the third player, and zoos that stay the same (fork)
 
 Tried in the real game with one real host and two scripted guests: `realgame_test.py` (joining, list, leaving), `roundtrip_test.py` (each kind of
@@ -62,6 +73,32 @@ players (`sync_test.py`); **not tried in the real game yet**.
 - **Staff hired by two guests** no longer get the same name in the messages (the second one was refused everywhere).
 - "Stop waiting" asks for a second click: it disconnects the players still loading.
 
+## 0.5.8 - crashes when building while another player acts; hour, season and weather for everybody
+
+- **New: the hour, the season and the weather chosen in the panel of the clock are the same for everybody.** The clock of the
+  zoo was already shared, but the sun, the light and the look of the season follow what each player chooses in that panel,
+  and each game kept its own (seen by hand). Any player can change them, and the panel of the others shows the choice.
+- **Fixed: the game stopped when a player took a blueprint or a building in hand while a long series of actions of another
+  player was being applied** (seen by hand: the guest, during fifty undos of the host). Every action of another player takes
+  the undo system of the game for a moment, up to a second on a slow PC. A tool that asked for its preview then was told
+  "nothing yet", and some tools of the game do not expect that answer. The tool now waits and gets its preview once the
+  actions leave it room; during a long series that can take a few seconds.
+- **Fixed: the same tool could also stop the game when its preview was taken away just after it was made.** Found while
+  testing the first fix, with the game's own blueprint tool on one PC: it stopped at the first blueprint before, and 38
+  blueprints in a row held after.
+- **Fixed: a third stop of the game, when a tool was changed or closed while a series of actions was being applied**: the
+  preview of that tool was cancelled twice, by the tool and by the mod. Found with two PCs, replayed on one: it stopped at the second
+  tool opened during a series of undos, and 23 in a row held after, with the 4,600 undos and redos all applied.
+- **Fixed: nothing more was received after a tool was closed at the very moment its preview was being made again** (found with
+  two PCs, the game itself went on). The preview is now closed once it is made.
+- Fixed: a tool left while it waited for its preview (deleting a selection, for example) could leave that preview open with
+  nobody to close it, and the next tool then got none. Tried with a pretend undo system only.
+- **Fixed: Ctrl+Z with nothing left to undo was still sent to the others**, whose game could then go one step further back.
+  Ctrl+Z pressed in the middle of an action of another player is now done once everything received is applied, or
+  given up after 5 seconds when too much is still waiting.
+- Fixed: leaving a co-op game with a building in hand, then closing the tool, could leave its preview open and block the
+  building tools until the zoo was loaded again.
+
 ## 0.5.7 - lakes cut or joined without a reload
 
 - **New: joining two lakes, or cutting a lake in two, no longer reloads the zoo of the others.** These are the two marks the
@@ -73,6 +110,18 @@ players (`sync_test.py`); **not tried in the real game yet**.
   tool; three players; a player who has the terrain tool open on that very lake when another cuts or joins it.
 - A cut or a join asked while a brush stroke is not finished yet still sends the whole zoo (the steps for undo would not be
   the same in every game).
+- **Faster: the brush strokes of another player on a slow PC.** A PC that needs 90 ms to make one edit of the ground finished
+  a long stroke seconds after the player who made it. The edits of one stroke that already wait are now made in one change,
+  eight at most. Tried in the game on one PC, with messages like those of the tool (a shape and its automatic paint): 40
+  edits made in 0.45 s instead of 3.4 s, the same ground at 615 points, one undo for the whole stroke.
+  On two PCs, the slower one finished 1.5 s after the player who made a stroke of 80 edits. Edits tied to a lake
+  are made one by one as before.
+- **Fixed: the guest's game stopped just after the zoo was sent again, with an object in hand** (tried on two PCs). About seven
+  loads out of ten did it in our tests. The mod kept objects of the old zoo until its next session started, just after the
+  load; they were then destroyed in a zoo that was gone. They are now given back before the zoo is left, by the host too when
+  it takes the zoo of a guest back from the hub. Ten loads in a row with a plant in hand: no stop.
+- **Fixed: an open tool forgotten when the session starts again.** If another player had just built something, the game kept
+  showing the object in hand under a name nobody knew any more, and could receive nothing after that.
 
 ## 0.5.6 - paths edited or moved without a reload
 

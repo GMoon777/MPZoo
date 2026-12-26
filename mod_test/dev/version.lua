@@ -1,1 +1,1 @@
-return "0.5.7-gm4"
+return "0.5.8-gm4"

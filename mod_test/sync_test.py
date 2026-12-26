@@ -48,7 +48,8 @@ local LSM = { HasPendingParkLoad = function() return LOADING ~= nil end, GetLast
 local env = { RequireInterface = function(_, s) if s == "Interfaces.IParkLoadSaveManager" then return LSM end if s == "Interfaces.IScenarioManager" then return { GetGameMode = function() return "Sandbox" end } end return any() end }
 local tCo = {}
 api = any()
-api.world = { GetActive = function() return "sandbox" end, GetWorldAPIs = function() return W end, GetScript = function() return { GetHUD = function() return hud end, tEnvironment = env } end, IsLoaded = function() return true end }
+api.world = { GetActive = function() return "sandbox" end, GetWorldAPIs = function() return W end, GetScript = function() if SCRIPT_OF ~= LOADS then SCRIPT_OF, SCRIPT = LOADS, { GetHUD = function() return hud end, tEnvironment = env } end return SCRIPT end,   -- (one for each zoo)
+  IsLoaded = function() return true end }
 api.game = { GetEnvironment = function() return env end, RequestTransition = nop, RequestReturnToStart = nop, IsInWorldSwitch = function() return false end }
 api.time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end }
 api.task = { Spawn = function(f) tCo[#tCo + 1] = coroutine.create(f) return #tCo end, YieldFrame = function() coroutine.yield() return false end }

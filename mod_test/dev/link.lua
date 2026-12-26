@@ -27,7 +27,7 @@ local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
 local function L(s) MPZ.log("LINK " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
-local tStream = { ANIM = true, APOS = true, SIM = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
 -- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
 -- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
@@ -96,7 +96,37 @@ M.StopSession = function(sWhy)
   if not MPZ.bSession then return end
   L("session stop (" .. tostring(sWhy) .. ")")
   MPZ.bSession = false
+  M.tStopped = now()
   if MPZ.SessionStop then local ok, err = pcall(MPZ.SessionStop) if not ok then L("session stop error " .. tostring(err)) end end
+end
+-- An object of a zoo (a preview, a change list, an object that was in hand...) must be destroyed while that zoo is still
+-- there. The table of the stopped session kept some of them until the next session took its place, just after the load: Lua
+-- then destroyed them in a zoo that was gone, and the game stopped (seven reports of the game with the same calls, 23-25/12/2026).
+-- Called once the session is stopped, before the zoo is unloaded. What is read between two sessions is kept.
+M.DropWorld = function()
+  if MPZ.bSession then return false end
+  local c = MPZ.Coop
+  if MPZ.bCoop and c and c.Uninstall then pcall(c.Uninstall) end   -- (a session that failed half way through its start)
+  if c then MPZ.Coop = { H = {}, N = c.N, tInject = {}, tStats = c.tStats, bStopped = true } c = nil end   -- (c: it would keep them itself)
+  MPZ.PartSet, MPZ.tPrevLeft = nil, nil
+  if M.tStopped and now() - M.tStopped > 1 then MPZ.tTasks = {} end   -- (all ended by then: they end at their next frame)
+  global.collectgarbage() global.collectgarbage()   -- (twice: what a destroyed object held goes with the second)
+  return true
+end
+-- The tasks of a session end at their next frame and hold its objects until then. When the zoo is left in the very frame that
+-- stopped the session, it is done again three frames later, if that zoo is still there.
+local function zooNow() local ok, s = pcall(function() local w = api.world.GetActive() return tostring(w) .. " " .. tostring(api.world.GetScript(w)) end) return ok and s or nil end
+M.LeaveWorld = function()
+  local ok, r = pcall(M.DropWorld)
+  L("objects of the zoo given back before it is left -> " .. tostring(ok) .. " " .. tostring(r))
+  M.tDrop = { nTick = (MPZ.nTicks or 0) + 3, sZoo = zooNow() }
+end
+M.DropAgain = function()
+  local d = M.tDrop
+  if not d or (MPZ.nTicks or 0) < d.nTick then return false end
+  M.tDrop = nil
+  if not d.sZoo or zooNow() ~= d.sZoo then return false end
+  return (pcall(M.DropWorld))
 end
 local function startSession()
   MPZ.sCoopPeer = M.sRole == "guest" and M.sPeer or nil
@@ -114,6 +144,7 @@ if not MPZ.fnRequestTransition then
     MPZ.bLeavingZoo = true
     if MPZ.Link then
       pcall(MPZ.Link.StopSession, "world transition")
+      pcall(MPZ.Link.LeaveWorld)
       MPZ.Link.tReady = nil
       if MPZ.Link.sState ~= "loading" then MPZ.Link.bAsked = false end   -- back in a zoo later: ask the host for the current one
     end
@@ -172,7 +203,7 @@ if not MPZ.fnRequestReturnToStart and api.game.RequestReturnToStart then
   global.rawset(api.game, "RequestReturnToStart", function(...)
     MPZ.log("LINK return to the main menu requested")
     MPZ.bLeavingZoo = true
-    if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
+    if MPZ.Link then pcall(MPZ.Link.StopSession, "return to the main menu") pcall(MPZ.Link.LeaveWorld) MPZ.Link.tReady = nil MPZ.Link.bAsked = false end
     return MPZ.fnRequestReturnToStart(...)
   end)
 end
@@ -471,6 +502,7 @@ local function guestLoad()
   local nGot = M.nLoadTries and M.nFileSize or N.file_done()   -- (checked already when the load is asked again)
   if nGot ~= M.nFileSize then L("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) send("RESYNC|FAILED|file incomplete") M.sState = "idle" M.bHold = false return end
   M.sState = "loading"
+  MPZ.tPrevLeft = nil   -- (the zoo is replaced: nothing of its previews is left)
   M.tReady = nil
   M.tLoadStart = now()
   local okG, nG = pcall(M.CareerGuard, M.sHostMode == "ScenarioCareer")
@@ -694,7 +726,7 @@ M.HandoffAbort = function(sWhy)
   L("handoff given up: " .. tostring(sWhy))
   local k = M.nHandoffFrom
   M.nHandoffFrom, M.tHandoffStart = nil, nil
-  if M.sState == "handoff" or M.sState == "handoffload" then M.sState = "idle" end
+  if M.sState == "handoff" or M.sState == "hostwaiting" then M.sState = "idle" end
   M.bHostSyncing = false
   M.ResumeAfterSync()
   if k and M.tPeers[k] then sendTo(k, "HANDOFF|ABORT|" .. tostring(sWhy):gsub("[|%c]", " ")) end
@@ -709,6 +741,11 @@ local function handoffSend()
     if (M.nHubSpentCc or 0) ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + M.nHubSpentCc) end
   end)
   M.nHubSpent, M.nHubSpentCc = nil, nil
+  -- (the weather of the host is imposed on this game: not kept in the zoo it sends, or it would stay for ever)
+  pcall(function()
+    local h = api.world.GetScript(api.world.GetActive()):GetHUD()
+    if MPZ.SimSync and MPZ.SimSync.nWeather and h.sSelectedWeather == "shuffle" then api.world.GetWorldAPIs().weather:ClearWeatherOverride() MPZ.SimSync.nWeather = nil end
+  end)
   N.mkdir(MPZ.sGame .. "MPZoo")
   local okS = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)
   local nSize = N.fsize(sFileOs())
@@ -807,7 +844,7 @@ M.ShareZoo = function(sWhy, nDelay)
 end
 M.StillBuilding = function() if M.tShareAt and now() - (M.tShareFirst or now()) < 300 then M.tShareAt = global.math.max(M.tShareAt, now() + 20) end end
 M.Saving = function() return M.bHostSyncing and M.sState == "saving" end   -- (the zoo is being written: what this player places waits, it might be in the file or not)
-M.Handing = function() return M.sHandoff == "sending" or M.sHandoff == "sent" or M.sState == "handoff" or M.sState == "handoffload" or M.sState == "hostloading" end
+M.Handing = function() return M.sHandoff == "sending" or M.sHandoff == "sent" or M.sState == "handoff" or M.sState == "hostwaiting" or M.sState == "hostloading" end
 M.ArrivalsMine = function()
   if M.sRole == "guest" and M.bUp then send("HANDOFF|PLACING") elseif M.sRole == "host" then M.tHostBring = now() end
 end
@@ -843,18 +880,17 @@ end
 M.HandoffLoad = function(a)
   local nGot = N.file_done()
   if nGot ~= M.nFileSize then M.HandoffAbort("file incomplete " .. tostring(nGot) .. " / " .. tostring(M.nFileSize)) return end
+  -- (as a guest does: the tool in hand is put down, the session stopped, and the load waits for the tool to be closed)
+  pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
+  M.StopSession("handoff")
+  M.nLoadTries = nil
+  M.sState = "hostwaiting" M.tClosedAt = nil M.tLoadAt = now() + 0.5
+end
+local function hostLoad()
+  MPZ.tPrevLeft = nil   -- (the zoo is replaced: nothing of its previews is left)
   local sMode = M.GameMode()
   if sMode then pcall(function() api.game.GetEnvironment():RequireInterface("Interfaces.INextWorldDataManager"):SetGameMode(sMode) end) end
-  -- The host's open tool is put down and really closed first, as a guest's is: a load asked with a tool open never ends. Seen in a host's
-  -- log on 25/12/2026: a plant tool in hand, the guest's zoo asked for, and the game still loading minutes later.
-  local okT, errT = pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
-  L("open tool put down before the load -> " .. tostring(okT) .. (okT and "" or (" " .. tostring(errT))))
-  M.StopSession("handoff")
-  M.sState = "handoffload"
-  M.nLoadTries = nil
-  M.tLoadAt, M.tClosedAt = now() + 0.5, nil
-end
-M.HandoffLoadNow = function()
+  -- (seen in a host's log on 25/12/2026: a plant tool in hand, the guest's zoo asked for, and the game still loading minutes later)
   local ok, r, sErr = pcall(function() return lsm():RequestLoadParkFromFile(sFileVfs) end)
   L("host loads the guest's zoo -> " .. tostring(ok) .. " " .. tostring(r) .. " " .. tostring(sErr))
   if ok and r ~= true and tostring(sErr):find("Pending") and (M.nLoadTries or 0) < 40 then
@@ -937,7 +973,19 @@ M.State = function()
     tostring(MPZ.bSession), M.nSyncs, tostring(M.bHold), #M.tBuf, tostring(M.sLastError), #M.Guests())
 end
 local nGen = M.nGen
+-- A tool closed in the very frame the session stops, while its preview was still being made: cancelled then, it would stay open for ever; not
+-- cancelled, it stayed too, and a load asked with a preview open never ends. It is closed here as soon as it is made.
+M.CloseLost = function()
+  local p = MPZ.tPrevLeft
+  if not (p and p.bLost) or MPZ.bSession then return end
+  if p.sWorld ~= tostring(api.world.GetScript(api.world.GetActive())) then MPZ.tPrevLeft = nil return end
+  if p.wtPrev ~= nil and not api.undo.IsOperationComplete(p.wtPrev) then return end
+  MPZ.tPrevLeft = nil
+  L("the preview of a tool closed as the session stopped is taken away -> " .. tostring(pcall(api.undo.CancelPreview, p.ptReal)))
+end
 M.Tick = function()
+  if MPZ.tPrevLeft then pcall(M.CloseLost) end
+  if M.tDrop then M.DropAgain() end
   if M.nGen ~= nGen or not M.sRole then return end
   local t = now()
   -- The load of a zoo that was sent waits for the guest's open tool to be really closed (asked in guestBegin): the game's mode is
@@ -948,12 +996,20 @@ M.Tick = function()
       return api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentModeName(global.require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
     end)
     local okP, bPrev = pcall(api.undo.IsPreviewingChangeList)
+    -- A preview the closed tool could not take away (the game knows it by another name than the tool's, see coop.lua): the
+    -- load waited 15 s, went on, and the game stopped at the first action asked after it. Five seconds after the tool was
+    -- told to close, it is cancelled by the name the session left.
+    if okP and bPrev and MPZ.tPrevLeft and MPZ.tPrevLeft.sWorld == tostring(api.world.GetScript(api.world.GetActive())) and (not okM or sMode == "Select" or sMode == nil) and t >= M.tLoadAt + 5 then
+      local pt = MPZ.tPrevLeft.ptReal
+      MPZ.tPrevLeft = nil
+      L("a preview was still open before the load: cancelled -> " .. tostring(pcall(api.undo.CancelPreview, pt)))
+    end
     local bClosed = (not okM or sMode == "Select" or sMode == nil) and not (okP and bPrev)
     if bClosed and not M.tClosedAt then M.tClosedAt = t end
     if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + 15 then
       L("load starts (mode " .. tostring(okM and sMode) .. ", preview " .. tostring(okP and bPrev) .. ", waited " .. string.format("%.1f", t - M.tLoadAt + 0.5) .. " s)")
       M.tLoadAt, M.tClosedAt = nil, nil
-      if M.sState == "receiving" then guestLoad() elseif M.sState == "handoffload" then M.HandoffLoadNow() end
+      if M.sState == "receiving" then guestLoad() elseif M.sState == "hostwaiting" then hostLoad() end
     end
   end
   for k, tEnd in global.pairs(M.tRefused) do if t >= tEnd then M.tRefused[k] = nil pcall(N.drop, k) end end

@@ -12,11 +12,15 @@ if __name__ == '__main__':
     s0 = (val(1, 'MPZ.Link.nSyncs'), val(2, 'MPZ.Link.nSyncs'))
     for i, (what, act) in enumerate((('flatten on', 3), ('flatten off', 0))):
         zz = z - i * 40
-        L = (x - 20, zz, x + 20, zz)
-        hill(pc, x + 6, zz, 0.6)
-        same('%s: the slope is the same in both games' % what, *L)
-        slope = line(pc, *L)
-        r = run(pc, 'sFac', 't_fac.lua', "MPZ.tFac={sName='fac_staff_keepershut_large',x=%s,y=%s,z=%s,nAct=%d}" % (x, ground(pc, x, zz), zz, act)); print('     PC%d: %s' % (pc, r), flush=True)
+        # (a lake a player made in the test zoo may be there: the game refuses the building near water. Somewhere else then.)
+        for dx in (0, -60, -120, 60):
+            X = x + dx
+            L = (X - 20, zz, X + 20, zz)
+            hill(pc, X + 6, zz, 0.6)
+            same('%s: the slope is the same in both games' % what, *L)
+            slope = line(pc, *L)
+            r = run(pc, 'sFac', 't_fac.lua', "MPZ.tFac={sName='fac_staff_keepershut_large',x=%s,y=%s,z=%s,nAct=%d}" % (X, ground(pc, X, zz), zz, act)); print('     PC%d at %d: %s' % (pc, X, r), flush=True)
+            if 'bObstructedByWater' not in r: break
         if not check('%s: building placed by PC%d as the tool does' % (what, pc), r.startswith('DONE'), r[:100]): continue
         time.sleep(8)
         n, m = diff(slope, line(pc, *L)); print('     the building moved the ground of PC%d at %d points, up to %.2f m' % (pc, n, m))
