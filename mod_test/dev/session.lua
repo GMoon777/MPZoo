@@ -40,18 +40,30 @@ local function state()
     c.nSent, c.nRecv, c.nOk, c.nRefused, c.nError)
 end
 MPZ.SessionState = state
--- which animals the game holds for each habitat (what its window lists), written when it changes
+-- which animals the game holds for each habitat (what its window lists), written when it changes; then each animal that is not in the list
+-- of the habitat it belongs to, or that stands in another one
 local sWho
 local function who()
-  local r = {}
+  local r, tIn = {}, {}
+  local function name(h) return h and h ~= 0 and tostring(api.ui2.GetEntityName(h)) or "none" end
   for _, h in ipairs(W.habitat:GetHabitats()) do
     local t, l = {}, {}
-    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do local s = tostring(W.animals:GetSpecies(e)) t[s] = (t[s] or 0) + 1 end
+    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do tIn[e] = h local s = tostring(W.animals:GetSpecies(e)) t[s] = (t[s] or 0) + 1 end
     for s, n in pairs(t) do l[#l + 1] = n .. " " .. s end
     table.sort(l)
     if #l > 0 then r[#r + 1] = tostring(api.ui2.GetEntityName(h)) .. ": " .. table.concat(l, ", ") end
   end
   table.sort(r)
+  pcall(function()
+    local H = W.animalsDataHelpers
+    for _, e in pairs(H:GetAllAnimalEntities(H.AnimalListType_Habitat)) do
+      local hOwn, hAt = W.animals:GetAssignedHabitatEntityID(e), nil
+      pcall(function() hAt = W.habitat:GetHabitatContainingPoint(W.transform:GetTransform(e):GetPosition(), true, 0.01) end)
+      if tIn[e] ~= hOwn or (hAt and hAt ~= 0 and hAt ~= hOwn) then
+        r[#r + 1] = "ODD " .. tostring(W.animals:GetSpecies(e)) .. " " .. tostring(W.animals:EntityIDToAnimalGUID(e)):sub(1, 8) .. " belongs to " .. name(hOwn) .. ", listed in " .. name(tIn[e]) .. ", stands in " .. name(hAt)
+      end
+    end
+  end)
   local s = table.concat(r, "; ")
   if s ~= sWho then sWho = s MPZ.log("ANIMALS " .. s) end
 end
