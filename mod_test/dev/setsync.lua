@@ -16,6 +16,8 @@
 if MPZ.SetSync and MPZ.SetSync.Uninstall then pcall(MPZ.SetSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
+-- (an animal made here in place of the host's goes by the host's GUID, driftsync.lua)
+local function guidOf(id) local g = A:EntityIDToAnimalGUID(id) return g ~= nil and MPZ.tTwin and MPZ.tTwin[tostring(g)] or g end
 local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0, tOff = {}, tRate = {} }
 MPZ.SetSync = M
 local bApply = false
@@ -86,7 +88,7 @@ local function dec(s)
 end
 local function animalByGuid(sGuid)
   for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
-    if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then return id end
+    if tostring(guidOf(id)) == sGuid then return id end
   end
 end
 -- Entity ids are not the same in the two games (a zoo loaded twice gets other ids, seen 21/12/2026), so an object is
@@ -182,7 +184,7 @@ local function animalJob(n)
   return false
 end
 local function jobTarget(x, n)
-  if animalJob(n) then local g = A:EntityIDToAnimalGUID(x) return g and "g" .. tostring(g) end
+  if animalJob(n) then local g = guidOf(x) return g and "g" .. tostring(g) end
   local k = toPeer(x) return k and "p" .. k
 end
 -- A slider calls its function many times a second: the first value goes at once, then the latest one every 0.3 s.
@@ -227,13 +229,13 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = A:EntityIDToAnimalGUID(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = MPZ.Coop.RideKey(x) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = guidOf(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = MPZ.Coop.RideKey(x) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil or sTarget == "" then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             if sFn == "SetExhibitInteriorSpecies" then n = 2 end   -- a third one is a token of this game
             for i = i0, n do
               local v = (select(i, ...))
-              if sKind == "c" and i == 2 then v = tostring(A:EntityIDToAnimalGUID(v)) end
+              if sKind == "c" and i == 2 then v = tostring(guidOf(v)) end
               if sKind == "x" and i == 3 then v = W.exhibits:ExhibitAnimalEntityIDToUID(v) end
               local s = enc(v)
               if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end

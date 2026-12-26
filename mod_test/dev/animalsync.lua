@@ -8,6 +8,8 @@
 if MPZ.AnimalSync and MPZ.AnimalSync.Uninstall then pcall(MPZ.AnimalSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
+-- (an animal made here in place of the host's goes by the host's GUID, driftsync.lua)
+local function guidOf(id) local g = A:EntityIDToAnimalGUID(id) return g ~= nil and MPZ.tTwin and MPZ.tTwin[tostring(g)] or g end
 local Vector3 = require("Vector3")
 local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0 }
 MPZ.AnimalSync = M
@@ -60,7 +62,7 @@ local function wrap(sApi, sFn, fnAfter, bBefore)
     -- (which animals are being carried to a habitat: the zoo is not shared before they are in it, see link.lua. One sold or sent away is not waited for)
     if not bApply and sApi == "animals" and MPZ.Link and MPZ.Link.Took and (tCalls.animals[sFn] == "et" or sFn == "InstantlySellAnimal" or sFn == "ReleaseAnimalIntoWild" or sFn == "RehomeAnimal" or sFn == "AttemptToSendToTradeCentre" or sFn == "RequestTransportToQuarantine") then
       local g = sMsg and sMsg:match("^ANIMAL|[^|]*|[^|]*|([^|]*)")
-      if g then pcall(MPZ.Link.Took, g, tCalls.animals[sFn] == "et" and tR[1] ~= false) end
+      if g and not (MPZ.IsTwin and MPZ.IsTwin(g)) then pcall(MPZ.Link.Took, g, tCalls.animals[sFn] == "et" and tR[1] ~= false) end
     end
     if sMsg then
       M.nSent = M.nSent + 1
@@ -73,7 +75,7 @@ for sApi, t in pairs(tCalls) do
   for sFn, sKind in pairs(t) do
     wrap(sApi, sFn, function(n, x, ...)
       local g = x
-      if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
+      if sKind == "e" or sKind == "et" then g = guidOf(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
       if sKind == "c" then g = "-" end
       if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
@@ -118,7 +120,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     x = nil
     -- the GUID travels as text; find the animal whose GUID reads the same
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
-      if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then x = id break end
+      if tostring(guidOf(id)) == sGuid then x = id break end
     end
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
@@ -143,7 +145,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     if sApi == "animals" then   -- the GUID travels as text: the game's own value is found in its list of dead animals
       x = nil
       local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A, M.sMemSort, true, {})
-      if okL and type(tL) == "table" then for _, g in pairs(tL) do if tostring(g) == sGuid then x = g break end end end
+      if okL and type(tL) == "table" then for _, g in pairs(tL) do if (MPZ.tTwin and MPZ.tTwin[tostring(g)] or tostring(g)) == sGuid then x = g break end end end
       if x == nil then return "REFUSED|ANIMAL|" .. sFn .. "|unknown dead animal " .. tostring(sGuid) end
     else
       local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
@@ -180,7 +182,7 @@ end
 -- for the tests: the GUIDs of the animals in the habitats, sorted
 M.List = function()
   local r = {}
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(A:EntityIDToAnimalGUID(id)) end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(guidOf(id)) end
   table.sort(r)
   return #r .. ":" .. table.concat(r, ",")
 end

@@ -17,6 +17,8 @@
 if MPZ.Drift and MPZ.Drift.Uninstall then pcall(MPZ.Drift.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P, A = W.placement, W.animals
+-- (an animal made here in place of the host's goes by the host's GUID, driftsync.lua)
+local function guidOf(id) local g = A:EntityIDToAnimalGUID(id) return g ~= nil and MPZ.tTwin and MPZ.tTwin[tostring(g)] or g end
 local M = { nSent = 0, nRecv = 0, nDiff = 0, nAsked = 0, tMine = nil, tBad = { parts = 0, animals = 0, staff = 0, zones = 0 }, tAsk = {}, sLast = "", tSeenHost = {}, tSeenMine = {} }
 if MPZ.Drift then M.tExAsk = MPZ.Drift.tExAsk M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 M.tSaid = MPZ.Drift.tSaid end   -- the limit outlives a session restart
 MPZ.Drift = M
@@ -59,12 +61,12 @@ end
 local function deadSet()
   local d = {}
   local ok, t = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
-  if ok and type(t) == "table" then for _, g in pairs(t) do d[tostring(g)] = true end end
+  if ok and type(t) == "table" then for _, g in pairs(t) do g = tostring(g) d[MPZ.tTwin and MPZ.tTwin[g] or g] = true end end
   return d
 end
 local function animals()
   local r, d = {}, deadSet()
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(A:EntityIDToAnimalGUID(id)) if not d[g] then r[#r + 1] = g end end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(guidOf(id)) if not d[g] then r[#r + 1] = g end end
   table.sort(r)
   return #r .. "/" .. hash(table.concat(r, ","))
 end
@@ -215,7 +217,7 @@ MPZ.Coop.H.PARTSA = function(a)
 end
 local function guids()
   local t, d = {}, deadSet()
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(A:EntityIDToAnimalGUID(id)) if not d[g] then t[g] = id end end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(guidOf(id)) if not d[g] then t[g] = id end end
   return t
 end
 MPZ.Coop.H.DRIFTQ = function()
@@ -231,6 +233,88 @@ MPZ.Coop.H.DRIFTQ = function()
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
 local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
+-- ---- the host's new animals, without a load
+--   TWINQ|guid,guid...  ->  TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...   (those in no crate, in a habitat)
+-- The game offers no way to give an animal its GUID, its genes or its age (tried in the real game, 26/12/2026: 997 names of functions). So the guest makes
+-- one of the same species and sex in the same place, with the same name and colours, and MPZ.tTwin keeps under which GUID the host knows it. It
+-- goes by that one in every message. Its genes and its age come right with the next load. Births, deaths and sales stay the host's word, so the
+-- twin's own values decide nothing. link.lua goes by the real GUIDs: a zoo with twins never takes the place of the host's.
+MPZ.tTwin = MPZ.tTwin or {}   -- GUID here -> GUID at the host
+MPZ.IsTwin = function(gHost) for _, g in pairs(MPZ.tTwin) do if g == gHost then return true end end return false end
+M.tTwinTry = {}
+M.AskTwins = function(tHost, mine, bWay)   -- -> how many of them can't be made here
+  local r, nNot = {}, 0
+  for g in pairs(tHost) do
+    if not mine[g] then
+      if (M.tTwinTry[g] or 0) >= 6 then nNot = nNot + 1
+      elseif #r < 5 then M.tTwinTry[g] = (M.tTwinTry[g] or 0) + (bWay and 0 or 1) r[#r + 1] = g end   -- (one still in its crate at the host: no try lost)
+    end
+  end
+  if #r > 0 then MPZ.Coop.N.send("TWINQ|" .. table.concat(r, ",")) M.tBad.animals = 0 end
+  return nNot
+end
+MPZ.Coop.H.TWINQ = function(a)
+  if MPZ.sCoopPeer then return "REFUSED|TWINQ|guest" end
+  local mine, r = guids(), {}
+  for g in (a[2] or ""):gmatch("[^,]+") do
+    local e = mine[g]
+    -- (only what the game lists right now: asking it about an animal that is gone stops it)
+    local ok, s = pcall(function()
+      if not e or not A:IsAlive(e) or A:IsAnimalBoxed(e) or A:IsEscaped(e) then return nil end
+      local h = A:GetAssignedHabitatEntityID(e)
+      local bIn = false
+      for _, x in pairs(h and W.habitat:GetAnimalsInHabitat(h) or {}) do if x == e then bIn = true break end end
+      local sKey = bIn and MPZ.SetSync and MPZ.SetSync.Key(h)
+      local p = W.transform:CalculateWorldPosition(A:GetAnimalVisual(e))
+      if not sKey or not p or math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then return nil end
+      local function n(v) return string.format("%.9g", tonumber(tostring(v)) or 0) end
+      return table.concat({ g, sKey, n(A:GetGender(e)), A:GetAgeStatus(e) == 0 and "0" or "1", tostring(A:GetSpecies(e)), string.format("%.3f,%.3f,%.3f", p:GetX(), p:GetY(), p:GetZ()),
+        n(A:GetAppearanceColourValue(e)), n(A:GetAppearancePatternValue(e)), (tostring(A:GetName(e) or ""):gsub("[|~;%c]", " ")) }, "~")
+    end)
+    if ok and s then r[#r + 1] = s elseif not ok then L("animal " .. g:sub(1, 8) .. " not described: " .. tostring(s)) end
+  end
+  return "TWINA|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.TWINA = function(a)
+  if not MPZ.sCoopPeer or sharing() then return "OK|TWINA|0" end
+  local nMade = 0
+  for s in tostring(a[2] or ""):gmatch("[^;]+") do
+    local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.*)$")
+    local h = g and MPZ.SetSync and MPZ.SetSync.Find(sKey)
+    if h and not guids()[g] then
+      local ok, r = pcall(function()
+        local x, y, z = sPos:match("([^,]+),([^,]+),([^,]+)")
+        local v = require("Vector3"):new(tonumber(x), tonumber(y), tonumber(z))
+        return W.facilities:CreateAnimalInHabitatAtTransform(h, math.tointeger(tonumber(sG)), math.tointeger(tonumber(sAdult)), sSpecies, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
+      end)
+      local e, tok = nil, nil
+      if ok and type(r) == "table" then e, tok = r.nEntityID, r.completionToken end
+      if not e then L("animal " .. g:sub(1, 8) .. " (" .. tostring(sSpecies) .. ") could not be made here: " .. tostring(r))
+      else
+        local n = 0
+        while tok ~= nil and n < 600 and not api.entity.HaveRequestsCompleted(tok) do n = n + 1 coroutine.yield() end
+        local bHere = false
+        for _ = 1, 120 do
+          for _, x in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if x == e then bHere = true break end end
+          if bHere then break end
+          coroutine.yield()
+        end
+        if not bHere then L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") never came")
+        else
+          nMade = nMade + 1
+          MPZ.tTwin[tostring(A:EntityIDToAnimalGUID(e))] = g
+          M.tTwinTry[g] = nil
+          local fName = MPZ.SetSync.tPrev and MPZ.SetSync.tPrev["animals:SetName"] or A.SetName
+          if sName ~= "" then pcall(fName, A, e, sName) end
+          pcall(A.SetAppearanceColourValue, A, e, tonumber(sCol)) pcall(A.SetAppearancePatternValue, A, e, tonumber(sPat))
+          L("animal " .. g:sub(1, 8) .. " of the host's (" .. sSpecies .. ") made here without a load")
+        end
+      end
+    end
+  end
+  M.tMine = nil   -- worked out again before the next comparison
+  return "OK|TWINA|" .. nMade
+end
 MPZ.Coop.H.DRIFTA = function(a)
   if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0
@@ -274,6 +358,7 @@ MPZ.Coop.H.DRIFTA = function(a)
     M.tMine = nil   -- worked out again before the next comparison
   end
   local bWait = nMissing > 0 and a[4] == "w" and api.time.GetTotalTimeUnscaled() - (M.tWaySince or api.time.GetTotalTimeUnscaled()) < 300
+  if nMissing > 0 and not MPZ.bNoTwins then nMissing = M.AskTwins(tHost, mine, a[4] == "w") end
   if bWait then
     -- A player who joins while animals are being delivered lacks those that were in a crate: asked for at once, the zoo came a second time with
     -- the next one still in its crate (a host's log of 26/12/2026). One load, once all of them are there; asked all the same after five minutes.
@@ -481,7 +566,7 @@ M.Uninstall = function()
   if HD then HD.touched, HD.sameBack = nil, nil end
   MPZ.Coop.H.WHERE, MPZ.Coop.H.WHEREQ, MPZ.Coop.H.WHEREA, MPZ.Coop.H.PARTSQ, MPZ.Coop.H.PARTSA = nil, nil, nil, nil, nil
   MPZ.nDriftGen = MPZ.nDriftGen + 1
-  MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA = nil, nil, nil
+  MPZ.Coop.H.DRIFT, MPZ.Coop.H.DRIFTQ, MPZ.Coop.H.DRIFTA, MPZ.Coop.H.TWINQ, MPZ.Coop.H.TWINA = nil, nil, nil, nil, nil
 end
 -- An animal gets out here because it did in the host's zoo (anim.lua, fencesync.lua). With escapes off the game puts an animal that is
 -- outside straight back at the gate, and forgets that a caught one had got out (seen on 22/12/2026): they are off only while no animal of
@@ -518,7 +603,7 @@ M.HostOut = function(sOut, sIn)
   if not next(tNew) and not next(M.tSince) then return end
   for _, id in habitatAnimals() do
     if A:IsAlive(id) then
-      local g = tostring(A:EntityIDToAnimalGUID(id))
+      local g = tostring(guidOf(id))
       local bOut, bBox = A:IsEscaped(id), A:IsAnimalBoxed(id)
       local sDo
       if tNew[g] == "b" then sDo = not bBox and "BoxAnimal" or nil

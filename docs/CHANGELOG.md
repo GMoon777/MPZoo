@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8-gm25 - the host's new animals appear without a load (fork)
+
+- **An animal the host buys, brings from the hub or sees born is made in the other games too, within half a minute, and nobody loads the zoo.** Same species, sex,
+  place, name and colours. The game offers no way to give it the same GUID, genes or age (tried in the real game): `MPZ.tTwin` keeps under which GUID the host
+  knows it, and every message uses that one. Genes and age are the host's again after the next load.
+- One still in its crate at the host is made once it is out. One the game can't make is told, as before.
+- A guest's own new animals still go by the zoo: the host's game has to load them, or their genes would be lost.
+
 ## 0.5.8-gm24 - a difference that is none (fork)
 
 - **A guest loaded the zoo about half a minute after each time building stopped**, and again after that load (host's log of 26/12/2026, six times). The
