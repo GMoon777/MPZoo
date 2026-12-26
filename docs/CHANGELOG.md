@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8-gm18 - what stands in one player's game stands in the others' (fork)
+
+- **The host's game refused every burrow entrance a guest placed** as "obstructed" (12 out of 12, 26/12/2026). An action the game refuses is tried once
+  more with its collision checks off (the options of the game's own settings), and the player's own options come back right after. The log tells
+  what they were. The exact reason the host found it obstructed is not known; this does not depend on it.
+- A part placed by another player waits, as the game's own tools do, until the game has built it before asking whether it fits.
+
 ## 0.5.8-gm17 - what a guest builds up to a load is kept (fork)
 
 - **A guest's last actions before it loads a zoo were lost**: they reached the host once its zoo was saved, were refused, and the load took them away

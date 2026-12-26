@@ -32,6 +32,7 @@ local function partName() return true end
 local PL, nFrom = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id].sName end }, 1
 local H = {}
 ''' + cut('local function setXform(obj, a, i, tCtx)', '-- unrecorded hierarchy.') + cut('-- the ground under a part: asked as', 'local nFrom = 1') + cut('H.PLACE = function(a)', '-- DELETE|id,id,...') + r'''
+HANDLERS = H
 function run(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end NTRY = 0 local r = H[a[1]](a) assert(not OPEN, "a preview left open") return r end
 ''')
 g = L.globals(); ok = n = 0
@@ -48,4 +49,26 @@ k = L.eval('(function() local n = 0 for _ in pairs(PARTS) do n = n + 1 end retur
 r = g.run('PLACE|7|never' + X); check('a part the game never takes: refused, tried twice, nothing placed', r.startswith('REFUSED|PLACE|7|') and g.NTRY == 2 and L.eval('(function() local n = 0 for _ in pairs(PARTS) do n = n + 1 end return n end)()') == k, (r, g.NTRY))
 L.execute('SHIFT = 3'); r = g.run('PLACE|8|burrow' + X); check('one that would stand elsewhere: refused', r.startswith('REFUSED|PLACE|8|'), r)
 r = g.run('MOVE|999' + X); check('a part that is not here: not tried again', 'missing' in r and g.NTRY == 0, r)
+# what stands in its player's game stands here too: tried again without the collision checks, which come back whatever happens
+L.execute(r'''
+CFG = { SceneryObstruction = false, TerrainObstruction = false, CoasterObstruction = true, AnimalNavigationTerrainObstruction = false }
+api.gamevolatileconfig = {} for s in pairs(CFG) do api.gamevolatileconfig["GetDisable" .. s] = function() return CFG[s] end api.gamevolatileconfig["SetDisable" .. s] = function(b) CFG[s] = b end end
+CASH = 100 local W0 = api.world.GetWorldAPIs
+api.world.GetWorldAPIs = function() local w = W0() w.money = { HasUnlimitedCash = function() return BSAND end, GetCash = function() return CASH end, SetCash = function(_, n) CASH = n end } return w end
+local L = function(s) LOG[#LOG + 1] = s end
+''' + cut('MPZ.nCashLoan = 0', 'HD.tBuild = {') + cut('HD.tBuild = {', '-- a refused action of another') + cut('HD.again = function', '-- Undo takes back') + r'''
+function cfg() return tostring(CFG.SceneryObstruction) .. tostring(CFG.TerrainObstruction) .. tostring(CFG.CoasterObstruction) .. tostring(CFG.AnimalNavigationTerrainObstruction) .. math.floor(CASH) end
+local fnCan = api.undo.CanCommitPreview
+api.undo.CanCommitPreview = function(cl) for _, o in ipairs(cl) do if o.sName == "wedged" and not CFG.TerrainObstruction then return false end end return fnCan(cl) end
+function run2(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return HD.again(HANDLERS[a[1]], a, HANDLERS[a[1]](a)) end
+SHIFT = 0
+''')
+SAME = 'falsefalsetruefalse100'
+for sand in (False, True):
+    g.BSAND = sand
+    r = g.run2('PLACE|10|wedged' + X); check('a part the host finds obstructed is placed all the same' + (' (sandbox)' if sand else ''), r.startswith('OK|PLACE|10|'), r)
+    check('... the options and the money are as before', g.cfg() == SAME, g.cfg())
+r = g.run2('PLACE|11|never' + X); check('one it never takes: still refused, the options as before', r.startswith('REFUSED|PLACE|11|') and g.cfg() == SAME, (r, g.cfg()))
+r = L.eval('HD.again(function() error("boom") end, { "PLACE", "12" }, "REFUSED|PLACE|12|1")'); check('an error on the way: the same', r == 'REFUSED|PLACE|12|1' and g.cfg() == SAME, (r, g.cfg()))
+L.execute('api.gamevolatileconfig = nil'); r = L.eval('HD.again(function() return "OK|PLACE" end, { "PLACE", "13" }, "REFUSED|PLACE|13|1")'); check('a game without these options: no crash', r.startswith('REFUSED'), r)
 print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

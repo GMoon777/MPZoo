@@ -1123,7 +1123,28 @@ HD.lend = function()
   end)
   return ok and b
 end
+-- The game's options "no collision for objects / rides / the ground" belong to each player, and two grounds are never the same to the last
+-- centimetre: a burrow entrance that stood in its player's game was "obstructed" in the host's, twelve times out of twelve (26/12/2026). What
+-- stands in the game it comes from may stand here: once refused, it is tried with these checks off, and the player's own options come back.
+MPZ.tFreed = MPZ.tFreed or {}
+HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction" }
+HD.checks = function() local r = {} for i, s in ipairs(HD.tChecks) do local ok, b = pcall(function() return api.gamevolatileconfig["GetDisable" .. s]() end) r[i] = not ok and "?" or b and "off" or "on" end return table.concat(r, "/") end
+HD.free = function()
+  local b = false
+  for _, s in ipairs(HD.tChecks) do
+    local ok, err = pcall(function()
+      local C = api.gamevolatileconfig
+      if C["GetDisable" .. s]() == false then MPZ.tFreed[s] = true C["SetDisable" .. s](true) b = true end
+    end)
+    if not ok then MPZ.tFreed[s] = nil L("collision option " .. s .. ": " .. tostring(err)) end
+  end
+  return b
+end
 HD.payBack = function()
+  for s in pairs(MPZ.tFreed) do
+    local ok, err = pcall(function() api.gamevolatileconfig["SetDisable" .. s](false) end)
+    if ok then MPZ.tFreed[s] = nil else L("collision option " .. s .. " not put back: " .. tostring(err)) end
+  end
   local n = MPZ.nCashLoan
   if n == 0 then return end
   MPZ.nCashLoan = 0
@@ -1131,6 +1152,17 @@ HD.payBack = function()
   if not ok then L("money lent for an action not taken back: " .. tostring(err)) end
 end
 HD.tBuild = { PLACE = true, PARTS = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, TERRAIN = true, STAMP = true, BARRIER = true, FENCEOP = true, HANDLES = true, CHUNKS = true, LAKE = true, LAKEOP = true, RIDEOP = true }
+-- a refused action of another player, once more with the money it takes and without the collision checks
+HD.again = function(h, a, r)
+  if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
+  local sChecks = HD.checks()
+  local bLent, bFree = HD.lend(), HD.free()
+  if not (bLent or bFree) then return r end
+  local ok, r2 = pcall(h, a)
+  HD.payBack()
+  L("refused (" .. tostring(r):sub(1, 60) .. "), tried again" .. (bLent and " with the money it takes" or "") .. (bFree and " without collisions (here: " .. sChecks .. ")" or "") .. " -> " .. tostring(r2):sub(1, 60))
+  return ok and r2 or r
+end
 -- Undo takes back the last step of each game, and with several players building at once the last step is not the same one everywhere: an
 -- undo took away one thing here and another there, and for a part that was moved nothing ever noticed. Each game keeps the names of its
 -- steps (what was placed or moved, and where: the same text in every game; "?" when it cannot be named), the undo says which one it took
@@ -2175,6 +2207,8 @@ local function commit(clh, vPos)
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  -- (as every tool of the game before it asks: SubModeBase.WaitForPlacementPartEntities)
+  pcall(function() local P, n = api.world.GetWorldAPIs().scenery_puppets, 0 while P:HasPartsRequiringUpdate() and n < 300 do coroutine.yield() n = n + 1 end end)
   local b, nWait = api.undo.CanCommitPreview(pt), 0
   while b == nil and nWait < 300 do coroutine.yield() nWait = nWait + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
@@ -4258,12 +4292,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               local ok, r = pcall(function()
                 if HD.tBuild[a[1]] then if a[1] ~= "TERRAIN" then acquire() end sStep = HD.stepName(table.concat(a, "|")) end
                 local r = h(a)
-                if HD.tBuild[a[1]] and tostring(r):sub(1, 8) == "REFUSED|" and not tostring(r):find("missing", 1, true) and HD.lend() then   -- (what is missing is no matter of money)
-                  local okR, r2 = pcall(h, a)
-                  HD.payBack()
-                  if okR then L("refused (" .. tostring(r):sub(1, 60) .. "), tried again with the money it takes -> " .. tostring(r2):sub(1, 60)) r = r2 end
-                end
-                return r
+                return HD.again(h, a, r)
               end)
               if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
               HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
