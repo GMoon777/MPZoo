@@ -18,6 +18,8 @@
 - Without the library, or when the animal is not found, everything goes as in gm27: species, sex, name and colours are right, the genes come with the next load.
 - Colours and patterns of copied animals are sent in full, no longer rounded.
 - **Escape closes the multiplayer panel inside a zoo too.** gm27 changed the game's general Escape script, but each zoo has its own copy of it.
+- **A load never starts while something is still in a player's hand.** After 60 seconds it used to start anyway; that load never ended, and the game closed itself
+  two minutes later (reproduced in the real game). What is in the way is cancelled now, or the player is asked to put it down.
 - To install by hand, copy the whole MPZoo folder: it has two new files, `gene.lua` and `mpzgene.dll`.
 
 ## 0.5.8-gm27 - Escape, the Multiplayer card, and who was disconnected and why (fork)
