@@ -54,13 +54,13 @@ static int peek(const void* at, void* to, size_t n) { SIZE_T r = 0; return ReadP
 static int poke(void* at, const void* from, size_t n) { SIZE_T r = 0; return WriteProcessMemory(GetCurrentProcess(), at, from, n, &r) && r == n; }
 // the four groups with a name: what the game's own function shows
 static int same(const unsigned char* x, const unsigned char* g) { return !memcmp(x, g, 24) && !memcmp(x + 36, g + 36, 24); }
-static int small(const unsigned char* x) { int i; for (i = 0; i < GENES; i++) if (x[i] > 3) return 0; return 1; }
+static int upTo3(const unsigned char* x) { int i; for (i = 0; i < GENES; i++) if (x[i] > 3) return 0; return 1; }
 
 static void look(const unsigned char* p, unsigned char* real) {   // p: a value of 4 bytes that stands in a job, with EDGE bytes readable on both sides
     unsigned v = *(const unsigned*)p; int j;
     for (j = 0; j < g_n; j++) {
         job* J = &g_job[j];
-        if (v == J->pat && *(const unsigned*)(p + 4) == J->col && same(p + 12, J->g) && small(p + 12) && J->nA < HITS) {
+        if (v == J->pat && *(const unsigned*)(p + 4) == J->col && same(p + 12, J->g) && upTo3(p + 12) && J->nA < HITS) {
             float age = *(const float*)(p + 12 + AGE);
             if (age >= 0 && age < 1e7f) { memcpy(J->ga[J->nA], p + 12, GENES); J->age[J->nA] = age; J->a[J->nA++] = real + 12; }
         }

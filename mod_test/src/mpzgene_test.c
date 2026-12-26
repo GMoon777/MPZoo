@@ -2,6 +2,7 @@
 //   mpzgene_test.exe [path of mpzgene.dll]
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define TV 24
 typedef int (*fn)(void*);
@@ -20,7 +21,7 @@ int main(int c, char** v) {
     for (i = 0; i < (256u << 20); i += 4) { r = r * 1103515245 + 12345; *(unsigned*)(big + i) = r >> 8 & 0x03030303; }
     // animal 0: a record across the edge of a block of 1 MB, an older copy of it, the living one at the very end; animal 1 has the same genes and another colour
     unsigned char g[72], tail[12]; for (k = 0; k < 72; k++) g[k] = (unsigned char)(k * 7 % 4); for (k = 0; k < 12; k++) tail[k] = (unsigned char)(k + 40);
-    unsigned id = 54351; float pat = 0.222953796f, col = 0.161599204f, age = 13603.25f, old = 9000;
+    unsigned id = 54351; float pat = 0.222953796f, col = 0.161599204f, age = 13603.5f, old = 9000;
     unsigned char *A = big + (3 << 20) - 40, *O = big + (77 << 20) + 4096, *B = big + (256u << 20) - 178, *X = big + (100 << 20);
     #define REC(at, p, q, a) *(float*)((at) - 12) = p; *(float*)((at) - 8) = q; memcpy(at, g, 72); *(float*)((at) + 204) = a;
     REC(A, pat, col, age) REC(O, pat, col, old) REC(X, pat, 0.5f, 100.0f)
@@ -34,7 +35,7 @@ int main(int c, char** v) {
     for (k = 0; k < 3000; k++) { begin(); if (call(state) == 2) break; Sleep(10); }
     begin(); { int n = (int)call(text); for (k = 0; k * 8 < n; k++) { long long w; begin(); pint(k); w = call(word); memcpy(out + 8 * k, &w, 8); } out[n] = 0; }
     printf("%s\n", out);
-    { char want[256], *o = want; o += sprintf(o, "%08x,2,2,", id); for (k = 0; k < 72; k++) *o++ = (char)('0' + g[k]); sprintf(o, ",13603.2,"); check("both records and the living animal, the newest record speaks", !strncmp(out, want, strlen(want) - 1)); }
+    { char want[256], *o = want; o += sprintf(o, "%08x,2,2,", id); for (k = 0; k < 72; k++) *o++ = (char)('0' + g[k]); sprintf(o, ",13603.5,"); check("both records and the living animal, the newest record speaks", !strncmp(out, want, strlen(want) - 1)); }
     char ng[73]; for (k = 0; k < 72; k++) ng[k] = (char)('3' - g[k]); ng[72] = 0;
     begin(); pint(0); pstr(ng); pint(7200); pstr("0102030405060708090a0b0c"); pint(500); check("no animal of that age there: nothing is written, the record neither", call(put) == 0 && A[0] == g[0]);
     check("the last twelve are the living one's", strstr(out, "28292a2b2c2d") != NULL);

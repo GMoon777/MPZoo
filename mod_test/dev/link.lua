@@ -296,7 +296,7 @@ local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- th
 -- host can stop waiting at any time (M.StopWaiting).
 M.nWaitAlone = 420   -- (when nobody is paused for it)
 M.nWaitMax = 180
-M.nToolMax = 60    -- how long a load waits for a tool that does not close
+M.nToolMax = 60    -- how long a load waits for a tool that does not close (for a preview that is still shown it waits as long as it takes)
 local function mainHud()
   local ok, h = pcall(function() return api.world.GetScript(api.world.GetActive()):GetHUD() end)
   return ok and global.type(h) == "table" and h.ChangeSimulationSpeedSettings and h or nil
@@ -1380,11 +1380,29 @@ M.Tick = function()
       MPZ.tPrevLeft = nil
       L("a preview was still open before the load: cancelled -> " .. tostring(pcall(api.undo.CancelPreview, pt)))
     end
+    -- What still shows is cancelled by the name the game gave it (the last one opened, whoever opened it), every five seconds: a load asked with
+    -- a preview open never ends, and the game's own watchdog closes the game two minutes later (reproduced in the real game, 26/12/2026).
+    if okP and bPrev and (not okM or sMode == "Select" or sMode == nil) and t >= M.tLoadAt + 8 and t >= (M.tCancelAt or 0) then
+      M.tCancelAt = t + 5
+      pcall(function()
+        local o, HD = MPZ.tOpen, MPZ.Coop and MPZ.Coop.HD
+        if o and o.pt ~= nil and HD and HD.cancel and (o.wt == nil or api.undo.IsOperationComplete(o.wt)) then
+          L("a preview nobody lets go of is in the way of the load: cancelled -> " .. tostring(pcall(HD.cancel, o.pt)))
+          if MPZ.tOpen == o then MPZ.tOpen = nil end
+        end
+      end)
+    end
+    if okP and bPrev and t >= M.tLoadAt + 20 and not M.bPrevTold then
+      M.bPrevTold = true
+      L("the load waits: a preview is still open")
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le zoo de l'hôte est là, mais un objet est encore en main : posez-le ou appuyez sur Échap, le chargement suit.",
+        "The host's zoo is here, but something is still in your hand: put it down or press Escape, and it will load.", true) end
+    end
     local bClosed = (not okM or sMode == "Select" or sMode == nil) and not (okP and bPrev)
     if not bClosed then M.tClosedAt = nil elseif not M.tClosedAt then M.tClosedAt = t end   -- (opened again: the three seconds start again)
-    if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + M.nToolMax then
+    if (M.tClosedAt and t >= M.tClosedAt + (okM and 3 or 0)) or t >= M.tLoadAt + M.nToolMax and not (okP and bPrev) then
       L("load starts (mode " .. tostring(okM and sMode) .. ", preview " .. tostring(okP and bPrev) .. ", waited " .. string.format("%.1f", t - M.tLoadAt + 0.5) .. " s)")
-      M.tLoadAt, M.tClosedAt = nil, nil
+      M.tLoadAt, M.tClosedAt, M.bPrevTold, M.tCancelAt = nil, nil, nil, nil
       if M.sState == "receiving" then guestLoad() elseif M.sState == "hostwaiting" then hostLoad() end
     end
   end
