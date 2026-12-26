@@ -35,7 +35,10 @@ def main(n, mode, zoo):
     for g in (A, B): g.send("LOBBY|READY|1")
     time.sleep(2); ui("start"); check("everybody has the zoo", until(lambda: A.zoos and B.zoos and not A.busy and not B.busy, 400, 2)); ready()
     old = A.data; say("start:", val(LIST, 8), "the guest got", len(old), "bytes")
-    # 1. an animal in a crate: is it in the zoo a guest gets?
+    # 0. one animal, all the way home, so that the next one makes a group with one at home and one in its crate (seen on 26/12/2026: one of two came across)
+    buy(); check("the first animal gets home", until(lambda: " 0 " not in " %s " % val(LIST, 8).split(" ")[0] and "box=true" not in val(LIST, 8) and "job=true" not in val(LIST, 8), 480, 5), val(LIST, 8))
+    time.sleep(30); until(lambda: not A.busy and not B.busy, 90); ready()
+    # 1. an animal in a crate, another at home: is it in the zoo a guest gets?
     s = buy(); n0 = A.zoos
     check("the game tells that it is in a crate or on its way", "box=true" in s or "job=true" in s, s)
     # a zoo written now, as gm4 did, kept for step 4
