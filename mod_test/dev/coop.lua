@@ -4454,6 +4454,9 @@ MPZ.Coop.Uninstall = function()
   MPZ.bCoop = nil
   -- (the tasks end at their next frame: what they would hold until then is let go now)
   tLoc, HD.tBat, HD.tPlus, HD.tUndoAsk = nil, nil, {}, {}
+  -- (the last preview's list of changes, and by it the piece that was in hand: they lived on into the next zoo, where Lua destroyed them a second
+  -- or two after the load, and the game stopped. Made to happen every time in the real game, 26/12/2026.)
+  HD.clLast = nil
 end
 MPZ.Coop.tInject = tInject
 MPZ.bCoop = true

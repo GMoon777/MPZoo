@@ -2,6 +2,9 @@
 
 ## 0.5.8-gm29 - one object put right instead of a whole zoo (fork)
 
+- **The crash to desktop a second after a load.** The mod kept the last thing a player had in hand (its list of changes, `HD.clLast`) when a zoo was left. Lua destroyed
+  it in the next zoo, where it no longer belonged, and the game stopped. It depended on when Lua cleaned up, so it seemed random: 2 of 15 loads. With the clean-up
+  forced right after the load it came in 4 of 6 loads with an object in hand and in none without; with the fix in none of 12.
 - **An object that is missing, stands elsewhere or is too many in a guest's zoo is put right by itself**, usually within a minute or two, without a load and without
   a word. The guest names the ones that differ (`WHEREF`), the host sends what it would have sent when they were built. `MPZ.bNoPartFix = true` switches it off.
 - **The comparison of places had never worked in play.** While a message is answered the mod counts as busy, and the check for a quiet moment took that for somebody

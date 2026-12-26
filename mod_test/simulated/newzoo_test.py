@@ -48,16 +48,18 @@ def held(bKnown):
     def f(G, frames, WIRE, now):
         g = G[1]
         g.execute('CRASHES = {} SAID = {} MPZ.Lobby = MPZ.Lobby or {} MPZ.Lobby.Announce = function(_, s) SAID[#SAID + 1] = s end')
-        if bKnown: g.execute('local h = api.world.GetWorldAPIs().editors:CreateUndoOperationsHierarchy() h:CreateNewPart("tree", 0) api.undo.PreviewChangeList(h:GetFullUndoChangeList())')
+        if bKnown: g.execute('do local h = api.world.GetWorldAPIs().editors:CreateUndoOperationsHierarchy() h:CreateNewPart("tree", 0) local cl = h:GetFullUndoChangeList() WEAK = setmetatable({ cl }, { __mode = "v" }) api.undo.PreviewChangeList(cl) end local f = frame function frame(dt) f(dt) if LEFTOVER == nil and MPZ.Link.sState == "loading" then collectgarbage() collectgarbage() LEFTOVER = WEAK[1] ~= nil end end')
         else: g.execute('CUR_PT = { at = 0 }')
         f.open = g.eval('CUR_PT ~= nil'); l0 = g.globals().LOADS
         G[0].execute('MPZ.Link.Need(1)'); frames(2400)
+        f.left = g.globals().LEFTOVER
         f.first = g.globals().LOADS - l0; f.said = [s for s in g.globals().SAID.values() if 'still in your hand' in s]
         if not bKnown: g.execute('CUR_PT = nil'); frames(600)
         f.n = g.globals().LOADS - l0; f.log = list(g.eval('MPZ.LOG').values())
     return f
 s = held(True); r = R.run(3, s)
 check('a preview nobody lets go of: cancelled, then loaded', s.open and s.first == 1 and any('nobody lets go of' in l for l in s.log) and not r['crashes'], (s.open, s.first, r['crashes'][:2]))
+check('... and nothing of it is left when the zoo is left', s.left == False, s.left)
 s = held(False); r = R.run(3, s)
 check('a preview that can not be cancelled: no load is started, the player is told', s.open and s.first == 0 and len(s.said) == 1, (s.open, s.first, s.said))
 check('... it is loaded once that is gone', s.n == 1 and not any(r['diff']) and r['state'] == ['idletrue'] * 3 and not r['crashes'], (s.n, r['diff'], r['state'], r['crashes'][:2]))
