@@ -1196,6 +1196,7 @@ if undo.PreviewChangeList ~= MPZ.tUndoNil.PreviewChangeList then
   MPZ.tUndoNil.PreviewChangeList = function(...)
     local wt, pt = prev(...)
     if pt ~= nil then MPZ.tDead[pt] = nil MPZ.tOpen = { pt = pt, wt = wt } end
+    if MPZ.bLetGo and (wt == nil or pt == nil) then return { bTicket = true }, { bTicket = true } end   -- (see below)
     return wt, pt
   end
   rawset(undo, "PreviewChangeList", MPZ.tUndoNil.PreviewChangeList)
@@ -1230,6 +1231,9 @@ for k, v in pairs({ IsOperationComplete = true, CanCommitPreview = false, CanCom
       prev = function(pt, ...) if MPZ.tOpen and MPZ.tOpen.pt == pt then MPZ.tOpen = nil end return raw(pt, ...) end
     elseif k == "IsOperationComplete" then MPZ.tUndoNil.fnDone0 = prev end
     MPZ.tUndoNil[k] = function(x, ...)
+      -- MPZ.bLetGo: the zoo is being replaced and the game still waits, in the old one, for a tool to be closed that waits for a preview nobody
+      -- will answer for (link.lua). Nothing of that zoo is kept: every wait is told that it is over, and the load goes on.
+      if MPZ.bLetGo and v == true then return true elseif MPZ.bLetGo and v == false then return false end
       -- (the session is over and the tool closes: a preview given back after a peer action has another name for the game)
       local p = k == "CancelPreview" and x ~= nil and MPZ.tPrevLeft
       if p and p.ptTool == x and p.ptReal ~= nil then MPZ.tPrevLeft = nil return prev(p.ptReal) end

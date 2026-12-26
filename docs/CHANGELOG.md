@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8-gm8 - a load that hangs lets go by itself (fork)
+
+Replaces gm7. Simulated tests only so far.
+
+- **A load that never ends, whatever tool or preview is behind it.** The game leaves the old zoo only once its open tool is closed, and a tool that waits for
+  a preview nobody answers for is never closed. After 40 s of loading, the mod tells such a tool that its wait is over, and the load goes on.
+- A player who has not come back from a load after 100 s is named to everybody. The log says where a long load is.
+
 ## 0.5.8-gm7 - the entrance of a burrow (fork)
 
 From the same evening. Replaces gm6. Simulated tests only so far.

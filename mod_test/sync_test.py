@@ -85,7 +85,7 @@ end
 function frame(dt)
   NOW = NOW + dt MPZ.nTicks = MPZ.nTicks + 1 MPZ.tTickSrc.task = MPZ.tTickSrc.task + 1
   if FILELEFT and FILELEFT > 0 then FILELEFT = FILELEFT - 1 if FILELEFT == 0 then FILEOUT = FILEMASK end end
-  if LOADING then LOADING = LOADING - 1 if LOADING <= 0 then LOADING = nil PARK = LOADPARK() end end
+  if LOADING then LOADING = LOADING - 1 if HUNG and MPZ.bLetGo then HUNG, LOADING = nil, 30 end if LOADING <= 0 then LOADING = nil PARK = LOADPARK() end end
   if KILL then KILL = nil tCo = {} end
   for i = #tCo, 1, -1 do local ok, e = coroutine.resume(tCo[i]) if not ok then error(e) end if coroutine.status(tCo[i]) == "dead" then table.remove(tCo, i) end end
   MPZ.Link.Tick()
@@ -194,6 +194,16 @@ while loads()[0] == n and i < 900:
     if i % 9 == 0 and G[1].eval('MPZ.Link.sState') == 'receiving' and i < 400: G[1].execute('MODE = "Scenery" PREVIEW = true')
     frames(1); i += 1
 frames(600); check('an object taken in hand while the zoo arrives: put down, the load begins without it and ends', loads()[0] == n + 1 and G[1].eval('BADLOAD') is None and G[1].eval('MPZ.Link.sState') == 'idle', (n, loads(), G[1].eval('BADLOAD'), state()))
+# a load that hangs in the old zoo, whatever the reason: the tool is let go, and the game goes on
+n = loads()[0]; G[1].execute('MPZ.Link.Resync()'); i = 0
+while loads()[0] == n and i < 900: frames(1); i += 1
+G[1].execute('LOADING = 1e9 HUNG = true'); i = 0
+while G[1].eval('MPZ.Link.sState') != 'idle' and i < 8000: frames(1); i += 1
+frames(60); check('a load that hangs: let go after a while, and it ends', loads()[0] == n + 1 and G[1].eval('MPZ.Link.sState') == 'idle' and G[1].eval('MPZ.bLetGo') is None and G[1].eval('MPZ.bSession') is True, (i, state(), G[1].eval('MPZ.bLetGo')))
+G[1].execute('MPZ.Link.Resync()'); n = loads()[0]; i = 0
+while loads()[0] == n and i < 900: frames(1); i += 1
+G[1].execute('LOADING = 1e9'); frames(int(110 / (host('1') and 1) * 30)); check('one that never comes back: named to everybody', any('for a long time' in x for x in host('MPZ.Lobby.SAID').values()), list(host('MPZ.Lobby.SAID').values())[-3:])
+G[1].execute('LOADING = 5'); frames(400)
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

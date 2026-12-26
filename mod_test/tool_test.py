@@ -149,4 +149,13 @@ if __name__ == '__main__':
     g = run(2, 12, 0); g.stuck()
     for _ in range(1700): g.frame(True)
     check('one the game never finishes: the first action gives up after a while, the next ones at once', g.FAILS > 20 and g.WORST < 1400, (g.FAILS, g.WORST))
+    # the zoo is replaced while a tool waits for a preview that never ends: the waits of the game's own tool (SubModeBase.StartPreview, CancelPreview)
+    CLOSE = """(function(bGo) MPZ.bLetGo = bGo or nil local u = MPZ.tUndoNil
+      local co = coroutine.create(function() local wt, pt = u.PreviewChangeList({}) while wt == nil or pt == nil do coroutine.yield() wt, pt = u.PreviewChangeList({}) end
+        while not u.IsOperationComplete(wt) do coroutine.yield() end local b = u.CanCommitPreview(pt) while b == nil do coroutine.yield() b = u.CanCommitPreview(pt) end
+        wt = u.CancelPreview(pt) while not u.IsOperationComplete(wt) do coroutine.yield() end end)
+      for i = 1, 50 do local ok, e = coroutine.resume(co) if not ok then error(e) end if coroutine.status(co) == "dead" then return i end end return 0 end)"""
+    g = run(3, 12, 0); g.stuck()
+    g.load('function closes(b) return ' + CLOSE + '(b) end')()
+    a, b = g.closes(False), g.closes(True); check('a tool behind a preview that never ends is never closed, unless it is let go', a == 0 and b > 0, (a, b))
     print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

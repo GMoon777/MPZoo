@@ -986,6 +986,34 @@ M.CloseLost = function()
   MPZ.tPrevLeft = nil
   L("the preview of a tool closed as the session stopped is taken away -> " .. tostring(pcall(api.undo.CancelPreview, p.ptReal)))
 end
+-- A load that does not end. The game leaves the old zoo only once its open tool is closed (DarwinWorld.OnUnload), and a tool that waits for a
+-- preview nobody answers for is never closed: the screen of the load stayed for ever and only a restart of the game helped (reported by three
+-- players on 26/12/2026). After M.nLetGo seconds the undo functions tell such a tool that its wait is over (MPZ.bLetGo, coop.lua).
+M.nLetGo = 40
+M.WatchLoad = function(t, bStable)
+  local bLoad = (M.sState == "loading" or M.sState == "hostloading") and not bStable
+  if not bLoad then
+    if MPZ.bLetGo and (bStable or not M.sRole) then MPZ.bLetGo = nil L("the load that did not end is over") end
+    M.tLoadSaid = nil
+  elseif M.tLoadStart and t - M.tLoadStart > M.nLetGo and t >= (M.tLoadSaid or 0) then
+    M.tLoadSaid = t + 20
+    local function ask(f) local ok, r = pcall(f) return tostring(ok and r) end
+    L(string.format("the load lasts: %.0f s, asked for %s, changing zoo %s, tool let go %s", t - M.tLoadStart, ask(function() return lsm():HasPendingParkLoad() end),
+      ask(api.game.IsInWorldSwitch), tostring(MPZ.bLetGo)))
+    MPZ.bLetGo = true
+  end
+  -- the host: a guest that does not come back from its load is named, to everybody
+  if M.sRole == "host" and M.tWait and M.tWaitStart and M.sState == "waiting for guest" and t - M.tWaitStart > 100 and M.tWaitSaid ~= M.tWaitStart then
+    M.tWaitSaid = M.tWaitStart
+    for k in global.pairs(M.tWait) do
+      local p = MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k]
+      local sName = p and p.sName or ("#" .. k)
+      L("guest " .. k .. " has not come back from its load after 100 s")
+      if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sName .. " charge depuis longtemps. Si rien ne bouge, cette personne devrait redémarrer son jeu et revenir.",
+        sName .. " has been loading for a long time. If nothing moves, that player should restart the game and come back.") end
+    end
+  end
+end
 M.Tick = function()
   if MPZ.tPrevLeft then pcall(M.CloseLost) end
   if MPZ.tOpen and MPZ.tOpen.fnEnd then pcall(MPZ.tOpen.fnEnd) end   -- (a preview cancelled before it was made, coop.lua)
@@ -1089,6 +1117,7 @@ M.Tick = function()
   end
   if M.sHandoff == "asked" and M.tHandoffRetry and t >= M.tHandoffRetry then M.tHandoffRetry = nil send("HANDOFF|ASK") end
   if M.sState == "handoff" and M.tHandoffStart and t - M.tHandoffStart > M.nWaitMax then M.HandoffAbort("the guest took too long") end
+  M.WatchLoad(t, bStable)
   if M.sState == "hostloading" then
     if bStable then
       local okF, bFailed = pcall(function() return lsm():GetLastLoadFailed() end)
