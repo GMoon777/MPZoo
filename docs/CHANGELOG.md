@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8-gm29 - one object put right instead of a whole zoo (fork)
+
+- **An object that is missing, stands elsewhere or is too many in a guest's zoo is put right by itself**, usually within a minute or two, without a load and without
+  a word. The guest names the ones that differ (`WHEREF`), the host sends what it would have sent when they were built. `MPZ.bNoPartFix = true` switches it off.
+- **The comparison of places had never worked in play.** While a message is answered the mod counts as busy, and the check for a quiet moment took that for somebody
+  building, so every difference was dropped unseen. It also waited for 8 seconds in which nobody builds: 11 comparisons in an hour and a half (guest's log).
+  Now only the player's own hands have to be empty.
+- At most 40 objects at once, and a kind of object at most twice in ten minutes: a ball that the animals push is left alone. Fences, paths and ground are still told, not
+  put right.
+
 ## 0.5.8-gm28 - copied animals keep their genes and their age (fork)
 
 - **An animal that arrives without a load has the genes, the grades and the age of the original**, whoever brought it. The game has no function for it, so a small
