@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.10 - Ctrl+Z when two players build at the same moment
+
+- **Fixed: when two players built at the very same moment, the next Ctrl+Z or Ctrl+Y could take back another change in each game**
+  (plants there, a brush stroke here), and the zoos differed from then on. Each change now has a name, the same in every game, and an
+  undo says which changes it takes back: every game takes back those, whatever their order, without the zoo being sent. A change of
+  another player made in the same instant as a Ctrl+Z can go with it, then in every game alike; Ctrl+Y brings both back.
+  Tried on two PCs: plants and brush strokes made at the same moment, then undone and done again from each side, the same parts and the
+  same ground each time, the zoo never sent. Every player needs this version: it does not play with 0.5.9.
+
 ## 0.5.9 - the window of the visitors for everybody; leaving a co-op game with an object in hand
 
 - **New: the window of the visitors shows the same thing to everybody**: how many, their satisfaction, energy, hunger, thirst,
