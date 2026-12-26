@@ -102,6 +102,10 @@ check('... a guest\'s animals on their way: the same', G[2].globals().LOADS == 1
 home(1, 'fox2'); frames(3000); check('... and those come to everybody after', all('fox2' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
 hub(0); rejoin(2); frames(200); check('the host is in the hub: the player who joins is told why it waits', G[2].globals().LOADS == 0 and any(d == 2 and s == 'LOBBY|AWAY|1' for _k, d, s in WIRE), G[2].globals().LOADS)
 back(0); frames(900); check('... and gets the zoo when the host is back', G[2].globals().LOADS >= 1 and state() == [IDLE] * 3, (G[2].globals().LOADS, state()))
+# the host's zoo arrives while a guest is bringing animals (the host's game had stopped, 26/12/2026): no share of a zoo without them, no false bill
+hub(1); send(1, 'c3'); arrive(1, 'fox3'); G[1].execute('MPZ.Link.tReady = nil'); back(1); G[0].execute('MPZ.Link.tPeers[1].bJoins = true MPZ.Link.Need(1)'); frames(60); G[1].execute('PLACING = nil'); n, m = host('LOADS'), host('api.world.GetWorldAPIs().money.c'); G[1].execute('api.world.GetWorldAPIs().money.c = 100')
+frames(3000)
+check('the zoo comes before the animals a guest brings: the host does not load for nothing, its money stays', host('LOADS') == n and host('api.world.GetWorldAPIs().money.c') == m and state() == [IDLE] * 3, (host('LOADS') - n, m, host('api.world.GetWorldAPIs().money.c'), zoos(), state()))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

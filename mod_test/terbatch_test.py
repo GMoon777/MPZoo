@@ -68,7 +68,7 @@ return function(G)
   end
   local P = coroutine.create(fn)
   return { feed = function(at, k, s) FR[#FR + 1] = { at = at, k = k, s = s } end,
-    run = function(n) for _ = 1, n do nF = nF + 1 if coroutine.status(P) ~= "dead" then local ok, e = coroutine.resume(P) if not ok then log("PUMP ERROR " .. tostring(e)) end end end end,
+    run = function(n) for _ = 1, n do nF = nF + 1 MPZ.nTicks = MPZ.nTicks + 1 if coroutine.status(P) ~= "dead" then local ok, e = coroutine.resume(P) if not ok then log("PUMP ERROR " .. tostring(e)) end end end end,
     stop = function() bStop = true end, hold = function(b) MPZ.Link.bHold = b end, nobatch = function() MPZ.bNoTerBatch = true end,
     log = function() return table.concat(LOG, "\\n") end, nSteps = function() return G.steps or 0 end, nTer = function() return tStats.nTer or 0 end, frame = function() return nF end }
 end
@@ -102,6 +102,11 @@ def alone(nob):
         w.run(1)
         if lines(w, 'made['): return f
 check('an edit alone is made in the same frame as before', alone(False) == alone(True), (alone(False), alone(True)))
+# a stroke that arrives edit by edit, as fast as the game sends them (one every 2 frames): gathered, nothing lost
+w = world()
+for i in range(40): w.feed(1 + 2 * i, 1, T('dig', i))
+w.run(160); nMade = len(lines(w, 'made['))
+check('forty edits of a long stroke, one every other frame: at most twelve changes, all in order', nMade <= 12 and ops(w) == ' '.join('dig%d' % i for i in range(40)), (nMade, ops(w)))
 # 3. two players at once: never in one change
 w = world()
 for i in range(3): w.feed(1, 1, T('dig', i)); w.feed(1, 2, T('dig', 10 + i))

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8-gm16 - less work for the host while a guest shapes the ground (fork)
+
+- **Another player's brush strokes are made in fewer changes**: the first edit at once, the next ones gathered for eight frames. A host's graphics
+  driver failed at the end of half a minute of a guest's painting, 450 changes of the ground one by one (26/12/2026; the driver may be the whole cause).
+- **A guest whose animals were lost to a zoo that arrived first** made the host load a zoo without any new animal, and pay the difference between the
+  money of the two zoos. That share is dropped, and the player is told to look in Animal Storage.
+
 ## 0.5.8-gm15 - the game no longer stops while somebody loads (fork)
 
 - **No pause for the others while a player loads the zoo**, also when the only guest or every guest loads. It was already so for one guest out of two;

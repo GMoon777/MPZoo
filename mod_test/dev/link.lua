@@ -515,6 +515,15 @@ local function guestBegin()
   local okT, errT = pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
   L("open tool put down before the load -> " .. tostring(okT) .. (okT and "" or (" " .. tostring(errT))))
   M.bRebaseLate = nil
+  -- Animals this player was just bringing from the hub go with the zoo that is replaced; the game keeps them in Animal Storage. The share that was
+  -- to follow made the host load a zoo without any new animal, and pay the difference between the money of the two zoos (26/12/2026).
+  if (MPZ.bArrivals or M.tArrivalWait or M.bHandoffPending or M.sHandoff) and MPZ.Lobby and MPZ.Lobby.Announce then
+    L("animals were on their way from the hub: not shared, this zoo is replaced")
+    if M.bUp then send("HANDOFF|DROP") end
+    pcall(MPZ.Lobby.Announce, "Le zoo de l'hôte arrive avant vos nouveaux animaux : cherchez-les dans le stockage du hub et renvoyez-les.",
+      "The host's zoo came before your new animals: look for them in the hub's Animal Storage and send them again.", true)
+  end
+  MPZ.bArrivals, M.nCashAtHub, M.nCcAtHub, M.nHubSpent, M.nHubSpentCc = false, nil, nil, nil, nil
   M.tShareAt, M.bHandoffPending, M.sHandoff, M.tHandoffRetry, M.tArrivalWait = nil, false, nil, nil, nil   -- this zoo is about to be replaced
   M.tAskAt = nil
   M.nLoadTries = nil
@@ -948,6 +957,7 @@ M.OnHandoff = function(a, k)
       -- told before it sends anything: its zoo could not be shared as it is
       local n = a[3] == "1" and lackingIn(a[4]) or 0
       if n > 0 then sendTo(k, "HANDOFF|LACK|" .. n) end
+    elseif c == "DROP" then if M.tPlacing then M.tPlacing[k] = nil end   -- (the zoo it was given took their place)
     elseif c == "PLACING" then
       local kNow = M.Bringing()
       if kNow == nil or kNow == k then M.tPlacing = { [k] = now() }

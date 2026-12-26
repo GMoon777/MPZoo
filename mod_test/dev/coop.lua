@@ -4141,7 +4141,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if n < 0 then bFresh = true end
         end
         bGot = s ~= nil
-        if HD.tBat and s ~= false and not HD.batGoes(HD.tBat, s, k) then
+        -- (a stroke that goes on: its first edit is made at once, the next ones gather for eight frames. Each made by itself, thirteen changes of the
+        -- ground a second, for half a minute, came before a host's graphics driver failed, 26/12/2026)
+        local bGather = HD.tBat and s == nil and not bHoldNow and MPZ.nTicks - (HD.nTerAt or -99) < 8 and #HD.tBat.tA < HD.nBatMax
+        if HD.tBat and s ~= false and not bGather and not HD.batGoes(HD.tBat, s, k) then
           -- the edits that wait are made now, in one change; what came after them is looked at once they are
           local ba = HD.tBat
           HD.tBat = nil
@@ -4149,6 +4152,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if type(s) == "string" and s:sub(1, 4) == "SIM|" and not MPZ.bSimInOrder and MPZ.SimSync then MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1 end   -- (read after that change: no longer fresh)
           s, bGot = nil, true
           coFrom, coA, coBat = ba.k, ba.tA[1], ba
+          HD.nTerAt = MPZ.nTicks
           MPZ.Coop.bBusy = true
           HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
           co = coroutine.create(function()
