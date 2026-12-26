@@ -1358,6 +1358,15 @@ HD.gone = function(sl, bDemand)   -- bDemand: a tool asks for a preview now
 end
 HD.ticketWatch = function()
   local sl = tLoc
+  -- (a tool that waits for its preview while nothing is being done: the wait is over, whatever was forgotten)
+  if sl and not sl.ptReal and not sl.bDropped and bSusp and not MPZ.Coop.bBusy and not (MPZ.bFrozen and MPZ.Link and MPZ.Link.bInHub) then
+    sl.tIdle = sl.tIdle or api.time.GetTotalTimeUnscaled()
+    if api.time.GetTotalTimeUnscaled() - sl.tIdle > 5 then
+      L("local tool: its preview was forgotten for 5 s (frozen " .. tostring(MPZ.bFrozen) .. ", hold " .. tostring(MPZ.Link and MPZ.Link.bHold) .. ", edits waiting " .. tostring(HD.tBat ~= nil) .. "): made now")
+      sl.tIdle, bSusp = nil, false
+      if sl.cl then sl.bRedo = true else sl.bDropped, tLoc = true, nil end
+    end
+  elseif sl then sl.tIdle = nil end
   if sl and not bSusp and not MPZ.bFrozen and sl.bCommit and sl.ptReal and not sl.bRedo then
     -- (placed by the player before its preview was made: done once it is made, and only if the game agrees, as release() does)
     if sl.wtPrev and not tUndoPrev.IsOperationComplete(sl.wtPrev) then return end
@@ -1403,6 +1412,31 @@ HD.ticketWatch = function()
     if sl.nTry > 600 then sl.bRedo = nil L("could not make the local preview") end
   end
 end
+-- A tool that asks for its preview and gets none, second after second: nothing can be put down any more, and a load does not help (a guest on
+-- 26/12/2026, after a load of more than a minute). What stands in front is written in the log; a preview nobody closed is taken away.
+HD.denied = function(bGiven)
+  local d = HD.tDenied
+  if bGiven then HD.tDenied = nil return end
+  if not d or MPZ.nTicks - d.nLast > 60 then HD.tDenied = { t = api.time.GetTotalTimeUnscaled(), n = 1, nLast = MPZ.nTicks } return end
+  d.n, d.nLast = d.n + 1, MPZ.nTicks
+  local n = api.time.GetTotalTimeUnscaled() - d.t
+  if d.n < 30 or n < 5 then return end
+  local o = MPZ.tOpen
+  if not d.bSaid then
+    d.bSaid = true
+    local function ask(f) local ok, r = pcall(f) return tostring(ok and r) end
+    L(string.format("a tool gets no preview for %.0f s: preview open %s, undo busy %s, known here %s, being taken away %s, made %s, load let go %s", n, ask(tUndoPrev.IsPreviewingChangeList), ask(api.undo.IsBusy),
+      tostring(o ~= nil), tostring(o and o.fnEnd ~= nil), ask(function() return o and (o.wt == nil or MPZ.tUndoNil.fnDone0(o.wt)) end), tostring(MPZ.bLetGo)))
+    if o and tUndoPrev.IsPreviewingChangeList() then
+      MPZ.tOpen = nil   -- (cancelled at once, made or not)
+      L("the preview left open is taken away -> " .. tostring(pcall(tUndoPrev.CancelPreview, o.pt)))
+    end
+  elseif n >= 12 and not d.bTold then
+    d.bTold = true
+    L("a tool still gets no preview: the player is told to restart the game")
+    if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Votre jeu ne permet plus de poser d'objet : fermez-le et revenez dans la partie.", "Your game no longer lets you place anything: close it and join again.", true) end
+  end
+end
 rawset(undo, "PreviewChangeList", function(cl, ...)
   if bRemote then return prevPreview(cl, ...) end
   if cl ~= nil and tLoc and not MPZ.bNoTicket and HD.gone(tLoc, true) then return HD.ticket(cl, tLoc) end
@@ -1429,6 +1463,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
   end
   HD.clLast = cl
   local wt, pt = prevPreview(cl, ...)
+  if cl ~= nil then HD.denied(pt ~= nil) end
   if pt ~= nil then
     tLoc = { cl = cl, ptReal = pt, ptTool = pt, wtPrev = wt }
     HD.asked(tLoc)
@@ -1492,12 +1527,30 @@ local function learn(pt)
   L("local tool: a preview opened before this session is now known")
   return tLoc
 end
+-- What this player tries to put down is refused: why, and what the mod holds at that moment, at most every five seconds (a guest on 26/12/2026
+-- could place nothing after a load, the piece could not be seen, and no log told whether the game or the mod said no).
+HD.sayRefused = function(tR, sl, pt)
+  if MPZ.nTicks - (HD.nRefSaid or -9999) < 300 then return end
+  HD.nRefSaid = MPZ.nTicks
+  local t = {}
+  for r, v in pairs(type(tR) == "table" and tR or {}) do if v then t[#t + 1] = tostring(r) end end
+  table.sort(t)
+  local K = MPZ.Link or {}
+  L("what this player places is refused: " .. (#t > 0 and table.concat(t, ",") or "no reason given") .. "; preview " .. (type(pt) == "table" and pt.bTicket and "still to come" or pt == nil and "none" or "made")
+    .. (sl and (sl.ptReal and "" or ", taken away") or ", not known here") .. "; open " .. tostring(tUndoPrev.IsPreviewingChangeList()) .. ", set aside " .. tostring(bSusp) .. ", action " .. tostring(MPZ.Coop.bBusy)
+    .. ", frozen " .. tostring(MPZ.bFrozen) .. ", hold " .. tostring(K.bHold) .. ", state " .. tostring(K.sState) .. ", handoff " .. tostring(K.sHandoff) .. ", let go " .. tostring(MPZ.bLetGo))
+end
 for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons", "IsOnlyTooExpensiveReason" }) do
   if tUndoPrev[k] then rawset(undo, k, function(pt, ...)
     if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Handing and MPZ.Link.Handing() then return false end
     if k ~= "GetCommitFailReasons" and not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() then return nil end
     local sl = not bRemote and tAlias[pt]
     if not sl and not bRemote and pt ~= nil and not (type(pt) == "table" and pt.bTicket) and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
+    if k == "GetCommitFailReasons" and not bRemote then
+      local tR = nil
+      if not sl then tR = tUndoPrev[k](pt, ...) elseif sl.ptReal and not sl.bRedo then tR = tUndoPrev[k](sl.ptReal, ...) end
+      HD.sayRefused(tR, sl, pt)
+    end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
     if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"

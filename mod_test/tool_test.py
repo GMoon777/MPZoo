@@ -33,7 +33,7 @@ local RAW = {
 }
 undo = {} for k, f in pairs(RAW) do undo[k] = f end
 undo.CanCommitPreviewApprox = undo.CanCommitPreview undo.GetCommitFailReasons = function() return {} end undo.IsOnlyTooExpensiveReason = function() return false end
-api = { undo = undo, world = { GetActive = function() return 1 end, GetScript = function() return "zoo" end, GetWorldAPIs = function() return { ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end } }
+api = {  time = { GetTotalTimeUnscaled = function() return (MPZ and MPZ.nTicks or 0) / 30 end, GetTotalTime = function() return 0 end },undo = undo, world = { GetActive = function() return 1 end, GetScript = function() return "zoo" end, GetWorldAPIs = function() return { ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end } }
 -- the player's tool: one at a time, as the game's
 local T, TOOL
 local function Y() coroutine.yield() end

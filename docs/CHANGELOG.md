@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8-gm14 - a tool that can place nothing any more gets out of it (fork)
+
+- **A guest could place nothing after a load that took more than a minute** (26/12/2026; the piece could not be seen, the game said "blocked"). The
+  cause is not known yet. Three ways into it are closed: the emergency that lets a hanging load go ends as soon as the new zoo is there, a preview left
+  open by nobody is taken away after five seconds, a preview the mod had set aside and forgotten is made again. If nothing helps, the player is told.
+- The log says why the game refuses what a player places, and what the mod holds at that moment.
+- The log names each animal that is listed in, or stands in, another habitat than its own.
+
 ## 0.5.8-gm13 - guests can send animals again, the version is shown (fork)
 
 From the first minutes of gm12 in the real game. Replaces gm12.

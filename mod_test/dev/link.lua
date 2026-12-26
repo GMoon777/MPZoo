@@ -1213,6 +1213,9 @@ end
 M.nLetGo = 40
 M.WatchLoad = function(t, bStable)
   local bLoad = (M.sState == "loading" or M.sState == "hostloading") and not bStable
+  -- (the new zoo is there: a tool taken in hand in its first seconds must get true answers)
+  local okW, sW = pcall(function() return tostring(api.world.GetScript(api.world.GetActive())) end)
+  if MPZ.bLetGo and okW and M.sLetGoIn and sW ~= M.sLetGoIn and not (api.game.IsInWorldSwitch and api.game.IsInWorldSwitch()) then MPZ.bLetGo = nil L("the load that did not end goes on") end
   if not bLoad then
     if MPZ.bLetGo and (bStable or not M.sRole) then MPZ.bLetGo = nil L("the load that did not end is over") end
     M.tLoadSaid = nil
@@ -1221,7 +1224,7 @@ M.WatchLoad = function(t, bStable)
     local function ask(f) local ok, r = pcall(f) return tostring(ok and r) end
     L(string.format("the load lasts: %.0f s, asked for %s, changing zoo %s, tool let go %s", t - M.tLoadStart, ask(function() return lsm():HasPendingParkLoad() end),
       ask(api.game.IsInWorldSwitch), tostring(MPZ.bLetGo)))
-    MPZ.bLetGo = true
+    if not okW or not M.sLetGoIn or sW == M.sLetGoIn or not MPZ.bWasLetGo then MPZ.bLetGo, MPZ.bWasLetGo, M.sLetGoIn = true, true, okW and sW or nil end
   end
   -- the host: a guest that does not come back from its load is named, to everybody
   if M.sRole == "host" and M.tWait and M.tWaitStart and M.sState == "waiting for guest" and t - M.tWaitStart > 100 and M.tWaitSaid ~= M.tWaitStart then
@@ -1422,6 +1425,7 @@ M.Tick = function()
             nGone .. " of your animals are not in the host's zoo: look for them in the hub's Animal Storage.", true) end
         end
       end
+      pcall(function() L(string.format("after the load: preview open %s, undo busy %s, a tool was let go %s", tostring(api.undo.IsPreviewingChangeList()), tostring(api.undo.IsBusy()), tostring(MPZ.bWasLetGo))) MPZ.bWasLetGo = nil end)
       startSession()
       -- the host's actions made after its save are handed to the session, in order
       if MPZ.Coop and MPZ.Coop.tInject then for _, s in global.ipairs(M.tBuf) do MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = s end end
