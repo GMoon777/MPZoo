@@ -144,15 +144,16 @@ __declspec(dllexport) int mpzg_word(void* L) {
     if (i >= 0 && (size_t)(i * 8) < n) { size_t k = n - (size_t)i * 8; if (k > 8) k = 8; memcpy(&v, g_txt + i * 8, k); }
     return ret_int(L, v);
 }
-// mpzg_put(i, genes, age, tail, age now): what the last search found for its animal number i (from 0) gets these 72 genes and this age in seconds (below 0: left as it
+// mpzg_put(i, genes, age, tail, age now, look): what the last search found for its animal number i (from 0) gets these 72 genes and this age in seconds (below 0: left as it
 // is); tail: the last 12 values of the living animal, 24 hexadecimal digits, or ""; age now: what
-// the game says it is, in seconds. -> 100 * records + animals written, 0 when it is not the same animal any more.
+// the game says it is, in seconds; look: pattern and colour shown now, 16 hexadecimal digits, for the record, which keeps the first ones, or "". -> 100 * records + animals written, 0 when it is not the same animal any more.
 __declspec(dllexport) int mpzg_put(void* L) {
-    size_t n = 0, nt = 0; const char *s = str(arg(L, 2), &n), *t = str(arg(L, 4), &nt); long long j = num(arg(L, 1), -1), age = num(arg(L, 3), -1), cur = num(arg(L, 5), -1); int inA[HITS], inB[HITS]; unsigned char g[GENES], tail[12], x[AGE + 32]; int i, a = 0, b = 0;
+    size_t n = 0, nt = 0, nk = 0; const char *s = str(arg(L, 2), &n), *t = str(arg(L, 4), &nt), *k = str(arg(L, 6), &nk); unsigned look2[2] = { 0, 0 }; long long j = num(arg(L, 1), -1), age = num(arg(L, 3), -1), cur = num(arg(L, 5), -1); int inA[HITS], inB[HITS]; unsigned char g[GENES], tail[12], x[AGE + 32]; int i, a = 0, b = 0;
     job* J;
     if (InterlockedCompareExchange(&g_state, 0, 0) != 2 || j < 0 || j >= g_n || !s || n != GENES || !genes(s, g)) return ret_int(L, 0);
     J = &g_job[j];
     if (t && nt == 24) for (i = 0; i < 12; i++) { int p = hexval(t[2 * i]), q = hexval(t[2 * i + 1]); if (p < 0 || q < 0) return ret_int(L, 0); tail[i] = (unsigned char)(p << 4 | q); }
+    if (k && nk == 16) for (i = 0; i < 16; i++) { int p = hexval(k[i]); if (p < 0) return ret_int(L, 0); look2[i / 8] = look2[i / 8] << 4 | (unsigned)p; }
     if (!J->nA || !J->nB) return ret_int(L, 0);
     for (i = 0; i < J->nA; i++) {
         inA[i] = peek(J->a[i] - 12, x, 12 + AGE + 4) && *(unsigned*)x == J->pat && *(unsigned*)(x + 4) == J->col && same(x + 12, J->g);
@@ -166,7 +167,7 @@ __declspec(dllexport) int mpzg_put(void* L) {
     }
     if (!a || !b) return ret_int(L, 0);   // (both or none: with one of them changed the other would never be found again)
     a = b = 0;
-    for (i = 0; i < J->nA; i++) if (inA[i] && poke(J->a[i], g, GENES)) { float f = (float)age; if (age >= 0) poke(J->a[i] + AGE, &f, 4); a++; }
+    for (i = 0; i < J->nA; i++) if (inA[i] && poke(J->a[i], g, GENES)) { float f = (float)age; if (age >= 0) poke(J->a[i] + AGE, &f, 4); if (k && nk == 16) poke(J->a[i] - 12, look2, 8); a++; }
     for (i = 0; i < J->nB; i++) if (inB[i] && poke(J->b[i], g, GENES - 12)) {
         float f = (float)age;
         if (t && nt == 24) poke(J->b[i] + GENES - 12, tail, 12);

@@ -39,8 +39,9 @@ int main(int c, char** v) {
     char ng[73]; for (k = 0; k < 72; k++) ng[k] = (char)('3' - g[k]); ng[72] = 0;
     begin(); pint(0); pstr(ng); pint(7200); pstr("0102030405060708090a0b0c"); pint(500); check("no animal of that age there: nothing is written, the record neither", call(put) == 0 && A[0] == g[0]);
     check("the last twelve are the living one's", strstr(out, "28292a2b2c2d") != NULL);
-    begin(); pint(0); pstr(ng); pint(7200); pstr("0102030405060708090a0b0c"); pint(13621); check("written in the records and the living animal, not in its old copy", call(put) == 201 && S[0] == g[0]);
-    check("genes, age and the last twelve", A[0] == 3 - g[0] && A[71] == 3 - g[71] && *(float*)(A + 204) == 7200 && B[59] == 3 - g[59] && B[60] == 1 && B[71] == 12 && *(unsigned*)(B + 122) == id && *(float*)(B + 174) == 7200 && *(float*)(A - 12) == pat);
+    begin(); pint(0); pstr(ng); pint(7200); pstr("0102030405060708090a0b0c"); pint(13621); pstr("3e8000003f400000"); check("written in the records and the living animal, not in its old copy", call(put) == 201 && S[0] == g[0]);
+    check("genes, age and the last twelve", A[0] == 3 - g[0] && A[71] == 3 - g[71] && *(float*)(A + 204) == 7200 && B[59] == 3 - g[59] && B[60] == 1 && B[71] == 12 && *(unsigned*)(B + 122) == id && *(float*)(B + 174) == 7200);
+    check("the look shown now is in the records too", *(float*)(A - 12) == 0.25f && *(float*)(A - 8) == 0.75f && *(float*)(O - 12) == 0.25f);
     check("the animal of another colour is left alone", X[0] == g[0] && *(float*)(X + 204) == 100);
     begin(); pint(0); pstr(ng); pint(7200); pstr(""); pint(7200); check("not that animal any more: nothing is written", call(put) == 0);
     printf("%d / %d\n", ok, all); return ok != all;

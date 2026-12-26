@@ -296,6 +296,8 @@ local function make(s)
   end
   if not bHere then L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") never came") return nil end
   local gHere = tostring(A:EntityIDToAnimalGUID(e))
+  -- (the game keeps the look it rolled in its record of the animal: gene.lua finds it by that one)
+  pcall(function() MPZ.tFirstLook = MPZ.tFirstLook or {} MPZ.tFirstLook[gHere] = { A:GetAppearancePatternValue(e), A:GetAppearanceColourValue(e) } end)
   return e, gHere, function()
     local fName = MPZ.SetSync.tPrev and MPZ.SetSync.tPrev["animals:SetName"] or A.SetName
     if sName ~= "" then pcall(fName, A, e, sName) end

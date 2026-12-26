@@ -14,9 +14,9 @@ def game(k, lib=True):
       package.loadlib = function(p, f) if not LIB then return nil, "not found" end return ({
         mpzg_find = function(s) if BUSY > 0 then return 0 end job, FINDS, BUSY = {}, FINDS + 1, 3 for id, p, c, q in s:gmatch("(%x+),(%x+),(%x+),(%d+);") do job[#job + 1] = { id = tonumber(id, 16), p = p, c = c } end return 1 end,
         mpzg_state = function() if BUSY > 0 then BUSY = BUSY - 1 end return BUSY > 0 and 1 or 2 end,
-        mpzg_text = function() out = "" for _, j in ipairs(job) do local a = ZOO[j.id] if a and not a.HIDDEN then out = out .. string.format("%08x,1,1,%s,%.1f,%s;", j.id, a.genes, a.age, ("00"):rep(60) .. a.tail) else out = out .. string.format("%08x,0,0,,-1.0,;", j.id) end end out = out .. "3350,900" return #out end,
+        mpzg_text = function() out = "" for _, j in ipairs(job) do local a = ZOO[j.id] if a and not a.HIDDEN and j.c == string.format("%08x", (string.unpack("<I4", string.pack("<f", a.rec or a.col)))) then out = out .. string.format("%08x,1,1,%s,%.1f,%s;", j.id, a.genes, a.age, ("00"):rep(60) .. a.tail) else out = out .. string.format("%08x,0,0,,-1.0,;", j.id) end end out = out .. "3350,900" return #out end,
         mpzg_word = function(i) local s = out:sub(i * 8 + 1, i * 8 + 8) return (string.unpack("<i8", s .. ("\0"):rep(8 - #s))) end,
-        mpzg_put = function(i, q, age, tail) local a = ZOO[job[i + 1].id] if not a then return 0 end a.genes, a.age, a.tail = q, age, tail WRITES[#WRITES + 1] = a.g return 101 end })[f] end
+        mpzg_put = function(i, q, age, tail, _, look) local a = ZOO[job[i + 1].id] if not a then return 0 end a.genes, a.age, a.tail, a.rec = q, age, tail, (string.unpack("<f", string.pack("<I4", tonumber(look:sub(9), 16)))) WRITES[#WRITES + 1] = a.g return 101 end })[f] end
       local function list(s) local t = {} for i = 1, 12 do t[i] = ("ABCD"):sub(tonumber(s:sub(i, i)) + 1, tonumber(s:sub(i, i)) + 1) end return t end
       local A = { EntityIDToAnimalGUID = function(_, e) return ZOO[e] and ZOO[e].g end, IsAlive = function() return true end, GetAge = function(_, e) return ZOO[e].age / 3600 end,
         GetAppearancePatternValue = function(_, e) return ZOO[e].pat end, GetAppearanceColourValue = function(_, e) return ZOO[e].col end,
@@ -45,10 +45,13 @@ for k in (0, 1, 2): game(k)
 # the host's meerkat (genes 2), its lookalikes at both guests (genes 0); an animal nobody made a lookalike of
 G[0].execute('animal(11, "meer", "2", 13600, 0.1) animal(12, "fox", "1", 5000, 0.3)')
 for k in (1, 2): G[k].execute('animal(%d, "loc%d", "0", 10800, 0.1) animal(9, "fox", "1", 5000, 0.3) MPZ.tTwin.loc%d = "meer"' % (20 + k, k, k))
+# (the record of a lookalike keeps the colour the game rolled)
+for k in (1, 2): G[k].execute('ZOO[%d].rec = 0.9 MPZ.tFirstLook = { loc%d = { 0.25, 0.9 } }' % (20 + k, k))
 start(); frames(150)
 check('the guests\' lookalikes get the genes, the age and the last twelve of the original', z(1, 21) == z(2, 22) == '22 13600', (z(1, 21), z(2, 22), list(G[1].globals().LOG.values())))
 check('... each written once, nothing else touched', list(G[1].globals().WRITES.values()) == ['loc1'] and G[0].eval('#WRITES') == 0 and z(1, 9) == '11 5000')
 f = [G[k].globals().FINDS for k in G]; frames(600); check('... and no search after that', [G[k].globals().FINDS for k in G] == f, f)
+check('... the record has the colour shown now, so that it is found again', abs(G[1].eval('ZOO[21].rec') - 0.1) < 1e-6 and G[1].eval('MPZ.tFirstLook.loc1 == nil'))
 # guest 1 brought an animal of its own: a lookalike at the host, then one at guest 2, made before the host has the right genes
 G[1].execute('animal(30, "mine", "3", 7200, 0.7) MPZ.tTwin.mine = "hlook" MPZ.tReal.mine = true'); G[0].execute('animal(31, "hlook", "0", 10800, 0.7) MPZ.Gene.Expect("hlook")')
 G[2].execute('animal(32, "loc9", "0", 10800, 0.7) MPZ.tTwin.loc9 = "hlook"'); G[1].execute('MPZ.Gene.Share("hlook")'); frames(500)
