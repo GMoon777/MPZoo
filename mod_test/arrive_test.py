@@ -4,7 +4,7 @@ The small game and network are those of sync_test.py; it says nothing about how 
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf8').read()
-src = src.replace('MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.bLoadForAnimals = true MPZ.Lobby = { tPeers')
+src = src.replace('MPZ.bAutoLoad = true MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.bLoadForAnimals = true MPZ.bAutoLoad = true MPZ.Lobby = { tPeers')
 src = src[:src.index("game(0); G[0].execute('PARK")]
 # animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game
 src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} if MPZ.Link and MPZ.Link.InHub() then return r end for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }

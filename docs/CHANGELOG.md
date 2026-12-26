@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.8-gm22 - no load during play that the player did not ask for (fork)
+
+- **A difference between two zoos no longer loads the zoo of a guest by itself.** The guest is told, and clicks Resynchronise when it suits them. Such a
+  load could end on the desktop (six times in an evening for one guest, 26/12/2026). The price: until then that small difference stays. The zoo still
+  comes by itself when a player joins or comes back, when a guest brings animals, and when a guest wants to send animals but lacks some of the host's.
+- The host's log says why a guest asks for the zoo.
+- An employee hired by another player is put down as the game's own tool does it, not made, moved and set to work in one frame.
+
 ## 0.5.8-gm21 - a new animal no longer makes anybody load the zoo (fork)
 
 - **When the host gets animals, the other players are told instead of loading the zoo.** They see the animals once they click Resynchronise, when it

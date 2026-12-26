@@ -116,10 +116,10 @@ local function ask(sWhy)
   M.bGaveUp = false
   t[#t + 1] = now
   M.nAsked = M.nAsked + 1
-  L("the zoos differ (" .. sWhy .. "), asking the host for its zoo")
+  L("the zoos differ (" .. sWhy .. ")")
   -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
   local K = MPZ.Link
-  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync() end
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Auto(sWhy) end
 end
 -- New animals of the host's are no reason to stop a player's game for forty seconds, and one load in four of a guest ended on the desktop
 -- (26/12/2026): the player is told, and loads when it suits them. Everything else goes on being shared meanwhile.

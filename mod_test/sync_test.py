@@ -68,7 +68,7 @@ MPZ.N = { listen = nop, connect = function() return 0 end, close = nop, fsize = 
   send_to = function(k, s) SENT[#SENT + 1] = { k, s } return #s end,
   send = function(s) SENT[#SENT + 1] = { 0, s } return #s end,
   file_send = function(_, nMask) FILEMASK = nMask or 2 FILELEFT = 30 return 1000 end, file_progress = function() return FILELEFT or 0 end }
-MPZ.Lobby = { tPeers = {}, SAID = {}, Announce = function(_, s) MPZ.Lobby.SAID[#MPZ.Lobby.SAID + 1] = s end, Name = function() return "p" .. nOff end }
+MPZ.bAutoLoad = true MPZ.Lobby = { tPeers = {}, SAID = {}, Announce = function(_, s) MPZ.Lobby.SAID[#MPZ.Lobby.SAID + 1] = s end, Name = function() return "p" .. nOff end }
 dofile = function(s)
   if s:find("session.lua") then
     STARTS = (STARTS or 0) + 1
@@ -225,6 +225,13 @@ while host('api.time.GetTotalTimeUnscaled()') - T0 < 50: frames(1)
 c = loads()
 while host('api.time.GetTotalTimeUnscaled()') - T0 < 110: frames(1)
 check('a zoo to share while a guest has just loaded: a minute later, not at once', c == b and loads() == [b[0] + 1, b[1] + 1], (a, b, c, loads()))
+# since gm22: a difference is told, once, and loaded when the player wants to
+a = loads()
+for k in G: G[k].execute('MPZ.bAutoLoad = nil MPZ.Lobby.SAID = {}')
+G[0].execute('MPZ.Link.Differs(1, "a test") MPZ.Link.Differs(1, "a test") MPZ.Link.ShareZoo("a test", 20)'); G[2].execute('MPZ.Link.Differs(1, "a test")'); frames(4000)
+told = [sum('Resynchronise' in x for x in G[k].eval('MPZ.Lobby.SAID').values()) for k in sorted(G)]
+check('a difference: the guests are told, nobody loads', loads() == a and told == [0, 1, 1] and state() == [IDLE] * 3, (a, loads(), told))
+G[1].execute('MPZ.Link.Resync()'); frames(1200); check('... the one who clicks loads, alone', loads() == [a[0] + 1, a[1]] and state() == [IDLE] * 3, (a, loads()))
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

@@ -387,6 +387,10 @@ end
 M.Differs = function(k, sWhy)
   if M.sRole == "host" then
     if not M.tPeers[k] or M.Loading(k) or M.tNeed[k] then return end
+    if not MPZ.bAutoLoad then
+      L("guest " .. k .. " is told that its zoo differs: " .. tostring(sWhy))
+      sendTo(k, "RESYNC|OFFER|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 120)) return
+    end
     -- a difference that comes back whatever is loaded: no more than 5 loads in half an hour for it
     local t = {}
     for _, x in global.ipairs(M.tDiffer[k] or {}) do if now() - x < 1800 then t[#t + 1] = x end end
@@ -395,6 +399,7 @@ M.Differs = function(k, sWhy)
     t[#t + 1] = now()
     L("guest " .. k .. " gets the zoo again: " .. tostring(sWhy))
     M.Need(k, global.math.max(20, (M.tNeedLast[k] or -999) + 120 - now()))
+  elseif M.sRole == "guest" and not MPZ.bAutoLoad then if M.sState == "idle" then M.Offer(sWhy) end
   elseif M.sRole == "guest" and not M.tAskAt and M.sState == "idle" then
     local t = {}
     for _, x in global.ipairs(M.tAsked) do if now() - x < 1800 then t[#t + 1] = x end end
@@ -522,8 +527,21 @@ end
 M.HostSyncSoon = function() if M.sRole == "host" then M.bWantSync = true end end
 M.Resync = function()
   if M.sRole == "host" then M.bWantSync = true return "queued"
-  elseif M.sRole == "guest" then return "asked " .. tostring(send("RESYNC|ASK")) end
+  elseif M.sRole == "guest" then return "asked " .. tostring(send("RESYNC|ASK|the player clicked")) end
   return "no link"
+end
+-- A difference between two zoos is no reason to take a player out of the game for forty seconds, and a load during play could end on the
+-- desktop (six times in an evening for one guest, 26/12/2026): that player is told, and loads when it suits them. MPZ.bAutoLoad = true: at once, as before.
+M.Offer = function(sWhy)
+  L("this zoo is not quite the host's any more, told and not loaded: " .. tostring(sWhy))
+  if M.tOffered and now() - M.tOffered < 600 then return end
+  M.tOffered = now()
+  if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Votre zoo n'est plus tout à fait celui de l'hôte. Pour le remettre à jour, cliquez sur Resynchroniser dans le panneau MPZoo quand cela vous arrange (un chargement).",
+    "Your zoo is no longer quite the same as the host's. To bring it up to date, click Resynchronise in the MPZoo panel when it suits you (one load).", true) end
+end
+M.Auto = function(sWhy)   -- the guest's comparisons (driftsync.lua)
+  if not MPZ.bAutoLoad then M.Offer(sWhy) return end
+  send("RESYNC|ASK|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 120))
 end
 
 ---------------------------------------------------------------- full synchronisation, guest side
@@ -664,7 +682,9 @@ local function onFrame(s, k)
       M.tHaltAt = a[4] == "halt" and now() or nil   -- (the host waits for this answer before it saves its zoo: all this player did before it is in it)
       if M.tHaltAt then send("RESYNC|STOPPED") end
     elseif a[2] == "STOPPED" and M.sRole == "host" then if M.tHalt and M.tHalt.k[k] then M.tHalt.k[k] = false end
+    elseif a[2] == "OFFER" and M.sRole == "guest" then if M.sState == "idle" then M.Offer(a[3]) end
     elseif a[2] == "ASK" and M.sRole == "host" then
+      L("guest " .. k .. " asks for the zoo: " .. tostring(a[3] or "no reason given"))
       if p then p.bBusy = nil end
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
       if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k) end
@@ -1099,6 +1119,11 @@ M.ShareZoo = function(sWhy, nDelay)
     end
     return
   end
+  if M.sRole == "host" and not MPZ.bAutoLoad then
+    L("the guests are told that this zoo changed: " .. tostring(sWhy))
+    send("RESYNC|OFFER|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 120))
+    return
+  end
   L("this zoo will be shared: " .. tostring(sWhy))
   if nDelay and not M.tShareAt and MPZ.Lobby and MPZ.Lobby.Announce then
     pcall(MPZ.Lobby.Announce, "Cette construction sera partagée avec les autres joueurs quand vous aurez terminé (chargement d'environ 25 s pour tous).",
@@ -1232,7 +1257,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.sLastError = nil
   M.tPeers, M.tWait, M.tRefused = {}, nil, {}
   M.tNeed, M.tFails, M.tNeedLast, M.tTargets, M.tLater, M.bPartial, M.tAskAt, M.tLastAsk = {}, {}, {}, nil, {}, false, nil, nil
-  M.tDiffer, M.tAsked, M.bQuiet, M.tLoadAt = {}, {}, false, nil
+  M.tDiffer, M.tAsked, M.bQuiet, M.tLoadAt, M.tOffered = {}, {}, false, nil, nil
   M.tHalt, M.tHaltAt = nil, nil
   M.bStale = nil
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
@@ -1399,7 +1424,7 @@ M.Tick = function()
   if M.bBackFromHub and bStable then
     M.BackFromHub()
     M.nLack = nil
-    if M.bWantZoo then M.bWantZoo = nil if M.sRole == "guest" and M.bUp and not M.tArrivalWait then M.bWantTold = true send("RESYNC|ASK") end end
+    if M.bWantZoo then M.bWantZoo = nil if M.sRole == "guest" and M.bUp and not M.tArrivalWait then M.bWantTold = true send("RESYNC|ASK|animals to send, and some of the host's are missing") end end
   end
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
   if M.sRole == "guest" and bStable and not M.bInHub and MPZ.bSession and MPZ.nTicks % 120 == 0 then M.sAnimals = askText() end   -- (told on the way into the hub, where it can no longer be read)
@@ -1503,6 +1528,7 @@ M.Tick = function()
       M.bHold = false
       M.sState = "idle"
       M.nSyncs = M.nSyncs + 1
+      M.tOffered = nil
       send("RESYNC|DONE")
     elseif t - M.tLoadStart > 300 then L("load timeout") M.sState = "idle" M.bHold = false send("RESYNC|FAILED|guest load timeout") end
   elseif bStable and not MPZ.bSession and M.sState == "idle" and not M.bHold then

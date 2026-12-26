@@ -214,8 +214,12 @@ A.HIRE = function(a)
     if nFrames > 900 then pcall(api.entity.DestroyEntity, e) return "ERROR|STAFF|HIRE|" .. sKey .. "|never created" end
     coroutine.yield()
   end
+  -- (in the game's tool this preview is carried about for a while before it is put down: never made, moved and set to work in one frame)
+  for _ = 1, 20 do coroutine.yield() end
+  local okT, errT = apply(function() T:SetPosition(e, v) end)
+  if not okT then pcall(api.entity.DestroyEntity, e) return "ERROR|STAFF|HIRE|" .. sKey .. "|" .. tostring(errT) end
+  for _ = 1, 5 do coroutine.yield() end
   local ok, err = apply(function()
-    T:SetPosition(e, v)
     M.tPrev["staff:SetStaffMemberSuspended"](S, e, false)
     S:IncreasePriorityOfNearestApplicableJobInRange(e)
   end)

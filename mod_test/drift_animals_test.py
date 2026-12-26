@@ -20,7 +20,7 @@ package.preload["Vector3"] = function() return V end
 local real = require require = function(s) if s == "Vector3" then return real(s) end return any() end
 api = any() api.world = { GetWorldAPIs = function() return W end } api.time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end }
 api.task = { Spawn = function() return 1 end, YieldFrame = function() return true end }
-MPZ = { tTasks = {}, log = function() end, sCoopPeer = "host", Coop = { H = {}, HD = {}, N = { send = function(s) end }, tInject = {} }, Link = { sRole = "guest", tNew = {}, ShareZoo = function() SHARED = SHARED + 1 end, Resync = function() end } }
+MPZ = { tTasks = {}, log = function() end, sCoopPeer = "host", Coop = { H = {}, HD = {}, N = { send = function(s) end }, tInject = {} }, Link = { sRole = "guest", tNew = {}, ShareZoo = function() SHARED = SHARED + 1 end, Resync = function() end, Auto = function() MPZ.Link.Resync() end } }
 local function run(f) local h = assert(io.open(DEV .. f, "rb")) local s = h:read("a") h:close() return assert(load(s, f))() end
 run("driftsync.lua") run("anim.lua")
 function list(...) MPZ.Coop.H.DRIFTA({ "DRIFTA", table.concat({ ... }, ","), "" }) end
