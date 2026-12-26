@@ -4,12 +4,16 @@ The small game and network are those of sync_test.py; it says nothing about how 
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf8').read()
+src = src.replace('MPZ.Lobby = { tPeers', 'MPZ.SetSync = { Key = function(e) return "at" .. e end, Find = function(s) return tonumber(s:sub(3)) end } MPZ.Lobby = { tPeers')
 src = src[:src.index("game(0); G[0].execute('PARK")]
 # animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game
 src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }
 W.animals = { IsAlive = function() return true end, EntityIDToAnimalGUID = function(_, e) return e end, IsAnimalBoxed = function(_, e) return PARK.animals[e] == "box" end,
+  AnimalGUIDToEntityID = function(_, g) return PARK.animals[g] and g or nil end, GetAssignedHabitatEntityID = function(_, e) return HOME[e] or 1 end,
+  CanTransportToEntity = function() return true, 8 end, ClaimBoxing = nop, AttemptRequestToTransportAnimalToTarget = function(_, e, h) HOME[e] = h MOVED = (MOVED or "") .. e .. ">" .. h .. ";" return true end,
   GetAnimalTransportData = function(_, e) return { bHasTransportJob = PARK.animals[e] == "box" } end }
 W.habitat = { GetHabitats = function() return { 1 } end, GetAnimalsInHabitat = function() return W.animalsDataHelpers.GetAllAnimalEntities() end }
+HOME = {}
 W.facilities = { GetAllExhibitEntityIDs = function() return {} end }
 W.ModeHelperComponent.GetCurrentMode = function() return PLACING and { tSelectedAnimals = PLACING } or {} end
 W.money = { c = 1000, GetCash = function(m) return m.c end, SetCash = function(m, v) m.c = v end, GetConservationCredits = function() return 0 end, SetConservationCredits = nop }
@@ -67,9 +71,10 @@ G[0].execute('MPZ.Link.Resync()'); frames(900)
 hub(2); send(2, 'a3'); arrive(2, 'owl1'); back(2); frames(100); home(2, 'owl1'); LOSE.append('hare1'); n = host('LOADS'); frames(4000)
 check('animals lost in the load: the host\'s own zoo is put back', host('LOADS') == n + 2 and 'before' in host('LOADFILE') and all('hare1' in z and 'baby' in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), host('LOADS') - n, state()))
 # the host moves an animal of its own while a guest shares
-G[0].execute('PARK.animals.hare2 = "box"'); hub(1); send(1, 'a4'); arrive(1, 'emu1'); back(1); frames(100); home(1, 'emu1'); n = host('LOADS'); frames(1500)
+G[0].execute('PARK.animals.hare2 = "box"'); hub(1); send(1, 'a4'); arrive(1, 'emu1'); G[1].execute('HOME.emu1 = 2'); back(1); frames(100); home(1, 'emu1'); n = host('LOADS'); frames(1500)
 check('an animal of the host\'s in a crate: the guest waits', host('LOADS') == n and 'emu1' in zoo(1), (zoos(), host('LOADS') - n))
 G[0].execute('PARK.animals.hare2 = "home"'); frames(2500); check('... then it is shared', all('emu1' in z and 'hare2' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
+check('an animal that comes out in another habitat is sent to its own, that one alone', host('MOVED') == 'emu1>2;', host('MOVED'))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

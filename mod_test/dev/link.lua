@@ -27,7 +27,7 @@ local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
 local function L(s) MPZ.log("LINK " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
-local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
 -- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
 -- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
@@ -794,6 +794,41 @@ M.HandoffAbort = function(sWhy)
   if k and M.tPeers[k] then sendTo(k, "HANDOFF|ABORT|" .. tostring(sWhy):gsub("[|%c]", " ")) end
   announce("Les animaux ramenés du hub n'ont pas pu être partagés : la partie reprend.", "The animals brought from the hub could not be shared: the game goes on.")
 end
+-- The habitat each animal belongs to, by the key every game gives it ("guid=key;..."): told with a zoo that is handed over, so that an
+-- animal found in another habitat after the load is sent to its own.
+local function homes()
+  local ok, s = pcall(function()
+    local W, r = api.world.GetWorldAPIs(), {}
+    for g in global.pairs(aliveGuids() or {}) do
+      local e = W.animals:AnimalGUIDToEntityID(g)
+      local h = e and W.animals:GetAssignedHabitatEntityID(e)
+      local sKey = h and MPZ.SetSync and MPZ.SetSync.Key and MPZ.SetSync.Key(h)
+      if sKey then r[#r + 1] = g .. "=" .. sKey end
+    end
+    return table.concat(r, ";")
+  end)
+  return ok and s or ""
+end
+M.Homes = homes
+local function homesRight(sWanted)
+  local tNow = {}
+  for g, sKey in homes():gmatch("([^=;]+)=([^;]+)") do tNow[g] = sKey end
+  for g, sKey in (sWanted or ""):gmatch("([^=;]+)=([^;]+)") do
+    if tNow[g] and tNow[g] ~= sKey then
+      local ok, r = pcall(function()
+        local A = api.world.GetWorldAPIs().animals
+        local e, h = A:AnimalGUIDToEntityID(g), MPZ.SetSync.Find(sKey)
+        if not e or not h then return "habitat not found" end
+        local bCan, nType = A:CanTransportToEntity(false, h)
+        if not bCan then return "cannot be moved there" end
+        A:ClaimBoxing(e)
+        return A:AttemptRequestToTransportAnimalToTarget(e, h, nType)   -- (sent to the others too, as any move)
+      end)
+      L("animal " .. g .. " is in habitat " .. tNow[g] .. " after the load, it was in " .. sKey .. ": moved -> " .. tostring(ok) .. " " .. tostring(r))
+    end
+  end
+end
+M.HomesRight = homesRight
 local function handoffSend()
   M.sHandoff = "sending"
   MPZ.bNoSimApply = true   -- the host's money must not come over this player's purchases before the save
@@ -803,6 +838,9 @@ local function handoffSend()
     if (M.nHubSpentCc or 0) ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + M.nHubSpentCc) end
   end)
   M.nHubSpent, M.nHubSpentCc = nil, nil
+  local sHomes = homes()
+  L("habitats of the animals handed over: " .. sHomes:sub(1, 1500))
+  send("HANDOFF|HOMES|" .. sHomes, "HANDOFF|HOMES")
   -- (the weather of the host is imposed on this game: not kept in the zoo it sends, or it would stay for ever)
   pcall(function()
     local h = api.world.GetScript(api.world.GetActive()):GetHUD()
@@ -882,6 +920,7 @@ M.OnHandoff = function(a, k)
       M.PauseForSync()
       M.tKeep = nil
       M.coH = coroutine.create(handoffAccept)
+    elseif c == "HOMES" and M.nHandoffFrom == k and M.tKeep then M.tKeep.sHomes = a[3]
     elseif c == "FAILED" and M.nHandoffFrom == k then M.HandoffAbort("the guest: " .. tostring(a[3]))
     end
   else
@@ -1031,6 +1070,7 @@ local function hostLoad()
 end
 -- peers that arrived or left (the library's events)
 local function peerLost(k)
+  if M.sRole == "guest" and M.tAhead then M.tAhead = {} end   -- (read from the connection that is gone)
   M.tRefused[k] = nil
   M.tNeed[k], M.tFails[k], M.tNeedLast[k], M.tDiffer[k] = nil, nil, nil, nil
   if M.tLater then local t = {} for _, e in global.ipairs(M.tLater) do if e.k ~= k then t[#t + 1] = e end end M.tLater = t end
@@ -1092,6 +1132,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
+  M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -1246,6 +1287,7 @@ M.Tick = function()
     M.tShareAt, M.tLastShare = nil, t
     if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end
   end
+  if M.tHomes and t >= M.tHomes.t and bStable and MPZ.bSession and M.sState == "idle" and not M.co then local s = M.tHomes.s M.tHomes = nil homesRight(s) end
   if M.bHandoffPending and t >= (M.tWayAt or 0) and onTheirWay() > 0 and t - (M.tWayFrom or t) < 1800 then
     M.tWayAt, M.tWayFrom = t + 5, M.tWayFrom or t
     if t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
@@ -1288,6 +1330,7 @@ M.Tick = function()
         M.bWantSync = true M.nSyncs = M.nSyncs + 1
         return
       end
+      if K and K.sHomes then M.tHomes = { s = K.sHomes, t = t + 5 } end   -- (looked at once the session that follows has started)
       M.nRebase = src   -- told by the synchronisation that follows, once this session is started for good
       -- that zoo ran with births, deaths and diseases switched off (driftsync.lua): this game's options are applied again
       pcall(function() api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager"):ApplyScenarioSettings(false, true) end)
@@ -1312,6 +1355,17 @@ M.Tick = function()
         M.tBuf = {} M.bHold = false M.sState = "idle" M.bAsked = M.bUp
         if M.bUp then send("RESYNC|ASK") end
         return
+      end
+      -- the animals this player brought and that did not come with the host's zoo: said, never passed over in silence
+      if M.tNew then
+        local tHere, nGone = aliveGuids(), 0
+        if tHere then nGone = lacking(M.tNew, tHere) end
+        M.tNew = nil
+        if nGone > 0 then
+          L(nGone .. " animal(s) this player brought are not in the host's zoo")
+          if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, nGone .. " de vos animaux ne sont pas dans le zoo de l'hôte : cherchez-les dans le stockage des animaux du hub.",
+            nGone .. " of your animals are not in the host's zoo: look for them in the hub's Animal Storage.", true) end
+        end
       end
       startSession()
       -- the host's actions made after its save are handed to the session, in order
@@ -1355,10 +1409,11 @@ M.Tick = function()
   end
   if M.bHold or not bPumpAlive then
     for i = 1, 200 do
-      local n = N.poll()
-      M.Seen(n)
+      local e = M.tAhead and global.table.remove(M.tAhead, 1)   -- (read ahead by the session that just stopped: older than what is still to read)
+      local n = e and 0 or N.poll()
+      if not e then M.Seen(n) end
       if n < 0 then break end
-      local ok, err = pcall(onFrame, readFrame(n), N.from())
+      local ok, err = pcall(onFrame, e and e.s or readFrame(n), e and e.k or N.from())
       if not ok then L("frame error " .. tostring(err)) end
     end
   end

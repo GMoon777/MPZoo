@@ -1540,6 +1540,7 @@ local function acquire()
       if n >= 600 then L("local tool: its preview was not taken away after 600 frames, the peer action goes on") end
     end
     ::again::
+    if HD.bNewZoo then error("a new zoo comes, which holds this change", 0) end
     bBusy = tUndoPrev.IsPreviewingChangeList() or tLoc ~= nil and tLoc.ptReal ~= nil
     if bBusy then   -- (a preview nobody told this session about: learnt when its tool asks about it)
       -- a tool that never asks held everything the others did for as long as it stayed open: it is put down, then the action gives up
@@ -2151,7 +2152,7 @@ local function partGround(obj, a)
 end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
-HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, DRIFT = true, SPEED = true, TOUR = true }
+HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, DRIFT = true, SPEED = true, TOUR = true }
 local tAct = { SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local NP = setmetatable({ send = function(s)
   if tAct[s:match("^[^|]*")] then
@@ -3990,6 +3991,33 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   -- waiting at the reading before it, and no action of several frames ran since. One that waited still brings the money and
   -- the weather, and puts the simulation back to its ordinary speed until a clock read in time says more (simsync.lua).
   local bFresh = false
+  -- A guest is told that a new zoo comes while the changes of the others still wait to be made here. Each of them could wait 17 s for a
+  -- preview that never ends: the zoo was looked at three and a half minutes later, and this player went on in a zoo nobody shared any
+  -- more (a log of 26/12/2026). What comes is read while an action runs: a new zoo holds all those changes, so they are dropped, the
+  -- action that waits gives up, and the zoo is loaded at once. What the link says (chat, list of players) is kept.
+  HD.bNewZoo = nil
+  HD.lookAhead = function(co)
+    local K = MPZ.Link
+    if HD.bNewZoo and #(K.tAhead or {}) == 0 then HD.bNewZoo = nil end   -- (the connection was lost before it was looked at)
+    if not co or HD.bNewZoo or not bLink or K.sRole ~= "guest" or K.bHold or K.sState ~= "idle" then return end
+    K.tAhead = K.tAhead or {}
+    for _ = 1, 200 do
+      local n = N.poll()
+      K.Seen(n)
+      if n < 0 then return end
+      local s, k = readFrame(n), N.from()
+      if s:sub(1, 13) == "RESYNC|BEGIN|" then
+        local t, nWas = {}, #K.tAhead
+        for _, e in ipairs(K.tAhead) do if tLinkCmd[e.s:match("^[^|]*")] then t[#t + 1] = e end end
+        t[#t + 1] = { s = s, k = k }
+        K.tAhead, HD.bNewZoo = t, true
+        for i = #tInject, 1, -1 do tInject[i] = nil end
+        L("a new zoo is announced: " .. (nWas + 1 - #t) .. " change(s) that waited are dropped, they are in that zoo")
+        return   -- (what follows is the zoo itself: read once this one is looked at)
+      end
+      K.tAhead[#K.tAhead + 1] = { s = s, k = k }
+    end
+  end
   local sHeld, kHeld, coBat   -- what came behind edits that waited; those edits, while their change is being made
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
@@ -4002,6 +4030,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
     if MPZ.nTicks % 60 == 0 then lateFlush() end
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
+    HD.lookAhead(co)
     -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
     -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
     for _ = 1, 60 do
@@ -4014,9 +4043,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         else s = table.remove(tInject, 1) end
         if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
         if not s and not bHoldNow then
-          local n = N.poll()
-          if bLink then MPZ.Link.Seen(n) end
-          if n >= 0 then s = readFrame(n) k = N.from() end
+          local e, n = bLink and MPZ.Link.tAhead and table.remove(MPZ.Link.tAhead, 1), nil
+          if e then s, k, n = e.s, e.k, #e.s
+            if s:sub(1, 13) == "RESYNC|BEGIN|" then HD.tBat = nil end   -- (edits that waited: they are in the zoo that comes)
+          else
+            n = N.poll()
+            if bLink then MPZ.Link.Seen(n) end
+            if n >= 0 then s = readFrame(n) k = N.from() end
+          end
           if s and s:sub(1, 5) == "ANIM|" and not tLinkCmd.ANIM then sAnim, kAnim = s, k s = false   -- applied once nothing else waits
           elseif s and s:sub(1, 4) == "SIM|" and not bFresh and not MPZ.bSimInOrder and MPZ.SimSync then   -- (bSimInOrder: tests only, as before)
             MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1
@@ -4053,7 +4087,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         end
         if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
-          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 6) ~= "NAMES|" and s ~= "OK|NAMES" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
           local h = MPZ.Coop.H[a[1]]
@@ -4151,7 +4185,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         -- given up after 40 s (nothing legitimate takes that long), its preview is taken away, and the zoo is synchronised again.
         HD.nCoFrames = HD.nCoFrames + 1
         if MPZ.bFrozen then HD.tCo = api.time.GetTotalTimeUnscaled() end
-        local bStuck = HD.nCoFrames > 300 and api.time.GetTotalTimeUnscaled() - HD.tCo > (MPZ.nStuckAfter or 40)
+        local bStuck = HD.nCoFrames > 300 and api.time.GetTotalTimeUnscaled() - HD.tCo > (HD.bNewZoo and 5 or MPZ.nStuckAfter or 40)
         if bStuck then
           L("STUCK: " .. table.concat(coA, "|"):sub(1, 200) .. " (from " .. coFrom .. ") given up after " .. HD.nCoFrames .. " frames")
           local pt = HD.ptRemote
@@ -4180,9 +4214,12 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
           if HD.bGivingUp then
             HD.bGivingUp = nil
             -- a guest asks for the host's zoo; the host, whose zoo is everybody's, sends it to the one whose action it could not do
-            uncovered("an action this game never finished: " .. tostring(coA and coA[1]), coFrom)
+            if not HD.bNewZoo then uncovered("an action this game never finished: " .. tostring(coA and coA[1]), coFrom) end
           end
-          if res == "HOLD" then   -- (answered once the change is made)
+          if HD.bNewZoo then   -- (not answered: the host forgets what it asked of this zoo, and a refusal would have it sent once more)
+            coBat, sHeld = nil, sHeld and tLinkCmd[sHeld:match("^[^|]*")] and sHeld or nil
+            L("dropped for the new zoo: " .. tostring(res):sub(1, 120))
+          elseif res == "HOLD" then   -- (answered once the change is made)
           elseif coBat then
             local ba = coBat
             coBat = nil
@@ -4193,7 +4230,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
               if not okF then L("forward error " .. tostring(errF)) end
             end
           else
-          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
+          if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|NAMES" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" then L("reply " .. tostring(res)) end
           N.send_to(coFrom, tostring(res))
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end

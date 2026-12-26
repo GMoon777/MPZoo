@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.8-gm10 - the new zoo is loaded at once, habitats have one name (fork)
+
+From the same evening. Replaces gm9. Simulated tests only so far.
+
+- **A guest who is sent a new zoo loads it straight away.** The changes that still waited in its game were tried one by one first, each up to 17 s behind a
+  preview that never ended: the zoo was looked at three and a half minutes later, and the guest went on playing in a zoo nobody shared any more. They are in
+  the new zoo already, so they are dropped.
+- **A habitat has the same name for everybody.** Each game counted "Habitat 1", "Habitat 2"... for itself, and only names typed by a player were shared.
+  The host's names are now everybody's. The log says to which habitat, by name and by place, an animal is sent.
+- After a zoo is taken from a guest, an animal that woke up in another habitat than its own is sent to the right one.
+- A guest whose animals did not reach the host shares its zoo again, less and less often, and is told how many are missing after a load.
+- An animal whose body is not made yet is not steered by the mod (one possible cause of a crash seen just after a load).
+
 ## 0.5.8-gm9 - animals from the hub no longer lost (fork)
 
 From the same evening. Replaces gm8. Simulated tests only so far.

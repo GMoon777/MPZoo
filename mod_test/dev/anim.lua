@@ -66,6 +66,9 @@ MPZ.Coop.H.APOS = function(a)
       local p = T:CalculateWorldPosition(an.vis)
       local d = (p - v):Length()
       local ok, err
+      -- An animal whose body is not made yet reads as standing at 0,0 (as when sending, above): not steered. Tried after a guest's game stopped
+      -- in the first seconds after a load, on 26/12/2026; not known to be its cause.
+      if math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then M.nUnmade = (M.nUnmade or 0) + 1 goto next end
       if an.bAqua and M.sFishMode == "DeepSwim" then
         ok, err = pcall(function() return N:TravelTo_DeepSwim(an.vis, v, M.nLake, nSwim, true, nil) end)
       else
@@ -77,6 +80,7 @@ MPZ.Coop.H.APOS = function(a)
       M.tErr[g] = e
       r[#r + 1] = g:sub(1, 8) .. "=" .. string.format("%.2f", d) .. (ok and "" or "!" .. tostring(err):sub(-40))
     else r[#r + 1] = g:sub(1, 8) .. "=unknown" end
+    ::next::
   end
   return "OK|APOS|" .. table.concat(r, ";")
 end

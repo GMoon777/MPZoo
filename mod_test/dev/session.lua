@@ -31,8 +31,12 @@ local function state()
   local nAn = 0
   for _, h in ipairs(W.habitat:GetHabitats()) do nAn = nAn + #(W.habitat:GetAnimalsInHabitat(h) or {}) end
   local c = MPZ.Coop.tStats
-  return string.format("STATE cash=%s guests=%s animals=%d parts=%d namesum=%d tod=%.2f sent=%d recv=%d ok=%d refused=%d error=%d",
-    tostring(W.money:GetCash()), tostring(W.guests:GetNumGuests()), nAn, nParts, nSum, tonumber(tostring(W.park:GetTimeOfDay())) or -1,
+  -- (the game's own list of animals beside those in the habitats: the two differ while one is carried, and it tells if one is missing from its screens)
+  local nList, nWay = -1, 0
+  pcall(function() local n = 0 for _ in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do n = n + 1 end nList = n end)
+  if MPZ.Link and MPZ.Link.OnTheirWay then nWay = MPZ.Link.OnTheirWay() end
+  return string.format("STATE cash=%s guests=%s animals=%d listed=%d on_their_way=%d parts=%d namesum=%d tod=%.2f sent=%d recv=%d ok=%d refused=%d error=%d",
+    tostring(W.money:GetCash()), tostring(W.guests:GetNumGuests()), nAn, nList, nWay, nParts, nSum, tonumber(tostring(W.park:GetTimeOfDay())) or -1,
     c.nSent, c.nRecv, c.nOk, c.nRefused, c.nError)
 end
 MPZ.SessionState = state

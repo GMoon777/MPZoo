@@ -1,0 +1,39 @@
+"""A guest's animals the host does not have (dev/driftsync.lua, dev/anim.lua), the game closed.   python drift_animals_test.py"""
+import os, sys
+from lupa.lua53 import LuaRuntime
+HERE = os.path.dirname(os.path.abspath(__file__)); L = LuaRuntime(); L.globals().DEV = os.path.join(HERE, 'dev') + '/'
+L.execute(r'''
+local mt = {} local function any() return setmetatable({}, mt) end
+mt.__index = function(t, k) if type(k) ~= "string" then return nil end local v = any() rawset(t, k, v) return v end mt.__call = function() return nil end
+NOW, Z, GONE, SHARED, WENT = 100, {}, {}, 0, {}
+local W = any()
+W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} for g in pairs(Z) do r[#r + 1] = g end return r end }
+W.animals = setmetatable({ EntityIDToAnimalGUID = function(_, e) return e end, RemoveAnimal = function(_, e) Z[e] = nil GONE[#GONE + 1] = e end, IsAlive = function() return true end,
+  IsEscaped = function() return false end, IsAnimalBoxed = function() return false end, GetAnimalVisual = function(_, e) return e end, GetSpecies = function() return "s" end, GetDeadAnimalGUIDsForUI = function() return {} end }, mt)
+W.habitat = setmetatable({ GetHabitats = function() return { 1 } end, GetAnimalsInHabitat = function() return W.animalsDataHelpers.GetAllAnimalEntities() end, IsAquarium = function() return false end }, mt)
+local V = {} V.__index = V V.new = function(_, x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end V.GetX = function(v) return v.x end V.GetZ = function(v) return v.z end
+V.__sub = function(a, b) return V:new(a.x - b.x, 0, a.z - b.z) end V.Length = function(v) return (v.x ^ 2 + v.z ^ 2) ^ .5 end
+W.transform = { CalculateWorldPosition = function(_, e) return Z[e] == "unmade" and V:new(0, 0, 0) or V:new(50, 0, 50) end }
+W.navigationrequests = { TravelTo = function(_, e) WENT[#WENT + 1] = e end, SetDesiredLocomotionState = function() end }
+W.navigationworld = { GetNavigationModeFilter = function() return 1 end, GetAreaCostsFilterID = function() return 1 end }
+package.preload["Vector3"] = function() return V end
+local real = require require = function(s) if s == "Vector3" then return real(s) end return any() end
+api = any() api.world = { GetWorldAPIs = function() return W end } api.time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end }
+api.task = { Spawn = function() return 1 end, YieldFrame = function() return true end }
+MPZ = { tTasks = {}, log = function() end, sCoopPeer = "host", Coop = { H = {}, HD = {}, N = { send = function(s) end }, tInject = {} }, Link = { sRole = "guest", tNew = {}, ShareZoo = function() SHARED = SHARED + 1 end, Resync = function() end } }
+local function run(f) local h = assert(io.open(DEV .. f, "rb")) local s = h:read("a") h:close() return assert(load(s, f))() end
+run("driftsync.lua") run("anim.lua")
+function list(...) MPZ.Coop.H.DRIFTA({ "DRIFTA", table.concat({ ... }, ","), "" }) end
+function keys(t) local r = {} for k in pairs(t) do r[#r + 1] = k end table.sort(r) return table.concat(r, " ") end''')
+ok = n = 0
+def check(name, c, more=''):
+    global ok, n; n += 1; ok += bool(c); print(('PASS ' if c else 'FAIL ') + name + ('' if c else '   ' + str(more)))
+zoo = lambda: L.eval('keys(Z)')
+L.execute('Z = { a = 1, hare1 = 1, hare2 = 1 } MPZ.Link.tNew = { hare1 = true, hare2 = true } list("a", "hare1")')
+check('an animal this player brought and the host lacks is kept', zoo() == 'a hare1 hare2', zoo()); check('... and the zoo is shared again', L.eval('SHARED') == 1, L.eval('SHARED'))
+L.execute('list("a", "hare1") NOW = NOW + 61 list("a", "hare1") NOW = NOW + 61 list("a", "hare1")'); check('... again a minute later, not more often', L.eval('SHARED') == 2, L.eval('SHARED'))
+L.execute('for _ = 1, 40 do NOW = NOW + 100 list("a", "hare1") end'); check('... and it goes on trying, less and less often', 7 <= L.eval('SHARED') <= 10 and zoo() == 'a hare1 hare2', L.eval('SHARED'))
+L.execute('Z.gone = 1 list("a", "hare1", "hare2")'); check('an animal that left the host\'s zoo still goes', zoo() == 'a hare1 hare2', zoo())
+L.execute('Z = { a = 1, hare1 = "unmade" } NOW = NOW + 10 MPZ.Coop.H.ANIM({ "ANIM", "1", "a,1,2,3;hare1,1,2,3" })')
+check('an animal whose body is not made yet is not steered', L.eval('table.concat(WENT, " ")') == 'a', L.eval('table.concat(WENT, " ")'))
+print('%d / %d' % (ok, n)); sys.exit(ok != n)

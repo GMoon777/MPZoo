@@ -181,12 +181,17 @@ MPZ.Coop.H.DRIFTA = function(a)
   for g in pairs(tHost) do if not mine[g] then nMissing = nMissing + 1 end end
   L("animal lists: host " .. nHost .. ", only here " .. #tExtra .. ", missing here " .. nMissing)
   -- An animal this player brought from the hub is never taken away for being unknown to the host: it did not get there with the zoo, which
-  -- is shared again (twice at most; after that it stays in this zoo alone).
+  -- is shared again: at once, then a minute, three and ten minutes after the last time.
   local K, nMine = MPZ.Link, 0
   for i = #tExtra, 1, -1 do if K and K.tNew and K.tNew[tExtra[i][1]] then nMine = nMine + 1 table.remove(tExtra, i) end end
   if nMine > 0 then
     L(nMine .. " animal(s) brought from the hub never reached the host")
-    if nMissing == 0 and (K.nNewTries or 0) < 2 and K.ShareZoo then K.nNewTries = (K.nNewTries or 0) + 1 K.ShareZoo("animals brought from the hub that the host does not have") end
+    local now = api.time.GetTotalTimeUnscaled()
+    if nMissing == 0 and now >= (K.tNewNext or 0) and K.ShareZoo then
+      K.nNewTries = (K.nNewTries or 0) + 1
+      K.tNewNext = now + (({ 60, 180 })[K.nNewTries] or 600)
+      K.ShareZoo("animals brought from the hub that the host does not have")
+    end
     if #tExtra == 0 and nMissing == 0 then return "OK|DRIFTA" end
   end
   if nMissing == 0 and #tExtra > 0 then

@@ -503,6 +503,64 @@ if M.tPrev[SETPIN] and W.habitat.IsSpeciesPinnedInHabitat then
     end
   end)
 end
+-- What the game calls a habitat or an exhibit. The name it gives a new one ("Habitat 4") holds a number each game counts for itself, and only
+-- the names a player typed were shared: one habitat could be "Habitat 1" for one player and "Habitat 4" for another, and an animal sent to the
+-- first by its name was seen going to the other (told by the players on 26/12/2026). The host's names are everybody's.
+--   NAMES|key=name;key=name...      from the host: at each change, then every 15 s
+local tNameDone = {}
+local function hexed(s) return (s:gsub("[%%|~;=%c]", function(c) return string.format("%%%02X", c:byte()) end)) end
+local function unhexed(s) return (s:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
+local function named()   -- { entity = its key }
+  local r = {}
+  for _, e in ipairs(W.habitat:GetHabitats() or {}) do r[e] = toPeer(e) end
+  for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do if type(e) == "number" then r[e] = toPeer(e) end end
+  return r
+end
+M.NamesFrame = function()
+  local r = {}
+  for e, k in pairs(named()) do local s = api.ui2.GetEntityName(e) if type(s) == "string" and s ~= "" then r[#r + 1] = k .. "=" .. hexed(s) end end
+  table.sort(r)
+  return "NAMES|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.NAMES = function(a)
+  if not MPZ.sCoopPeer or not M.fnName or MPZ.bNoSimApply then return "OK|NAMES" end
+  if api.time.GetTotalTimeUnscaled() - (M.tNameTouched or -99) < 15 then return "OK|NAMES" end   -- (a name typed here is on its way)
+  local ok, err = pcall(function()
+    local tE = {}
+    for e, k in pairs(named()) do tE[k] = e end
+    for k, s in (a[2] or ""):gmatch("([^=;]+)=([^;]*)") do
+      s = unhexed(s)
+      local e = tE[k]
+      local sHere = e and api.ui2.GetEntityName(e)
+      if e and sHere ~= s then
+        local sId = k .. "=" .. s
+        tNameDone[sId] = (tNameDone[sId] or 0) + 1
+        if tNameDone[sId] <= 3 then
+          M.fnName(e, s)
+          L("name as in the host's game: " .. tostring(sHere) .. " is " .. s .. " at " .. k)
+        end
+      end
+    end
+  end)
+  if not ok then L("names not compared: " .. tostring(err)) end
+  return "OK|NAMES"
+end
+if not MPZ.sCoopPeer and api.ui2 and api.ui2.GetEntityName then
+  MPZ.tTasks = MPZ.tTasks or {}
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local tNext, tFull, sLast = api.time.GetTotalTimeUnscaled() + 3, 0, ""
+    while MPZ.nSetGen == nGen do
+      local t = api.time.GetTotalTimeUnscaled()
+      if t >= tNext and not MPZ.bFrozen then
+        tNext = t + 2
+        local ok, s = pcall(M.NamesFrame)
+        if not ok then L("names not read: " .. tostring(s)) return end   -- (never again in this session)
+        if s ~= sLast or t >= tFull then sLast, tFull = s, t + 15 MPZ.Coop.N.send(s) end
+      end
+      if api.task.YieldFrame() then return end
+    end
+  end)
+end
 -- names given by a player: habitats, shops, exhibits, buildings (staff, animals and tours have their own functions)
 local fnName = api.ui2 and api.ui2.SetEntityName
 if fnName then
@@ -510,6 +568,7 @@ if fnName then
   M.fnNameSeen = function(e, s, ...)
     if not bApply and type(s) == "string" and type(e) == "number" and not (MPZ.TourSync and MPZ.TourSync.tUid[e]) then
       local ok, k = pcall(toPeer, e)
+      M.tNameTouched = api.time.GetTotalTimeUnscaled()
       if ok and k then sendNow("SET|ui2|SetEntityName|" .. k .. "|" .. enc(s)) end
     end
     return fnName(e, s, ...)
@@ -573,7 +632,7 @@ M.Uninstall = function()
   if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
   for _, x in ipairs(M.tRideName) do pcall(rawset, x[1], "SetRideName", x[2]) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
-  MPZ.Coop.H.LOANS, MPZ.Coop.H.PINS = nil, nil
+  MPZ.Coop.H.LOANS, MPZ.Coop.H.PINS, MPZ.Coop.H.NAMES = nil, nil, nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end
   MPZ.Coop.H.SET = nil
 end
