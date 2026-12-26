@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.8-gm7 - the entrance of a burrow (fork)
+
+From the same evening. Replaces gm6. Simulated tests only so far.
+
+- **The entrance of a burrow was refused by the host's game**, four times out of four, and the guest who had placed it loaded the zoo again. The game has a
+  tool of its own for the parts that only go on the ground. A part that is refused is tried once more the way that tool sets it down, and the log now
+  says why the game refuses.
+- **An object the host's game does not take** is taken away from the game of the guest who placed it, with a word in the chat, instead of the whole zoo loaded again.
+
 ## 0.5.8-gm6 - loads that never end, pins that vanish (fork)
 
 From the same evening, still on gm4. Replaces gm5. Simulated tests only so far.

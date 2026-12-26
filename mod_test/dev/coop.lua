@@ -2050,7 +2050,11 @@ local function setXform(obj, a, i, tCtx)
   local n = function(k) return tonumber(a[i + k]) end
   local vPos = Vector3:new(n(0), n(1), n(2))
   local q = Quaternion.FromFU(Vector3:new(n(3), n(4), n(5)), Vector3:new(n(6), n(7), n(8)))
-  obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {})
+  if HD.bSurface then   -- (see HD.onGround)
+    obj:SetTransformForSurfacePlacement(vPos, Vector3:new(n(6), n(7), n(8)), q, true, tCtx or {})
+    local v = obj:GetPosition()
+    if math.abs(v:GetX() - n(0)) + math.abs(v:GetY() - n(1)) + math.abs(v:GetZ() - n(2)) > 0.5 then error("put on the ground, it stands elsewhere", 0) end
+  else obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {}) end
   local s = n(9)
   if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
   return vPos
@@ -2073,6 +2077,38 @@ local function postOps(clh)
     else L("what the game adds after a placement: no preview") end
   end
 end
+-- the reasons the game gives, as it names them
+HD.whyNot = function(pt)
+  local r = {}
+  pcall(function()
+    local tName = {}
+    for _, o in ipairs({ api.undo, (getmetatable(api.undo) or {}).__index }) do
+      if type(o) == "table" then for k, v in pairs(o) do if type(v) == "number" and type(k) == "string" then tName[v] = k end end end
+    end
+    local function add(x, n)
+      if type(x) == "table" and n < 3 then for k, v in pairs(x) do if type(k) == "string" then r[#r + 1] = k .. "=" end add(v, n + 1) end
+      else r[#r + 1] = tostring(x) .. (tName[x] and "(" .. tName[x] .. ")" or "") end
+    end
+    add(api.undo.GetCommitFailReasons(pt), 0)
+  end)
+  return #r > 0 and table.concat(r, " "):sub(1, 300) or "no reason given"
+end
+-- Some parts only go on the ground (the entrance of a burrow): the game has a tool of their own for them, which sets them down with another
+-- call (SubModeOnTerrainPlacement). Put where they stand like any other part, the host's game refused them four times out of four, and the
+-- player who had placed them loaded the zoo again (a log of 26/12/2026). What is refused is tried once more as that tool does it.
+HD.onGround = function(f)
+  return function(a)
+    HD.bSurface = false   -- (left by an action that was given up)
+    local r = f(a)
+    if not tostring(r):find("^REFUSED|") or tostring(r):find("missing", 1, true) or tostring(r):find("unknown", 1, true) or tostring(r):find("nothing", 1, true) then return r end
+    HD.bSurface = true
+    local ok, r2 = pcall(f, a)
+    HD.bSurface = false
+    L("set down as the tool for the ground does it -> " .. tostring(r2):sub(1, 80))
+    if ok and tostring(r2):find("^OK|") then return r2 end
+    return r
+  end
+end
 local function commit(clh, vPos)
   if vPos then clh:SetCashPos(vPos) end
   acquire()
@@ -2083,6 +2119,7 @@ local function commit(clh, vPos)
   local b, nWait = api.undo.CanCommitPreview(pt), 0
   while b == nil and nWait < 300 do coroutine.yield() nWait = nWait + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
+    L("the game does not allow it: " .. HD.whyNot(pt))
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false
@@ -2208,6 +2245,7 @@ H.MOVE = function(a)
   if a[14] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[13], a[14]) end
   return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
 end
+for _, c in ipairs({ "PLACE", "PARTS", "MOVE" }) do H[c] = HD.onGround(H[c]) end
 -- DELETE|id,id,...
 H.DELETE = function(a)
   local t, ids, tKept, sGone = {}, {}, {}, nil
@@ -4044,6 +4082,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "FENCEOP" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k) end
             -- (an answer about the zoo that player had before it loaded this one, still on its way: its numbers mean nothing any more. Nothing
             -- that names a part is sent before the numbers are known, so no other answer comes before.)
+            -- Something this guest placed and the host's game does not take, whatever was tried: it is taken away here too. It stood in this zoo
+            -- only, and the whole zoo was loaded again a little later to get rid of it.
+            if MPZ.sCoopPeer and a[1] == "REFUSED" and a[2] == "PLACE" and tonumber(a[3]) and exists(tonumber(a[3])) then
+              local id = tonumber(a[3])
+              L("refused by the host: taken away here too: " .. id)
+              tInject[#tInject + 1] = "DELETE|" .. id .. "~" .. tostring(placementAPI:GetPartResourceName(id))
+              if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse l'objet que vous venez de poser : il est retiré.", "The host's game does not accept the object you just placed there: it is taken away.", true) end
+            end
             if not tMapped[k] then
             elseif a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then HD.told(k, tonumber(a[3]), tonumber(a[4])) end
