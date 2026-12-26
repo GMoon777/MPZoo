@@ -114,8 +114,8 @@ M.DropWorld = function()
   MPZ.PartSet, MPZ.tPrevLeft = nil, nil
   -- The other modules of the session, and the functions the game's own objects call: they hold the interfaces and the tables of that zoo, and
   -- stayed until the next session took their place, a split second after the load, where a guest's game stopped five times on 26/12/2026.
-  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
-  MPZ.tTwin = nil   -- (the next zoo has the host's own animals)
+  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
+  MPZ.tTwin, MPZ.tReal = nil, nil   -- (the next zoo has the host's own animals)
   if MPZ.Drift then MPZ.Drift = { tExAsk = MPZ.Drift.tExAsk, tOutAsk = MPZ.Drift.tOutAsk, tAsk = MPZ.Drift.tAsk, nAsked = MPZ.Drift.nAsked, tSaid = MPZ.Drift.tSaid } end
   if MPZ.SimSync then MPZ.SimSync = { nSlow = MPZ.SimSync.nSlow } end
   if MPZ.Anim then MPZ.Anim = { nGen = MPZ.Anim.nGen, sFishMode = MPZ.Anim.sFishMode, bFish = MPZ.Anim.bFish } end
@@ -729,9 +729,9 @@ local function onFrame(s, k)
     if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
   elseif c == "HANDOFF" then L("recv " .. s .. " from " .. k) M.OnHandoff(a, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
-  elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PARTSA" or c == "TWINA" or c == "WHERE" or c == "WHEREA" or c == "SAMEQ" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
+  elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PARTSA" or c == "TWINA" or c == "GENEA" or c == "WHERE" or c == "WHEREA" or c == "SAMEQ" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
-  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
+  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "GENEQ" or c == "GENEA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end

@@ -345,6 +345,7 @@ MPZ.Coop.H.NEWA = function(a)
       if e then
         K.tGot[g] = gHere
         fLook()
+        if MPZ.Gene and MPZ.Gene.Expect then MPZ.Gene.Expect(gHere) end   -- (the genes and the age: gene.lua)
         L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") a guest brought from the hub made here: " .. gHere:sub(1, 8))
       end
     end
@@ -375,7 +376,10 @@ MPZ.Coop.H.NEWB = function(a)
       if K.tNew then K.tNew[g] = nil end
       -- (the zoo may have been loaded since: the host's animal is here then)
       local mine = guids()
-      if mine[g] and not mine[h] then MPZ.tTwin[g] = h end
+      if mine[g] and not mine[h] then
+        MPZ.tTwin[g] = h
+        if MPZ.Gene and MPZ.Gene.Share then MPZ.tReal[g] = true MPZ.Gene.Share(h) end
+      end
     elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 end
   end
   G.tNext = 0
