@@ -8,17 +8,25 @@ exec(open(os.path.join(HERE, 'random_test.py'), encoding='utf-8').read().split("
 MOCK += r'''
 W.scenery_puppets = any() W.scenery_puppets.PlacementIDToEntityID = function(_, id) return PARK.parts[id] and id or nil end
 W.placement.HasCommittedData = function(_, id) return PARK.parts[id] ~= nil end
+-- the entrance of a burrow: allowed only once it was set down again after its preview was made (real game, 26/12/2026)
+local st0, cc0 = O.SetTransform, U.CanCommitPreview
+O.SetTransform = function(o, t) st0(o, t) if CUR_PT then o.c.after = true end end
+U.CanCommitPreview = function(pt)
+  local b = cc0(pt)
+  if b then for _, c in ipairs(pt.cl.h.t) do if c.s == "burrow" and c.kind ~= "D" and not c.after then return false end end end
+  return b
+end
 function edit(sKind, id, x, z) local v = V:new(x, 0, z)  -- a player's own change
   local h = W.editors:CreateUndoOperationsHierarchy()
   if sKind == "D" then h:DestroyExistingPart(id)
-  else local c = sKind == "M" and h:EditExistingPart(id, 0, 0) or h:CreateNewPart(id, 0) h:StartEditingPart_Scenery(c):SetTransform({ q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = v }) end
-  MODE = "Tool" T9 = { cl = h:GetFullUndoChangeList() }
+  else local c = sKind == "M" and h:EditExistingPart(id, 0, 0) or h:CreateNewPart(id, 0) local o, t = h:StartEditingPart_Scenery(c), { q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = v } o:SetTransform(t) AGAIN = function() o:SetTransform(t) end end
+  MODE = "Tool" T9 = { cl = h:GetFullUndoChangeList(), again = AGAIN } AGAIN = nil
 end
 local frame1 = frame
 function frame(dt)
   frame1(dt)
   if T9 then
-    if not T9.pt then local _, pt = api.undo.PreviewChangeList(T9.cl) T9.pt = pt
+    if not T9.pt then local _, pt = api.undo.PreviewChangeList(T9.cl) T9.pt = pt if pt and T9.again then T9.again() end
     elseif api.undo.CanCommitPreview(T9.pt) then api.undo.CommitPreview(T9.pt) T9 = nil MODE = "Select" api.undo.Checkpoint({}) end
   end
 end
@@ -51,6 +59,9 @@ def drill(G, frames, loads):
     check('the guest takes it away: gone everywhere', s not in zoo(0) and zoo(0) == zoo(1) == zoo(2))
     G[1].execute('edit("P", "lamp", 610, 610)'); frames(200)
     check('the guest places something new: everywhere', zoo(0) == zoo(1) == zoo(2) and 'lamp;610.0000;0.0000;610.0000' in zoo(2))
+    G[1].execute('edit("P", "burrow", 620, 620)'); frames(300)
+    check('the guest places the entrance of a burrow: everywhere', zoo(0) == zoo(1) == zoo(2) and 'burrow;620.0000;0.0000;620.0000' in zoo(2), sorted(set(zoo(0)) ^ set(zoo(1))))
+    check('... with nothing left over, and no load', G[0].eval('MPZ.Coop.HD.tDown == nil') and loads() == l0)
     check('no crash', not any(list(L.globals().CRASHES.values()) for L in G.values()))
 for seed in (1, 2, 3): run(seed, 40, 0, 0, 0)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

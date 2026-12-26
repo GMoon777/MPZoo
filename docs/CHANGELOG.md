@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8-gm30 - burrow entrances placed by a guest (fork)
+
+- **The host's game accepts a burrow entrance another player places or moves.** It refused every one as "obstructed". The entrance digs a hole in the previewed ground
+  and was judged by the ground as it was before; the game's own tool sets it down again in every frame. What is refused is now set down again too, up to 20
+  frames; one or two are enough (12 of 12 in the real game). Two entrances within a few metres of each other can still be refused.
+- The log names only the true reasons when the game refuses something; the list used to be cut off before the one that mattered.
+
 ## 0.5.8-gm29 - one object put right instead of a whole zoo (fork)
 
 - **The crash to desktop a second after a load.** The mod kept the last thing a player had in hand (its list of changes, `HD.clLast`) when a zoo was left. Lua destroyed
