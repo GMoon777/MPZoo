@@ -70,20 +70,21 @@ A lost connection reconnects by itself, and the guest receives the host's zoo ag
 
 | | |
 |---|---|
-| **Building** | Objects, buildings, blueprints, paths (every tool), barriers, terrain brushes, demolition, undo / redo |
+| **Building** | Objects, buildings, blueprints, paths (every tool), barriers with their gates, windows, pillars and nets, terrain brushes, demolition, undo / redo |
 | **Objects** | Colours, text of signs, lights, shop fronts, seats, advert targets, memorials |
+| **Rides** | Opening, test, price, trains, speed, colours |
 | **Time** | Pause, speed, date, season, weather |
 | **Money** | Cash, conservation credits, loans |
 | **Staff** | Hiring, firing, moving, salary, training, research, work zones, uniforms, calls (vet, mechanic) |
 | **Visitors' services** | Guided tours, marketing, prices, opening hours, souvenir displays |
-| **Settings** | Names, opening / closing, heaters, food, contraception, sandbox options... |
+| **Settings** | Names (zoo, buildings, objects, rides), opening / closing, heaters, food, contraception, sandbox options... |
 | **Animals** | Positions, names, sale, release, quarantine, boxing. Births, deaths and diseases are decided by the host's game |
 | **Zoo** | Rating, reputation, conservation rating, target number of guests |
-| **Anything else that is built** | Rails, lakes, habitat gates, roof pillars, park zones, wild territories: the builder's zoo is sent to everybody once they are done (about 25 s) |
+| **Anything else that is built** | Rails, some changes to lakes, park zones, wild territories: the builder's zoo is sent to everybody once they are done (about 25 s) |
 
 ## Known limitations
 
-- **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and up to seven scripted players: please report what you see with three or more real players. When a player joins during a game, every guest receives the host's zoo again (about 25 s of loading).
+- **Up to 9 players** (a host and 8 guests). Every guest talks to the host, which passes each action on to the others. With more than two players, our tests used two real games and up to seven scripted players: please report what you see with three or more real players. When a player joins during a game, that player alone loads the host's zoo: the others wait paused (about 25 s) and keep theirs.
 - **Game modes.** Sandbox and challenge modes are validated; a franchise or career zoo is played as a challenge or a sandbox (not online, not as a step of the career).
 - **Visitors are simulated by each game**: their number is close on both sides, not identical.
 - **The hub** (animal market, storage, research): every player can use it. While a player is there the game goes on for the others; back in the zoo, what happened meanwhile is applied, and nobody reloads. Animals brought from the market or the storage are created by the game in the buyer's zoo only: once the buyer has put them in their habitat, the buyer's zoo becomes the shared one and the other players load it once (about 25 s, the game paused for everyone). While a player is bringing animals, the others' stay in the hub: they send them a minute or two later.
@@ -129,7 +130,7 @@ By hand: open an [issue](https://github.com/dkdknight/MPZoo/issues) with every p
 
 - **Joining**: the host saves its zoo with the game's own save function, the file is sent to the guest, the guest's game loads it.
 - **Playing**: each player's actions are captured where the game's tools commit them and replayed in the other game. The host streams clock, weather, money, rating and animal positions.
-- **Staying in sync**: every 10 s both games compare a summary of the zoo (parts, animals, staff, work zones). A lasting difference makes the guest load the host's zoo again.
+- **Staying in sync**: every 10 s each guest's game and the host's compare a summary of the zoo (parts, animals, staff, work zones), and, every half minute without building, where things stand. A lasting difference makes that guest alone load the host's zoo again.
 
 This repository contains only our own code: no game file, no decompiled game script.
 
@@ -148,7 +149,8 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 - `python mod_test/offline_test.py`, `menu_test.py` and `lobby_test.py`: the mod's real Lua files against a mocked game (the lobby test links two simulated players). Run by the build.
 - `python mod_test/settings_test.py`, `tours_test.py`, `partset_test.py`, `gamesync_test.py`, `health_test.py`, `ids_test.py`: settings, tours, objects, marketing, diseases and the pairing of parts, between simulated players whose games number things differently.
 - `python mod_test/sync_test.py`: who loads the zoo and when, with three simulated players: joins, crashes, refusals, loads that fail, actions that never end.
-- `python mod_test/random_test.py`: the same three players building, undoing and crashing at random, and whether their zoos still match (parts only).
+- `python mod_test/random_test.py`: the same three players building, undoing and crashing at random, and whether their zoos still match (parts only). `conflict_test.py`: the same, all three on the same few objects. `where_test.py`: the comparison of where things stand.
+- `mod_test/realgame_test.py`, `roundtrip_test.py`, `challenge_test.py`: one real game as the host and two scripted guests on the same PC: joining, the list of players and leaving; each kind of build done by the host, then by a guest, with the same result; the money of a challenge zoo.
 - `python mod_test/report_test.py`: "Report a problem" with the real library and launcher, four simulated players and a local report service: what is gathered, what is taken out, the pace, refusals. `report2_test.py`: the same in the game, on two PCs.
 - `python mod_test/orchestrate.py`: runs all of these from one command (`list`, `run quick`, `run full`, `run release`, `status`, `pause`, `resume`): builds, installs on the two PCs, starts and closes the games, keeps the logs of what failed and writes a report. It refuses to run over somebody's game. `orchestrate_test.py` checks it without the games.
 - `mod_test/tours2_test.py`, `parts2_test.py`, `divers_test.py`, `health2_test.py`, `ids2_test.py`, `safety_test.py`, `hubboth_test.py`, `nine_test.py`: the same in the real game on two PCs, the safety net, two players at the hub, nine players.
@@ -160,7 +162,7 @@ It checks the Lua files, runs the tests that need no game, builds `mpzoo.dll`, t
 - `mod_test/multi_test.py`: three players on two PCs (a scripted third player): every action passed on with each game's own ids, chat, players' list, departure, late arrival.
 - `mod_test/steam_test.py [--lan]` and `money_test.py`: a whole game on two PCs, through Steam's network or by address, and a limited budget spent on both sides.
 - `python mod_test/fake_peer.py guest` / `host <port> [zoo file]`: a scripted second player for the lobby of a real game on the same PC.
-- `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs.
+- `mod_test/autotest.py`, `autotest2.py`, `autotest3.py`, `night.py`, `release_test.py`: two real games on two PCs (the second one reached by SSH). Copy `mod_test/lan_local.example.json` to `mod_test/lan_local.json` and fill in your two PCs. The test console of the mod answers its own PC only: set the environment variable `MPZOO_CONSOLE_LAN` on a PC that must be reached from the other one.
 
 ---
 
