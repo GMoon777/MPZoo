@@ -10,6 +10,7 @@
 --   "z" = a park zone (sent as its stable id, which the save keeps), "s" = a station of a ride (sent as its place),
 --   "r" = a ride (sent as the place of its first station: the ride itself is in none of the lists, its settings were never sent),
 --   "t" = the edit token of a station (sent as the place of the station it was asked for),
+--   "r" = a ride, "h" = the track of a ride (sent as the place of its first station),
 --   "l" = number of a running loan (each game has its own; sent as the name of the loan's offer, one loan per offer).
 -- The other arguments are sent as they are (numbers, booleans, strings, flat tables of those).
 -- A function that the game itself calls in a loop would flood the link: it is switched off after 600 calls in 5 s.
@@ -46,9 +47,10 @@ local tCalls = {
     SetOverpopulationAutomationEnabled = "e", SetOverpopulationRemovalPriority = "e", SetOverpopulationProcessingRule = "e",
     SetOverpopulationExemption = "x", SetOverpopulationDescending = "e", SetSpeciesGenderStorageTag = "e", SetSpeciesGenderColourmorphExempt = "e" },
   habitatboundary = { SetRoofStatus = "e" },
-  attractions = { OpenAttraction = "e", CloseAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
+  attractions = { OpenAttraction = "e", CloseAttraction = "e", TestAttraction = "e", SetAnimalTalkMonth = "e", CallJanitorToDomeEntrance = "e" },
   rides = { OpenRide = "r", CloseRide = "r", TestRide = "r", SetTicketPrice = "r", SetStationLoadRules = "s" },
   ridestation = { SetStationName = "t" },
+  track = { SetRideName = "h" },
   parkzone = { SetParkZoneName_PlayerOverride = "z" },   -- icons, bounds, visibility: only in a screen of the game's makers (and a wrong icon crashes)
   staff = { RequestJob = "j", WithdrawalJob = "j", SetFlexiColourForStaffType = "-", ResetFlexiColourForStaffType = "-",
     SetApplyStaffTypeFlexiColoursToNewStaff = "-", ApplyFlexiColoursToStaffType = "-" },
@@ -154,8 +156,20 @@ local function rebuild()
 end
 local function fresh() if not tMap or api.time.GetTotalTimeUnscaled() - tMapTime > 2 then rebuild() end end
 local function toPeer(e) fresh() local k = tKeyOf[e] if not k then rebuild() k = tKeyOf[e] end return k end
-local function fromPeer(sKey) fresh() local e = tMap[sKey] if not e then rebuild() e = tMap[sKey] end return e end
+local stationNear
+local function fromPeer(sKey)
+  fresh()
+  local e = tMap[sKey]
+  if not e then rebuild() e = tMap[sKey] end
+  -- (a station of a ride that was moved: the two games may round its place differently in the last figure)
+  if not e then local k = tostring(sKey):match("^(.-)#%d+%.1$") if k and stationNear then local ok, x = pcall(stationNear, k) e = ok and x or nil end end
+  return e
+end
 M.Key, M.Find = toPeer, fromPeer
+-- the same for something only shown (guestsync.lua): what is not in the lists is not looked for again each time, the lists are at most 20 s old
+local function recent() if not tMap or api.time.GetTotalTimeUnscaled() - tMapTime > 20 then rebuild() end end
+M.PeekKey = function(e) recent() return tKeyOf[e] end
+M.PeekFind = function(sKey) recent() return tMap[sKey] end
 -- stations of the rides, by their place
 local function stations()
   local r = {}
@@ -163,7 +177,34 @@ local function stations()
   return r
 end
 local function stationKey(e) for _, x in pairs(stations()) do if x == e then return posKey(e) end end end
-local function stationAt(s) for _, e in pairs(stations()) do if posKey(e) == s then return e end end end
+-- (two games may round the same place differently in the last figure: the nearest one within 2 cm is taken when none is just there)
+local function near(s, t, fnKey)
+  local x, y, z = tostring(s):match("^([^,]+),([^,]+),([^,]+)$")
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  local nBest, eBest = 0.0211, nil
+  for _, e in pairs(t or {}) do
+    local k = fnKey(e)
+    if k == s then return e end
+    if k and x and y and z then
+      local a, b, c = k:match("^([^,]+),([^,]+),([^,]+)$")
+      local d = math.max(math.abs(tonumber(a) - x), math.abs(tonumber(b) - y), math.abs(tonumber(c) - z))
+      if d < nBest then nBest, eBest = d, e end
+    end
+  end
+  return eBest
+end
+local function stationAt(s) return near(s, stations(), posKey) end
+stationNear = stationAt
+-- a ride: named by its stations, the first in order. (A ride of its own has no place in the lists)
+local function rideKey(n)
+  local r = {}
+  for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do r[#r + 1] = posKey(e) end
+  table.sort(r)
+  return r[1]
+end
+local function rideAt(s) return near(s, W.rides:GetAllRides(), rideKey) end
+M.RideKey, M.RideAt = rideKey, rideAt
+M.StationKey, M.StationAt = stationKey, stationAt
 M.Stations = function() local r = {} for _, e in pairs(stations()) do r[#r + 1] = tostring(posKey(e)) end table.sort(r) return #r .. ":" .. table.concat(r, " ") end
 local fnToken, nTokenOf = W.ridestation and W.ridestation.GetRideStationEditToken, nil
 if type(fnToken) == "function" then rawset(W.ridestation, "GetRideStationEditToken", function(self, e, ...) nTokenOf = e return fnToken(self, e, ...) end) end
@@ -231,7 +272,7 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = guidOf(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = exName(W.exhibits:ExhibitAnimalEntityIDToUID(x)) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = MPZ.Coop.RideKey(x) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = guidOf(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = exName(W.exhibits:ExhibitAnimalEntityIDToUID(x)) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = M.RideKey(x) elseif sKind == "h" then sTarget = M.RideKey(api.track.GetTrackEntity(x)) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil or sTarget == "" then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             if sFn == "SetExhibitInteriorSpecies" then n = 2 end   -- a third one is a token of this game
@@ -260,6 +301,18 @@ for sApi, t in pairs(tCalls) do
     end
   end
 end
+-- (the window of a ride names it with the function of api.track, which takes no self; the list of the rides with that of the zoo's)
+local fnRideName = api.track and api.track.SetRideName
+if type(fnRideName) == "function" and not rawequal(api.track, W.track) then
+  M.fnRideNameSeen = function(holder, sName, ...)
+    if not bApply and type(sName) == "string" then
+      local ok, k = pcall(function() return M.RideKey(api.track.GetTrackEntity(holder)) end)
+      if ok and k then sendSoon("SET|track|SetRideName|" .. k .. "|" .. enc(sName), "SetRideName") else L("NOT SENT: the name of a ride") end
+    end
+    return fnRideName(holder, sName, ...)
+  end
+  pcall(rawset, api.track, "SetRideName", M.fnRideNameSeen)
+end
 MPZ.Coop.H.SET = function(a)
   M.nRecv = M.nRecv + 1
   local sApi, sFn, sTarget = tostring(a[2]), tostring(a[3]), a[4]
@@ -268,15 +321,6 @@ MPZ.Coop.H.SET = function(a)
     if not e or type(s) ~= "string" then return "REFUSED|SET|" .. sFn .. "|no object at " .. tostring(sTarget) end
     bApply = true
     local ok, r = pcall(M.fnName, e, s:sub(1, 200))
-    bApply = false
-    return (ok and "OK" or "ERROR") .. "|SET|" .. sFn .. "|" .. tostring(ok and sTarget or r)
-  end
-  if sApi == "track" and sFn == "SetRideName" and M.fnRideName then
-    local n, s = MPZ.Coop.RideAt(sTarget), dec(a[5] or "")
-    local holder = n and api.track.GetTrackHolder(n)
-    if not holder or type(s) ~= "string" then return "REFUSED|SET|" .. sFn .. "|no ride at " .. tostring(sTarget) end
-    bApply = true
-    local ok, r = pcall(M.fnRideName, holder, s:sub(1, 200))
     bApply = false
     return (ok and "OK" or "ERROR") .. "|SET|" .. sFn .. "|" .. tostring(ok and sTarget or r)
   end
@@ -302,9 +346,14 @@ MPZ.Coop.H.SET = function(a)
     local okJ, bHas = pcall(function() return W.staff:DoesJobTypeExistOnSubject(x, nJob) end)
     if okJ and (bHas and true or false) == (sFn == "RequestJob") then return "OK|SET|" .. sFn .. "|nothing to do" end
     n = 1 t[1] = x
-  elseif sKind == "z" or sKind == "s" or sKind == "t" or sKind == "r" then
+  elseif sKind == "r" or sKind == "h" then
+    local x = M.RideAt(tostring(sTarget))
+    if x and sKind == "h" then x = api.track.GetTrackHolder(x) end
+    if not x then return "REFUSED|SET|" .. sFn .. "|no ride at " .. tostring(sTarget) end
+    n = 1 t[1] = x
+  elseif sKind == "z" or sKind == "s" or sKind == "t" then
     local x
-    if sKind == "r" then x = MPZ.Coop.RideAt(sTarget) elseif sKind == "z" then x = zoneAt(sTarget) else x = stationAt(sTarget) end
+    if sKind == "z" then x = zoneAt(sTarget) else x = stationAt(sTarget) end
     if x and sKind == "t" then x = fnToken(W.ridestation, x) end
     if not x then return "REFUSED|SET|" .. sFn .. "|nothing at " .. tostring(sTarget) end
     n = 1 t[1] = x
@@ -337,14 +386,37 @@ MPZ.Coop.H.SET = function(a)
       for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if (type(g) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(g.nEntityID)) or tostring(g)) == tostring(sUid) then bHere = true end end   -- (the game lists tables { nEntityID, ... })
     end
     end
+    -- (one kept in storage is in no exhibit yet; one that lives in both kinds of homes may still be a habitat animal. Alive in
+    -- either way, as the game checks before it moves one: AnimalMovementEditMode.VerifyAnimals)
+    if not bHere and sFn == "TeleportExhibitAnimal" and sUid ~= nil then
+      local okD, bIs = pcall(function() return W.exhibits:AnimalDataExists(sUid) and W.exhibits:IsAnimalUIDAlive(sUid) end)
+      bHere = okD and bIs == true
+      local e = not bHere and animalByGuid(tostring(sUid))
+      if e then
+        local okA, bA = pcall(function()
+          if not W.animals:IsAlive(e) then return false end
+          local _, bExh = W.animals:GetSpeciesPlacementOptions(W.animals:GetSpeciesFromGUID(sUid)) return bExh
+        end)
+        bHere = okA and bA == true
+      end
+    end
     if not bHere then return "REFUSED|SET|" .. sFn .. "|unknown animal " .. tostring(sUid) end
   end
   if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
-  if sFn == "SetStationName" or sFn == "SetParkZoneName_PlayerOverride" then
+  if sKind == "r" then local okO, b = pcall(function() return W.rides:IsOpen(t[1]) end) if okO and (sFn == "OpenRide" and b or sFn == "CloseRide" and not b) then return "OK|SET|" .. sFn .. "|nothing to do" end end
+  if sFn == "SetStationName" or sFn == "SetRideName" or sFn == "SetParkZoneName_PlayerOverride" then
     if type(t[2]) ~= "string" then return "REFUSED|SET|" .. sFn .. "|name" end
     n = 2 t[2] = t[2]:sub(1, 200)
+  elseif sFn == "SetTicketPrice" then
+    if type(t[2]) ~= "number" or not (t[2] >= 0 and t[2] <= 1e6) then return "REFUSED|SET|" .. sFn .. "|price" end
+    n = 2 t[2] = math.floor(t[2])
+  elseif sFn == "OpenRide" or sFn == "TestRide" then
+    -- (its window has no such button while the ride is not ready: broken down, without power, a track not closed)
+    local okC, bCan = pcall(function() if sFn == "OpenRide" then return W.rides:CanBeOpened(t[1]) end return W.rides:CanBeTested(t[1]) end)
+    if okC and bCan == false then return "REFUSED|SET|" .. sFn .. "|not ready here" end
+    n = 1
   elseif sFn == "SetStationLoadRules" then
     local tIs = { minLoadFraction = "number", minWait = "number", minWaitEnabled = "boolean", maxWait = "number", maxWaitEnabled = "boolean", leaveIfWaiting = "boolean", timeBetweenDepartures = "number" }
     local tR = type(t[2]) == "table" and W.rides:GetStationLoadRules(t[1]) or nil
@@ -361,10 +433,11 @@ MPZ.Coop.H.SET = function(a)
   end
   -- two players who take the same loan at once: it was taken here already
   if sFn == "TakeLoanOffer" and loanId(t[1]) then return "REFUSED|SET|" .. sFn .. "|already running" end
-  if sKind == "r" then local okO, b = pcall(function() return W.rides:IsOpen(t[1]) end) if okO and (sFn == "OpenRide" and b or sFn == "CloseRide" and not b) then return "OK|SET|" .. sFn .. "|nothing to do" end end
   bApply = true
   local ok, r = pcall(prev, W[sApi], table.unpack(t, 1, n))
   bApply = false
+  -- an animal that came from a habitat (some species live in both): the game removes it there once it is in the exhibit
+  if ok and sFn == "TeleportExhibitAnimal" then local e = animalByGuid(tostring(t[2])) if e then pcall(W.animals.RemoveAnimal, W.animals, e) end end
   -- the uniforms come back as a change to commit, as the staff screen does
   if ok and sFn == "ApplyFlexiColoursToStaffType" and r ~= nil and MPZ.Coop.Commit then return (MPZ.Coop.Commit(r) and "OK" or "REFUSED") .. "|SET|" .. sFn end
   if not ok then return "ERROR|SET|" .. sFn .. "|" .. tostring(r) end
@@ -591,31 +664,6 @@ if fnName then
   end
   rawset(api.ui2, "SetEntityName", M.fnNameSeen)
 end
--- the name of a ride: its window and the list of the rides use one table each
-M.tRideName = {}
-for _, x in ipairs({ { W.track, 1 }, { api.track, 0 } }) do
-  local o, nSelf = x[1], x[2]
-  local okF, prev = pcall(function() return o.SetRideName end)
-  if okF and type(prev) == "function" then
-    local okS = pcall(rawset, o, "SetRideName", function(...)
-      if not bApply then
-        local holder, s = select(nSelf + 1, ...)
-        local ok, k = pcall(function() return MPZ.Coop.RideKey(api.track.GetTrackEntity(holder)) end)
-        if ok and k and type(s) == "string" then sendNow("SET|track|SetRideName|" .. k .. "|" .. enc(s)) else L("NOT SENT the name of a ride: " .. tostring(k)) end
-      end
-      local bWas = bApply
-      bApply = true   -- (one of the two may call the other)
-      local r = table.pack(pcall(prev, ...))
-      bApply = bWas
-      if not r[1] then error(r[2], 0) end
-      return table.unpack(r, 2, r.n)
-    end)
-    if okS then
-      M.tRideName[#M.tRideName + 1] = { o, prev }
-      M.fnRideName = nSelf == 1 and function(h, s) return prev(o, h, s) end or prev
-    end
-  end
-end
 MPZ.tTasks = MPZ.tTasks or {}
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   while MPZ.nSetGen == nGen do
@@ -646,7 +694,7 @@ end
 M.Uninstall = function()
   M.UnhookToken()
   if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
-  for _, x in ipairs(M.tRideName) do pcall(rawset, x[1], "SetRideName", x[2]) end
+  if M.fnRideNameSeen and api.track.SetRideName == M.fnRideNameSeen then rawset(api.track, "SetRideName", fnRideName) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
   MPZ.Coop.H.LOANS, MPZ.Coop.H.PINS, MPZ.Coop.H.NAMES = nil, nil, nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end

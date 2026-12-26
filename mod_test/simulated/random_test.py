@@ -39,6 +39,7 @@ HM.AddPartsToCompositeObject = function() end
 HM.CreateCompositeObject = function() return { GetOBB = function() end, Destroy = function() end } end
 HM.GetFullUndoChangeList = function(h) return { h = h } end
 HM.GetTerrainEditOperation = function() return {} end
+HM.GetAllEditedGroupsThatShouldBeDestroyed = function() return {} end HM.GetOngoingPartEdits_Group = function() return {} end
 HM.SetCashPos = function() end
 HM.CreateAdditionalPostOpChangelists = function() return {} end
 W.editors = any()

@@ -77,7 +77,10 @@ function session()
     end
     return nil
   end
-  STOP = function() bStop = true """ + (m.group(0).strip() if m else '') + """ end
+  STOP = function() bStop = true """ + (m.group(0).strip() if m else '') + """ if HD.peerLeft then HD.peerLeft() end end
+  REFUSE = function() local co = coroutine.create(function() acquire() local wt, pt = prevPreview('peer') HD.cancel(pt) release() end) bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end end
+  -- (another player's action stopped between its preview and its commit)
+  HALF = function() local co = coroutine.create(function() acquire() prevPreview("peer") coroutine.yield() end) bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end end
 end
 """)
 g = L.globals(); ok = n = 0
@@ -208,6 +211,10 @@ reset(); g.session(); L.execute('PW, PP = undo.PreviewChangeList("C")'); g.HOLD(
 check('its preview was taken away while the tool waits for it: not complete', lua('OPEN') is None and lua('undo.IsOperationComplete(PW)') is False)
 g.HOLD(False); check('... complete once it is back', lua('undo.IsOperationComplete(PW)') is True and lua('OPEN') is not None)
 L.execute('undo.CancelPreview(PP)'); check('asked for the parts of a preview that is not there: none, never nil', lua('OPEN') is None and lua('#PUP:PlacementIDToAllEntityIDs(3)') == 0)
+#     (the co-op left at that moment: the tool is still open, and still asks)
+L.execute('F1 = PUP.PlacementIDToAllEntityIDs'); g.session(); g.session()
+unins = src[src.index('MPZ.Coop.Uninstall = function()'):]
+check('the same once the co-op is left, and never wrapped twice', lua('PUP.PlacementIDToAllEntityIDs == F1') is True and 'PlacementIDToAllEntityIDs' not in unins and 'tPup' not in src)
 # 15. what the second review found: the mode of the game tells who still holds a preview
 def modes(): reset(); L.execute('MODE, MAKING, EARLY = { "one" }, 0, 0'); g.session()
 def frames(k):
@@ -269,4 +276,18 @@ b = lua('G2'); L.execute('for i = 1, 200 do MPZ.nTicks = MPZ.nTicks + 1 CLOCK = 
 check('a preview left open by nobody: taken away after five seconds, the tool gets its own', a is None and lua('G2 ~= nil and OPEN == G2'), (a, b, lua('OPEN')))
 modes(); L.execute('api.time.GetTotalTimeUnscaled = function() return MPZ.nTicks / 30 end W1, P1 = undo.PreviewChangeList("T")'); g.HOLD(True); a = lua('OPEN'); frames(400)
 check('a preview set aside and forgotten: made again after a few seconds', a is None and lua('OPEN ~= nil') and lua('undo.CanCommitPreview(P1)') is True, (a, lua('OPEN'), lua('undo.CanCommitPreview(P1)')))
+# 19. the co-op is left between the preview and the commit of another player's action: its preview is closed, once it is made
+L.execute('api.task = { YieldFrame = function() coroutine.yield() end, Spawn = function(f) SP = coroutine.create(f) coroutine.resume(SP) end }')
+for making in (0, 5):
+    for hand in (False, True):
+        modes(); L.execute('SP = nil')
+        if hand: L.execute('W1, P1 = undo.PreviewChangeList("held")')
+        g.HALF(); a = lua('OPEN'); L.execute('MAKING = %d' % making); g.STOP(); L.execute('for k, f in pairs(MPZ.tUndoNil) do undo[k] = f end')
+        L.execute('for i = 1, 10 do if MAKING > 0 then MAKING = MAKING - 1 end if SP and coroutine.status(SP) ~= "dead" then assert(coroutine.resume(SP)) end end')
+        if hand: L.execute('undo.CancelPreview(P1)')
+        L.execute('W2, P2 = undo.PreviewChangeList("next")')
+        check('the co-op left in the middle of an action (%s, %s): its preview is closed, the next tool gets its own' % ('being made' if making else 'made', 'a tool in hand' if hand else 'no tool'), a is not None and lua('P2 ~= nil and OPEN == P2') and lua('EARLY') == 0 and lua('STALE') == 0, (a, lua('OPEN'), lua('EARLY'), lua('STALE')))
+modes(); g.REFUSE(); g.STOP(); check('an action refused, then the session stops: its preview is not cancelled twice', lua('OPEN') is None and lua('STALE') == 0, (lua('OPEN'), lua('STALE')))
+bad = [i + 1 for i, l in enumerate(src[src.index('-- incoming: apply peer actions'):].split('\n')) if 'tUndoPrev.CancelPreview(' in l]
+check('no action cancels its preview behind the back of HD.cancel', not bad, bad)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

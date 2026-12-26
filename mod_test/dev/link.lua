@@ -27,7 +27,7 @@ local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
 local function L(s) MPZ.log("LINK " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
-local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, GUESTS = true, GUESTQ = true, GUESTA = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
 -- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
 -- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
@@ -111,10 +111,10 @@ M.DropWorld = function()
   local c = MPZ.Coop
   if MPZ.bCoop and c and c.Uninstall then pcall(c.Uninstall) end   -- (a session that failed half way through its start)
   if c then MPZ.Coop = { H = {}, N = c.N, tInject = {}, tStats = c.tStats, bStopped = true } c = nil end   -- (c: it would keep them itself)
-  MPZ.PartSet, MPZ.tPrevLeft, MPZ.tOpen = nil, nil, nil   -- (tOpen: the last preview of that zoo; it was let go of after the load only)
+  MPZ.PartSet, MPZ.tPrevLeft, MPZ.tPeerLeft, MPZ.tOpen = nil, nil, nil, nil   -- (tOpen: the last preview of that zoo; it was let go of after the load only)
   -- The other modules of the session, and the functions the game's own objects call: they hold the interfaces and the tables of that zoo, and
   -- stayed until the next session took their place, a split second after the load, where a guest's game stopped five times on 26/12/2026.
-  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "Exhibit", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
+  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "Exhibit", "PlumbSync", "GuestSync", "TrackMsg", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
   MPZ.tTwin, MPZ.tReal, MPZ.tExTwin, MPZ.tExKnown = nil, nil, nil, nil   -- (the next zoo has the host's own animals)
   if MPZ.Drift then MPZ.Drift = { tExAsk = MPZ.Drift.tExAsk, tOutAsk = MPZ.Drift.tOutAsk, tAsk = MPZ.Drift.tAsk, nAsked = MPZ.Drift.nAsked, tSaid = MPZ.Drift.tSaid } end
   if MPZ.SimSync then MPZ.SimSync = { nSlow = MPZ.SimSync.nSlow } end
@@ -1257,7 +1257,7 @@ M.Events = function()
 end
 -- result of a N.poll(), whoever made it (this file or the session's pump): keeps track of the connections
 M.Seen = function(n)
-  if n >= 0 then local p = M.tPeers[N.from()] if p then p.tLastRx = now() p.tHeard = p.tLastRx end end
+  if n >= 0 then local p = M.tPeers[N.from()] if p then p.tLastRx = now() p.tHeard = p.tLastRx end else M.tDry = now() end
   M.Events()
 end
 
@@ -1627,10 +1627,11 @@ M.Tick = function()
     if M.sState == "waiting for guest" and t - (M.tWaitStart or t) > (M.tSpeedBefore and M.nWaitMax or M.nWaitAlone) then M.StopWaiting("loading took too long") end
   end
   for k, p in global.pairs(M.tPeers) do
-    -- (nor while the session applies an action of several frames: nothing is read meanwhile, so the silence is this game's own. One that
-    -- lasted 45 s closed every connection of a host, and the guests looked as if they had crashed)
-    if M.sState ~= "idle" or not p.tLastRx or bPumpAlive and MPZ.Coop and MPZ.Coop.bBusy then p.tLastRx = t
-    elseif t - p.tLastRx > 45 then
+    if M.sState ~= "idle" or not p.tLastRx then p.tLastRx = t
+    -- (nothing is read while a row of actions kept from before is applied: what the others sent meanwhile waits unread, and they
+    -- are not silent. Judged only when everything that arrived was read a moment ago. Two PCs, 25/12/2026: the zoo was sent
+    -- again after 45 s of edits. But one same action that lasts two minutes will never end: the link is made again)
+    elseif t - p.tLastRx > 45 and (t - (M.tDry or -100) < 5 or MPZ.Coop and MPZ.Coop.tAct and t - MPZ.Coop.tAct > 120) then
       L("peer " .. k .. " silent for 45 s: its connection is closed")
       M.tWhy[k] = "silent"
       if M.sRole == "host" then pcall(N.drop, k) else pcall(N.close) end

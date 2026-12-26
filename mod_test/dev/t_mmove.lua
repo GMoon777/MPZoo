@@ -2,16 +2,16 @@
 -- SingleFeatureUndoablePlacementModeBase): path chunks, and parts if asked, given to one composite object whose origin is
 -- put at the centre of what it holds, moved step by step while it is previewed, then committed.
 -- MPZ.tMm = { tPts = { {x, y, z}, ... } (a point on each chunk), tParts = { part ids } (or bGroup: MPZ.tGroupIds),
---   dx, dy, dz (how far), nYaw (degrees, turned about the centre), bClone, nSteps }.   Result in MPZ.sMm.
+--   bRide (the first ride too), dx, dy, dz (how far), nYaw (degrees, turned about the centre), bClone, nSteps }.   Result in MPZ.sMm.
 local Vector3, TransformQ, Quaternion = require("Vector3"), require("TransformQ"), require("Quaternion")
 local W = api.world.GetWorldAPIs()
 local ed, gt = W.editors, W.gameterrain
 local t = MPZ.tMm
 MPZ.sMm = "running"
-MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+MPZ.tTasks[#MPZ.tTasks + 1] = MPZ.Coop.AtTools(function()
   local pt
   local ok, r = pcall(function()
-    local Y = api.task.YieldFrame
+    local Y = coroutine.yield
     local function M(x) MPZ.log("MMOVE step: " .. x) end
     while api.undo.IsPreviewingChangeList() or api.undo.IsBusy() do Y() end
     local ids, seen = {}, {}
@@ -20,6 +20,11 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       if id and not seen[id] then seen[id] = true ids[#ids + 1] = id end
     end
     local tParts = t.tParts or (t.bGroup and MPZ.tGroupIds) or {}
+    local track
+    if t.bRide then
+      for _, n in pairs(W.rides:GetAllRides() or {}) do W.rides:CloseRide(n) track = api.track.GetTrackHolder(n) break end
+      if not track then return "REFUSED no ride" end
+    end
     if #ids == 0 and #tParts == 0 then return "REFUSED nothing there" end
     M("hierarchy, " .. #ids .. " chunk(s), " .. #tParts .. " part(s)")
     local clh = ed:CreateUndoOperationsHierarchy()
@@ -38,6 +43,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       if #tObj > 0 then clh:AddPartsToCompositeObject(comp, tObj) end
     end
     for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, t.bClone and true or false, #ids <= 25) end
+    if track then api.track.MoveTrack(clh, comp, track) end   -- (MultiFeatureMoveMode._AddTrackedRides)
     comp:DecayCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox)
     comp:SetCompositeOriginToOBBCentre()
     comp:AlignCompositeRotation()

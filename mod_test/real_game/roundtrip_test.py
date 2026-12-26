@@ -7,7 +7,7 @@ import sys, time, os, re
 from realgame_test import *
 import realgame_test as R
 D = os.path.join(HERE, "dev").replace("\\", "/") + "/"
-BUILD = ("PLACE", "PARTS", "MOVE", "DELETE", "BLUEPRINT", "PATH", "DELCHUNK", "DELVOL", "OUTLINE", "TERRAIN", "CKPT", "STAMP", "BARRIER", "FENCEOP", "HANDLES", "CHUNKS", "LAKE", "LAKEOP", "PNAME", "RIDEOP")
+BUILD = ("PLACE", "PARTS", "MOVE", "DELETE", "BLUEPRINT", "PATH", "DELCHUNK", "DELVOL", "OUTLINE", "TERRAIN", "CKPT", "STAMP", "BARRIER", "HANDLES", "CHUNKS", "LAKE", "LAKEOP", "PNAME")
 class Player(Guest):
     def on(self, f):
         super().on(f)
@@ -150,7 +150,7 @@ def main(n, mode, zoo):
     step("water filled in", "MPZ.tWater={sDo='add',x=%s,y=%s,z=%s}" % (x + 12, y - 1, z - 14), "sWater", "t_water.lua")
     step("fence closed", "MPZ.Coop.LocalBarrier('%s')" % fence(x - 6, y, z + 14, 6), None, None, True)
     gate = "MPZ.tGate={sDo='%s',x=%s,y=%s,z=%s,fx=1,fz=0}"
-    step("fence gate", gate % ("gate", x - 6, y, z + 8), "sGate", "t_gate.lua", True)
+    step("fence gate", gate % ("gate", x - 6, y, z + 8), "sGate", "t_fencegate.lua", True)
     # a fence as the tool draws it: post after post, closed on the first one, then changed
     fx, fz, S = x - 16, z + 8, 10
     Q = [(fx - S / 2, fz - S / 2), (fx + S / 2, fz - S / 2), (fx + S / 2, fz + S / 2), (fx - S / 2, fz + S / 2)]
@@ -158,7 +158,7 @@ def main(n, mode, zoo):
     step("drawn: first post", fen("post"), "sFence", "t_fence.lua", True)
     for i, w in enumerate(("first panel", "second panel", "third panel", "closing panel")): step("drawn: " + w, fen("panel", i), "sFence", "t_fence.lua", True)
     say("   habitats:", val("(function() local W=api.world.GetWorldAPIs() local r={} for _,e in ipairs(W.habitat:GetHabitats() or {}) do r[#r+1]=tostring(W.habitat:IsHabitatBoundaryComplete(e)) end return table.concat(r,' ') end)()"))
-    step("drawn: gate", gate % ("gate", Q[0][0] + 5, y, Q[0][1]), "sGate", "t_gate.lua", True)
+    step("drawn: gate", gate % ("gate", Q[0][0] + 5, y, Q[0][1]), "sGate", "t_fencegate.lua", True)
     step("drawn: panel raised", fen("raise", 1, ",nHigh=1"), "sFence", "t_fence.lua", True)
     step("drawn: panel of another material", fen("type", 2, ",sType='glass'"), "sFence", "t_fence.lua", True)
     step("drawn: panel curved", fen("curve", 2), "sFence", "t_fence.lua")
@@ -195,12 +195,12 @@ def main(n, mode, zoo):
     step("drawn: panel of another colour", fen("colour", 1), "sFence", "t_fence.lua", True)
     step("drawn: post moved", fen("movepost", 2), "sFence", "t_fence.lua", True)
     step("drawn: panel deleted", fen("delete", 3), "sFence", "t_fence.lua")
-    step("fence pillar", gate % ("pillar", x - 6, y, z + 14), "sGate", "t_gate.lua")
+    step("fence pillar", gate % ("pillar", x - 6, y, z + 14), "sGate", "t_fencegate.lua")
     bp = "MPZ.tBp={sPath='/run/Blueprints/Habitats/HAB_Afri_SemiAqua_M.blueprint',x=%s,z=%s,fx=1,fz=0}" % (x + 60, z)
     SITE[0] = x + 60
     step("blueprint placed", bp, "sBp", "t_bp2.lua", True)
-    step("blueprint net over it", gate % ("roof", x + 60, y, z), "sGate", "t_gate.lua", True)
-    step("blueprint net removed", gate % ("noroof", x + 60, y, z), "sGate", "t_gate.lua")
+    step("blueprint net over it", gate % ("roof", x + 60, y, z), "sGate", "t_fencegate.lua", True)
+    step("blueprint net removed", gate % ("noroof", x + 60, y, z), "sGate", "t_fencegate.lua")
     SITE[0] = x
     check("the game still answers", val("'up'") == "up"); check("the zoo was never sent again", G.zoos == 1, G.zoos)
     say("RESULT %d / %d" % (sum(RES), len(RES)))
