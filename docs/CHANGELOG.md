@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8-gm19 - one load for a delivery, not two (fork)
+
+- **A player who joined while animals were being delivered loaded the zoo twice** (26/12/2026, 22 s apart): the animal that was in its crate was missing
+  there, and the zoo was asked for while the next one was still in its own. It is now asked for once the host's deliveries are over (five minutes at most).
+
 ## 0.5.8-gm18 - what stands in one player's game stands in the others' (fork)
 
 - **The host's game refused every burrow entrance a guest placed** as "obstructed" (12 out of 12, 26/12/2026). An action the game refuses is tried once

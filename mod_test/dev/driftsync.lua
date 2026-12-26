@@ -168,7 +168,10 @@ MPZ.Coop.H.DRIFTQ = function()
   -- the host's dead animals too: a guest's game makes its own copy die (it stays in its list of dead animals, for a memorial)
   local d = {}
   for g in pairs(deadSet()) do d[#d + 1] = g end
-  return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",")
+  -- (w: animals are still on their way to a habitat here)
+  local K, bWay = MPZ.Link, false
+  pcall(function() bWay = K.tArrivalWait ~= nil or next(K.tTook or {}) ~= nil or K.OnTheirWay() > 0 end)
+  return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",") .. (bWay and "|w" or "")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
 local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
@@ -184,6 +187,7 @@ MPZ.Coop.H.DRIFTA = function(a)
   -- is shared again: at once, then a minute, three and ten minutes after the last time.
   local K, nMine = MPZ.Link, 0
   for i = #tExtra, 1, -1 do if K and K.tNew and K.tNew[tExtra[i][1]] then nMine = nMine + 1 table.remove(tExtra, i) end end
+  if nMissing == 0 then M.tWaySince = nil end
   if nMine > 0 then
     L(nMine .. " animal(s) brought from the hub never reached the host")
     local now = api.time.GetTotalTimeUnscaled()
@@ -212,6 +216,11 @@ MPZ.Coop.H.DRIFTA = function(a)
     end
     M.tBad.animals = 0
     M.tMine = nil   -- worked out again before the next comparison
+  elseif nMissing > 0 and a[4] == "w" and api.time.GetTotalTimeUnscaled() - (M.tWaySince or api.time.GetTotalTimeUnscaled()) < 300 then
+    -- A player who joins while animals are being delivered lacks those that were in a crate: asked for at once, the zoo came a second time with
+    -- the next one still in its crate (a host's log of 26/12/2026). One load, once all of them are there; asked all the same after five minutes.
+    if not M.tWaySince then M.tWaySince = api.time.GetTotalTimeUnscaled() L("animals are still being delivered at the host: its zoo is asked for afterwards") end
+    M.tBad.animals = 0   -- (compared again, and the list asked for again)
   elseif nMissing > 0 and M.bAuto then
     M.sLast = "animals: " .. nMissing .. " of the host's missing here"
     ask(M.sLast)
