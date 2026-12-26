@@ -111,7 +111,7 @@ M.DropWorld = function()
   local c = MPZ.Coop
   if MPZ.bCoop and c and c.Uninstall then pcall(c.Uninstall) end   -- (a session that failed half way through its start)
   if c then MPZ.Coop = { H = {}, N = c.N, tInject = {}, tStats = c.tStats, bStopped = true } c = nil end   -- (c: it would keep them itself)
-  MPZ.PartSet, MPZ.tPrevLeft = nil, nil
+  MPZ.PartSet, MPZ.tPrevLeft, MPZ.tOpen = nil, nil, nil   -- (tOpen: the last preview of that zoo; it was let go of after the load only)
   -- The other modules of the session, and the functions the game's own objects call: they hold the interfaces and the tables of that zoo, and
   -- stayed until the next session took their place, a split second after the load, where a guest's game stopped five times on 26/12/2026.
   for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
@@ -125,7 +125,8 @@ M.DropWorld = function()
   return true
 end
 -- The tasks of a session end at their next frame and hold its objects until then. When the zoo is left in the very frame that
--- stopped the session, it is done again three frames later, if that zoo is still there.
+-- stopped the session, it is done again three frames later, if that zoo is still there. And again every ten frames until it is gone: what the
+-- game's own tools let go of meanwhile was destroyed in the next zoo otherwise.
 local function zooNow() local ok, s = pcall(function() local w = api.world.GetActive() return tostring(w) .. " " .. tostring(api.world.GetScript(w)) end) return ok and s or nil end
 M.LeaveWorld = function()
   local ok, r = pcall(M.DropWorld)
@@ -137,6 +138,7 @@ M.DropAgain = function()
   if not d or (MPZ.nTicks or 0) < d.nTick then return false end
   M.tDrop = nil
   if not d.sZoo or zooNow() ~= d.sZoo then return false end
+  if (d.n or 0) < 60 then M.tDrop = { nTick = (MPZ.nTicks or 0) + 10, sZoo = d.sZoo, n = (d.n or 0) + 1 } end
   return (pcall(M.DropWorld))
 end
 local function startSession()
