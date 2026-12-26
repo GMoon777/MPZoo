@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.8-gm9 - animals from the hub no longer lost (fork)
+
+From the same evening. Replaces gm8. Simulated tests only so far.
+
+- **No zoo is shared while an animal is still in its crate.** Five animals were sent off to a habitat and one was left once everybody had that zoo. The zoo is
+  now shared once every animal is out of its crate, those of an earlier trip to the hub too, and the host's own as well.
+- **One player's zoo never takes the place of the host's if it lacks one of its animals.** The lists are compared first. The host's zoo is copied to the disk
+  before it is replaced (`before_1` to `before_3.bin` in the MPZoo folder), compared again after the load, and put back if an animal is missing.
+- **One player at a time sends animals from the hub**, the first one there. The others are told when they come in, before they buy. A send that is held says
+  that the animals were NOT sent and where they are, and a message comes when it is their turn.
+- Animals a player brought are no longer removed from that player's game because the host never received them: the zoo is shared again.
+
 ## 0.5.8-gm8 - a load that hangs lets go by itself (fork)
 
 Replaces gm7. Simulated tests only so far.

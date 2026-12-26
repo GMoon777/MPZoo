@@ -1,0 +1,75 @@
+"""Animals brought from the hub (dev/link.lua) by three players, the game closed: no zoo replaces another one while an animal is in a crate, a
+zoo that lacks animals of the host's is not taken, one that lost some in the load is taken back, and one player sends at a time.
+The small game and network are those of sync_test.py; it says nothing about how the real game saves an animal.   python arrive_test.py"""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+src = open(os.path.join(HERE, 'sync_test.py'), encoding='utf8').read()
+src = src[:src.index("game(0); G[0].execute('PARK")]
+# animals: guid -> "home" or "box"; a zoo saved with one in a box comes without it once loaded in another game
+src = src.replace('''local function copy() ''', '''W.animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} for g in pairs(PARK.animals) do r[#r + 1] = g end return r end }
+W.animals = { IsAlive = function() return true end, EntityIDToAnimalGUID = function(_, e) return e end, IsAnimalBoxed = function(_, e) return PARK.animals[e] == "box" end,
+  GetAnimalTransportData = function(_, e) return { bHasTransportJob = PARK.animals[e] == "box" } end }
+W.habitat = { GetHabitats = function() return { 1 } end, GetAnimalsInHabitat = function() return W.animalsDataHelpers.GetAllAnimalEntities() end }
+W.facilities = { GetAllExhibitEntityIDs = function() return {} end }
+W.ModeHelperComponent.GetCurrentMode = function() return PLACING and { tSelectedAnimals = PLACING } or {} end
+W.money = { c = 1000, GetCash = function(m) return m.c end, SetCash = function(m, v) m.c = v end, GetConservationCredits = function() return 0 end, SetConservationCredits = nop }
+local function copy() ''')
+src = src.replace('api.entity = any()', 'api.entity = any() '+'''api.planetHub = { MarketUISetAnimalToBeSentToZoo = function(id) SENTHUB = (SENTHUB or "") .. id .. ";" end, StorageUISetAnimalsToBeSentToZoo = nop }''')
+src = src.replace('SaveParkToFile = function()', 'SaveParkToFile = function(_, f)').replace('DISK = c return true end', 'for g, s in pairs(c.animals) do if s == "box" then c.animals[g] = nil end end FILES[f] = c if f:find("sync") then DISK = c end return true end')
+src = src.replace('RequestLoadParkFromFile = function()', 'RequestLoadParkFromFile = function(_, f) LOADFILE = f')
+src = src.replace('PARK = { parts', 'PARK = { animals = {}, parts').replace('{ parts = {}, staff', '{ animals = {}, parts = {}, staff')
+src = src.replace("g.LOADPARK = lambda: deep(L, G[0].globals().DISK)", "g.LOADPARK = lambda: loadpark(k)")
+# the file of a guest's zoo goes to the host
+src = src.replace("for d in G:\n                    if d and d in UP and m >> d & 1", "if k: G[0].execute('IN[#IN + 1] = { %d, \"FILE|BEGIN|1000\" } IN[#IN + 1] = { %d, \"FILE|END|1000\" }' % (k, k)); FROMG[0] = k; continue\n                FROMG[0] = 0\n                for d in G:\n                    if d and d in UP and m >> d & 1")
+FROMG = [0]; LOSE = []
+def loadpark(k):
+    L = G[k]; f = L.globals().LOADFILE
+    p = L.globals().FILES[f] if 'before' in f else G[FROMG[0]].globals().DISK
+    r = deep(L, p)
+    if k == 0 and LOSE and 'before' not in f: r.animals[LOSE.pop()] = None
+    return r
+exec(src)
+def zoo(k): return ' '.join(sorted(k2 + ('*' if v == 'box' else '') for k2, v in G[k].globals().PARK.animals.items()))
+def zoos(): return [zoo(k) for k in sorted(G)]
+def hub(k): G[k].execute('MPZ.Link.InHub = function() return true end'); frames(12)
+def back(k): G[k].execute('MPZ.Link.InHub = function() return false end')
+def send(k, a): G[k].execute('api.planetHub.MarketUISetAnimalToBeSentToZoo("%s")' % a)
+def said(k, s): return any(s in x for x in G[k].globals().MPZ.Lobby.SAID.values())
+def arrive(k, *g):   # what the game does with animals sent: in crates, to be placed
+    G[k].execute(''.join('PARK.animals.%s = "box" ' % x for x in g) + 'PLACING = { %s }' % ', '.join('"%s"' % x for x in g))
+def home(k, *g): G[k].execute(''.join('PARK.animals.%s = "home" ' % x for x in g) + 'PLACING = nil')
+game(0); G[0].execute('PARK = { animals = { hare1 = "home", hare2 = "home" }, parts = { [1] = 10 }, staff = {}, zones = {} } MPZ.Link.Start("host")')
+frames(100); join(1); frames(400); join(2); frames(600)
+check('three players in the same zoo', zoos() == ['hare1 hare2'] * 3 and state() == [IDLE] * 3, zoos())
+# a guest brings two animals; one takes long to get home
+hub(1); check('the others are told whose turn it is', G[2].eval('MPZ.Link.ArrivalsTaken()') is not None and host('MPZ.Link.ArrivalsTaken()') is not None and G[1].eval('MPZ.Link.ArrivalsTaken()') is None)
+send(1, 'a1'); check('the first one in the hub may send', G[1].globals().SENTHUB == 'a1;')
+hub(0); check('the host is told on its way in', said(0, 'wait for their turn'))
+send(0, 'b1'); check('the host\'s send is held, and it says so', host('SENTHUB') is None and said(0, 'NOT SENT'))
+arrive(1, 'cat1', 'cat2'); back(1); back(0); frames(200); n = host('LOADS'); G[1].execute('PLACING = nil PARK.animals.cat1 = "home"'); frames(2400)
+check('one still in its crate: the zoo is not shared', host('LOADS') == n and zoo(0) == 'hare1 hare2', (host('LOADS'), zoos()))
+home(1, 'cat2'); frames(2500)
+check('all at home: everybody has all the animals', zoos() == ['cat1 cat2 hare1 hare2'] * 3 and state() == [IDLE] * 3, (zoos(), state()))
+check('the held player is told when its turn has come', said(0, 'It is your turn'))
+hub(0); send(0, 'b1'); check('... and its send goes through', host('SENTHUB') == 'b1;'); arrive(0, 'bint1', 'bint2'); back(0); frames(300)
+home(0, 'bint1', 'bint2'); frames(2500); check('the host\'s animals reach everybody', zoos() == ['bint1 bint2 cat1 cat2 hare1 hare2'] * 3, zoos())
+# a birth in the host's zoo that the guest never received
+G[0].execute('PARK.animals.baby = "home"'); hub(2); G[2].execute('SENTHUB = nil'); send(2, 'a2'); n = G[2].globals().LOADS
+check('a guest whose zoo lacks an animal of the host\'s: its send is held', G[2].globals().SENTHUB is None and said(2, 'brought up to date first'))
+back(2); frames(1500); check('... its zoo is brought up to date, then it is told to send', G[2].globals().LOADS == n + 1 and 'baby' in zoo(2) and said(2, 'It is your turn'), (zoos(), G[2].globals().LOADS - n))
+# ... and one after the animals were sent
+G[0].execute('MPZ.Link.Resync()'); frames(900)
+hub(1); send(1, 'a2'); arrive(1, 'dog1'); G[0].execute('PARK.animals.baby2 = "home"'); back(1); frames(100); home(1, 'dog1'); n = host('LOADS'); frames(2500)
+check('a guest\'s zoo that lacks an animal of the host\'s is not taken', host('LOADS') == n and 'baby2' in zoo(0) and said(1, 'Your zoo did not have'), (zoos(), host('LOADS')))
+check('... and that guest has the host\'s animals', 'baby2' in zoo(1) and 'hare1' in zoo(1) and state() == [IDLE] * 3, (zoos(), state()))
+G[0].execute('MPZ.Link.Resync()'); frames(900)
+# an animal lost in the load itself
+hub(2); send(2, 'a3'); arrive(2, 'owl1'); back(2); frames(100); home(2, 'owl1'); LOSE.append('hare1'); n = host('LOADS'); frames(4000)
+check('animals lost in the load: the host\'s own zoo is put back', host('LOADS') == n + 2 and 'before' in host('LOADFILE') and all('hare1' in z and 'baby' in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), host('LOADS') - n, state()))
+# the host moves an animal of its own while a guest shares
+G[0].execute('PARK.animals.hare2 = "box"'); hub(1); send(1, 'a4'); arrive(1, 'emu1'); back(1); frames(100); home(1, 'emu1'); n = host('LOADS'); frames(1500)
+check('an animal of the host\'s in a crate: the guest waits', host('LOADS') == n and 'emu1' in zoo(1), (zoos(), host('LOADS') - n))
+G[0].execute('PARK.animals.hare2 = "home"'); frames(2500); check('... then it is shared', all('emu1' in z and 'hare2' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
+# a player who leaves from the hub does not keep the turn
+hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
+print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
