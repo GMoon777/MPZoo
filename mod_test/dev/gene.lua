@@ -53,7 +53,13 @@ local function shown(e)
 end
 local function sameGenes(a, b) return a:sub(1, 24) == b:sub(1, 24) and a:sub(37, 60) == b:sub(37, 60) end
 local function bits(v) return string.format("%08x", (string.unpack("<I4", string.pack("<f", v)))) end
-local function described(e) local s = shown(e) return s and string.format("%08x", e) .. "," .. bits(A:GetAppearancePatternValue(e)) .. "," .. bits(A:GetAppearanceColourValue(e)) .. "," .. s .. ";", s end
+-- What the library looks for. A lookalike was given its colour and pattern after it was made, and that changes the living animal only: the
+-- game's record keeps the first ones (MPZ.tFirstLook) until put writes them too. Every other try goes by those shown now.
+local function described(e, nTry)
+  local s, t = shown(e), MPZ.tFirstLook and MPZ.tFirstLook[tostring(A:EntityIDToAnimalGUID(e))]
+  if not t or (nTry or 0) % 2 == 1 then t = { A:GetAppearancePatternValue(e), A:GetAppearanceColourValue(e) } end
+  return s and string.format("%08x", e) .. "," .. bits(t[1]) .. "," .. bits(t[2]) .. "," .. s .. ";", s
+end
 local function text()
   local n, t = tLib.text(), {}
   for i = 0, (n - 1) // 8 do t[#t + 1] = string.pack("<i8", tLib.word(i)) end
@@ -88,11 +94,13 @@ local function step()
         sOut[#sOut + 1] = record(j.g, e, r)
         drop(j)
       else
-        local n = tLib.put(i - 1, j.sGenes, j.nAge, j.sTail, math.floor((tonumber(tostring(A:GetAge(e))) or 0) * 3600))
+        local n = tLib.put(i - 1, j.sGenes, j.nAge, j.sTail, math.floor((tonumber(tostring(A:GetAge(e))) or 0) * 3600),
+          bits(A:GetAppearancePatternValue(e)) .. bits(A:GetAppearanceColourValue(e)))
         local ok, sAfter = pcall(shown, e)
         if n and n > 0 and ok and sAfter and sameGenes(sAfter, j.sGenes) then
           M.nWritten = M.nWritten + 1
           M.tDone[j.g] = true
+          if MPZ.tFirstLook then MPZ.tFirstLook[tostring(A:EntityIDToAnimalGUID(e))] = nil end
           L(j.g:sub(1, 8) .. " has the genes and the age of the original (" .. n .. ")")
           drop(j)
         else again(j, "written in " .. tostring(n) .. " places, not shown") end
@@ -108,7 +116,7 @@ local function step()
     if #tRun < 5 and t >= j.t then
       mine = mine or live()
       local e = mine[j.g]
-      local ok, d = pcall(described, e or 0)
+      local ok, d = pcall(described, e or 0, j.n)
       if e and ok and d then tRun[#tRun + 1] = { j = j, e = e } s = s .. d else tRun.tBad = tRun.tBad or {} tRun.tBad[#tRun.tBad + 1] = j end
     end
   end
