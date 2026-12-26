@@ -93,6 +93,7 @@ end
 
 ---------------------------------------------------------------- session modules
 M.StopSession = function(sWhy)
+  if sWhy ~= "resync" and sWhy ~= "rebase" then M.bPlayed = nil end
   if not MPZ.bSession then return end
   L("session stop (" .. tostring(sWhy) .. ")")
   -- the species pinned to the habitats are remembered from one session on this zoo to the next only (setsync.lua)
@@ -333,6 +334,7 @@ end
 local function syncOver(sWhy)
   M.LaterNow()
   M.tTargets, M.bPartial = nil, false
+  M.bPlayed = true
   M.bOwed = nil
   M.tWait = nil
   M.sState = "idle" M.bHostSyncing = false
@@ -424,8 +426,11 @@ local function hostSync(tOnly)
     if not M.tPeers[k].bBusy then nAll = nAll + 1 end   -- (one that still loads the zoo sent before asks for this one afterwards)
     if not M.tPeers[k].bBusy and k ~= M.nSyncExclude and (not tOnly or tOnly[k]) then tTo[#tTo + 1] = k nMask = nMask | (1 << k) end
   end
+  -- Nobody waits for somebody else's load, not even when the only guest, or every guest, loads: with two players each of these loads stopped the
+  -- game for both (11 minutes in two hours, evening of 26/12/2026). From scratch, and paused: the start of a game, and a guest's zoo taken by the host.
+  if M.nSyncExclude or not (MPZ.bSession and MPZ.Coop and MPZ.Coop.Rejoin) or MPZ.bPauseLoads then tOnly = nil
+  elseif not tOnly and M.bPlayed then tOnly = {} for _, k in global.ipairs(tTo) do tOnly[k] = true end end
   M.nSyncExclude = nil
-  if #tTo == nAll or not (MPZ.bSession and MPZ.Coop and MPZ.Coop.Rejoin) then tOnly = nil end   -- everybody: from scratch, as before
   M.tTargets, M.tLater, M.bPartial = {}, {}, tOnly ~= nil
   for _, k in global.ipairs(tTo) do M.tPeers[k].bJoins = nil M.tTargets[k] = true M.tNeed[k] = nil M.tNeedLast[k] = now() end
   -- A guest that lost its connection and made it again during the save has the same slot and was not told of this zoo: it got a file it did

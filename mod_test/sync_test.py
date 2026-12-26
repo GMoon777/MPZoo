@@ -204,6 +204,14 @@ G[1].execute('MPZ.Link.Resync()'); n = loads()[0]; i = 0
 while loads()[0] == n and i < 900: frames(1); i += 1
 G[1].execute('LOADING = 1e9'); frames(int(110 / (host('1') and 1) * 30)); check('one that never comes back: named to everybody', any('for a long time' in x for x in host('MPZ.Lobby.SAID').values()), list(host('MPZ.Lobby.SAID').values())[-3:])
 G[1].execute('LOADING = 5'); frames(400)
+# everybody gets the zoo (animals brought by the host, a resynchronisation asked for): nobody is paused, what the host does meanwhile comes too
+a, p, d = loads(), 0, [G[i].eval('DONE') or '' for i in (1, 2)]
+G[0].execute('MPZ.Link.bWantSync = true')
+for i in range(900):
+    frames(1); p += host('HUD.bPaused') is True
+    if i == 80: G[0].execute('MPZ.Coop.N.send("DO|late")')
+check('everybody loads the zoo: the game is never paused', p == 0 and loads() == [a[0] + 1, a[1] + 1] and state() == [IDLE] * 3, (p, a, loads(), state()))
+check('... and what the host does meanwhile is done there too, once', [(G[i].eval('DONE') or '').count('late') - d[i - 1].count('late') for i in (1, 2)] == [1, 1], [G[i].eval('DONE') for i in (1, 2)])
 # the same player on a new connection, the old one not known to be dead: one place, not two
 G[0].execute('EV[#EV + 1] = 3'); G[2].execute('MPZ.Link.Events()')
 h = [s for k, d, s in WIRE if k == 2 and s.startswith('HELLO|')][-1]; G[0].eval('function(s) IN[#IN + 1] = { 3, s } end')(h); frames(3)

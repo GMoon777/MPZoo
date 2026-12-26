@@ -62,7 +62,7 @@ If the card does not appear (after a game update, for instance), a simpler dialo
 
 The port (47800) is set in `MPZoo\config.lua` in the game's folder. The password chosen in **Host a game** is kept there for the next time.
 
-**While guests load the zoo, the game is paused for everyone** and goes on, at the same speed, once the last one is ready; the session panel says who is still loading. Nobody holds the others up: a player whose game crashes or loses its connection is no longer waited for, one that takes more than 3 minutes is let go (it comes back by itself), and the host can click **Stop waiting**. A guest that is ready can already build meanwhile.
+**When a game starts, it waits, paused, until every guest has loaded the zoo**, and goes on at the same speed; a load later in the game stops nobody else, except while the host takes over the zoo of a guest who brought animals; the session panel says who is still loading. Nobody holds the others up: a player whose game crashes or loses its connection is no longer waited for, one that takes more than 3 minutes is let go (it comes back by itself), and the host can click **Stop waiting**. A guest that is ready can already build meanwhile.
 
 A lost connection reconnects by itself, and the guest receives the host's zoo again. When the game closes, the launcher shows a short thank-you window with the ways to support the mod.
 

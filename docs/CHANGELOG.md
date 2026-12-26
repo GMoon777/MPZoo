@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8-gm15 - the game no longer stops while somebody loads (fork)
+
+- **No pause for the others while a player loads the zoo**, also when the only guest or every guest loads. It was already so for one guest out of two;
+  with two players every load stopped the game for both. What is done meanwhile reaches the player who loads afterwards. Still paused: the start of
+  a game, and while the host takes over the zoo of a guest who brought animals.
+
 ## 0.5.8-gm14 - a tool that can place nothing any more gets out of it (fork)
 
 - **A guest could place nothing after a load that took more than a minute** (26/12/2026; the piece could not be seen, the game said "blocked"). The
