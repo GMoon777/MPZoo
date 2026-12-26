@@ -276,14 +276,10 @@ local function make(s)
   local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.-)~(.*)$")
   local h = g and MPZ.SetSync and MPZ.SetSync.Find(sKey)
   if not h then return nil end
-  local m = W.money
   local ok, r = pcall(function()
     local x, y, z = sPos:match("([^,]+),([^,]+),([^,]+)")
     local v = require("Vector3"):new(tonumber(x), tonumber(y), tonumber(z))
-    local c = m and m:GetCash()
-    local r = W.facilities:CreateAnimalInHabitatAtTransform(h, math.tointeger(tonumber(sG)), math.tointeger(tonumber(sAdult)), sSpecies, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
-    if c and m:GetCash() < c then m:SetCash(c) end   -- (the game asks its price: it was paid in the hub)
-    return r
+    return W.facilities:CreateAnimalInHabitatAtTransform(h, math.tointeger(tonumber(sG)), math.tointeger(tonumber(sAdult)), sSpecies, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
   end)
   local e, tok = nil, nil
   if ok and type(r) == "table" then e, tok = r.nEntityID, r.completionToken end

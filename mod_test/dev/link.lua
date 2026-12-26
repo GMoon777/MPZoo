@@ -353,7 +353,7 @@ end
 M.StopWaiting = function(sWhy)
   if not M.tWait then return 0 end
   local n = 0
-  for k in global.pairs(M.tWait) do n = n + 1 sendTo(k, "BYE|too slow") pcall(N.drop, k) end
+  for k in global.pairs(M.tWait) do n = n + 1 M.tWhy[k] = "too slow" sendTo(k, "BYE|too slow") pcall(N.drop, k) end
   L("stopped waiting for " .. n .. " guest(s): " .. tostring(sWhy))
   M.Events()
   local t = {}
@@ -632,7 +632,10 @@ local function onFrame(s, k)
     if M.sRole ~= "host" then return end
     if M.tRefused[k] then return end   -- already told why
     -- told why, then left 2 s to read it: a connection closed at once, while the guest is still writing, loses what it had not read
-    local function refuse(sWhy, sErr) sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr M.tRefused[k] = now() + 2 end
+    local function refuse(sWhy, sErr)
+      sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr M.tRefused[k] = now() + 2
+      if MPZ.Lobby and MPZ.Lobby.OnRefused then pcall(MPZ.Lobby.OnRefused, a[5], sWhy:find("^version") and "version" or sWhy:find("password") and "password" or "full", a[2]) end
+    end
     if a[2] ~= tostring(MPZ.sVersion) then refuse("version " .. tostring(MPZ.sVersion) .. " here, " .. tostring(a[2]) .. " there", "version mismatch: " .. tostring(a[2])) return end
     if (a[3] or "") ~= pass(M.sPassword) then refuse("wrong password", "a guest gave a wrong password") return end
     if MPZ.Lobby and MPZ.Lobby.Full and MPZ.Lobby.Full() then refuse("full", "a guest found the game full") return end
@@ -643,6 +646,7 @@ local function onFrame(s, k)
     for j, p in global.pairs(M.tPeers) do
       if j ~= k and p.bHello and (sUid ~= "" and p.sUid == sUid or sName ~= "" and p.sName == sName and p.tHeard and now() - p.tHeard > 6) then
         L("peer " .. j .. " is the same player as " .. k .. ": the old connection is closed")
+        M.tWhy[j] = "again"
         pcall(N.drop, j)
         M.PeerLost(j)
         break
@@ -670,7 +674,7 @@ local function onFrame(s, k)
   elseif c == "LOBBY" or c == "CHAT" then
     if c == "LOBBY" and a[2] == "AWAY" and M.sRole == "guest" then M.away(k, a[3] == "1") end
     if MPZ.Lobby and MPZ.Lobby.OnFrame then local ok, err = pcall(MPZ.Lobby.OnFrame, a, k) if not ok then L("lobby frame error " .. tostring(err)) end end
-  elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
+  elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2] if M.sRole == "host" then M.tWhy[k] = a[2] end
   elseif c == "RESYNC" then
     L("recv " .. s)
     if a[2] == "BEGIN" and M.sRole == "guest" and M.sState == "loading" then
@@ -1202,12 +1206,16 @@ local function hostLoad()
   M.sState = "hostloading" M.tLoadStart = now() M.tReady = nil
 end
 -- peers that arrived or left (the library's events)
+M.tWhy = M.tWhy or {}   -- why a connection ends, when it is known before it does
 local function peerLost(k)
+  local sWhy, sWas = M.tWhy[k], M.sRole == "host" and (M.tAway and M.tAway[k] == "hub" and "h" or M.Status(k)) or nil
+  M.tWhy[k] = nil
+  if M.sRole == "guest" then M.sLostWhy = sWhy end
   if M.tAhead then local t = {} for _, e in global.ipairs(M.tAhead) do if e.k ~= k then t[#t + 1] = e end end M.tAhead = t end   -- (read from the connection that is gone)
   M.tRefused[k] = nil
   M.tNeed[k], M.tFails[k], M.tNeedLast[k], M.tDiffer[k] = nil, nil, nil, nil
   if M.tLater then local t = {} for _, e in global.ipairs(M.tLater) do if e.k ~= k then t[#t + 1] = e end end M.tLater = t end
-  L("peer " .. k .. " lost")
+  L("peer " .. k .. " lost (" .. tostring(sWhy or "no reason given") .. (sWas ~= "p" and ", was " .. tostring(sWas) or "") .. ")")
   M.tPeers[k] = nil
   if M.tAway then M.tAway[k] = nil end
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
@@ -1217,7 +1225,7 @@ local function peerLost(k)
   if M.sRole == "host" then
     syncAnswered(k)
     if M.sState == "handoff" and M.nHandoffFrom == k then M.HandoffAbort("the guest left") end
-    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false) end
+    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false, nil, sWhy, sWas) end
   elseif bWasUp then
     M.bAsked = false
     M.sBringing = nil   -- told again after the next HELLO
@@ -1232,6 +1240,7 @@ M.Events = function()
     if not e or e == 0 then break end
     if e > 0 then
       M.tPeers[e] = { tLastRx = now() }
+      M.tWhy[e] = nil
       L("peer " .. e .. " connected")
       updateUp()
       if M.sRole == "guest" then
@@ -1603,6 +1612,7 @@ M.Tick = function()
     if M.sState ~= "idle" or not p.tLastRx or bPumpAlive and MPZ.Coop and MPZ.Coop.bBusy then p.tLastRx = t
     elseif t - p.tLastRx > 45 then
       L("peer " .. k .. " silent for 45 s: its connection is closed")
+      M.tWhy[k] = "silent"
       if M.sRole == "host" then pcall(N.drop, k) else pcall(N.close) end
       M.Events()
       if M.tPeers[k] then peerLost(k) end

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8-gm27 - Escape, the Multiplayer card, and who was disconnected and why (fork)
+
+- **Escape closes the multiplayer window**, in the main menu and in a zoo, also while something is being typed. The same press does nothing else in the game.
+- **The Multiplayer card comes with the others.** The mod waited 180 turns of the game after the main menu was there, about four seconds (guest's log: 3.3 to
+  4.5 s). It waits 10 now, and the script waits by itself for a page that is still being read.
+- **The chat says who was disconnected and why**: left, took too long to load, no answer for 45 seconds, or the connection broke off, with what that player was
+  doing (loading the zoo, in the hub). It says when they are back, and when somebody could not join (another version, wrong password, game full). A guest
+  reads why the host is gone, and when it is connected again. Before, all of these read "left the game" or nothing.
+- Making an animal costs nothing in the game (checked in the real game): the host's cash is left alone.
+
 ## 0.5.8-gm26 - a guest's new animals appear without a load (fork)
 
 - **When a guest brings animals from the hub, nobody loads the zoo any more.** The guest used to hand its whole zoo over, and the host and the third player

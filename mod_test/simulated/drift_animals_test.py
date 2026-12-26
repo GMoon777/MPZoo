@@ -81,7 +81,7 @@ L.execute('NOGO = true HZ.panda = 1 for _ = 1, 12 do round() end'); check('one t
 L.execute('''NOGO, MPZ.bNoGuestLook, MPZ.tTwin, SAID, MADE, NEXT, LATE, ASKED = false, nil, {}, {}, {}, 10, false, 0
   HZ, GZ = { a = 1 }, { a = 1, fox = 1, owl = 1 } Z = GZ
   CASH = 1000 W0.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, GetConservationCredits = function() return 5 end, SetConservationCredits = function(_, v) CC = v end }
-  local mk = W0.facilities.CreateAnimalInHabitatAtTransform W0.facilities.CreateAnimalInHabitatAtTransform = function(...) local r = mk(...) if r then CASH = CASH - 965 end return r end
+ 
   MPZ.SetSync = { Key = function(h) return "key" .. h end, Find = function(k) return k == "key7" and 8 or nil end }
   local K = MPZ.Link K.tNew, K.tBefore, K.DONE = { fox = true }, { a = true }, 0 K.GiveDone = function() K.DONE = K.DONE + 1 end
   function turn() NOW = NOW + 61 QUEUE = {} MPZ.Drift.GiveTick() while #QUEUE > 0 do local r = call(HZ, table.remove(QUEUE, 1)) if LATE then return end if r:find("^NEWB|") then call(GZ, r) end end end''')

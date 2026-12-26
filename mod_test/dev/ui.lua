@@ -6,9 +6,13 @@
 -- The page says what the player did with window.__mpzOut (read by lobby.lua); lobby.lua answers with MPZ.set / MPZ.saves /
 -- MPZ.chat / MPZ.open. Nothing of the game's own page is changed apart from the added card.
 return function(bFrench)
-  return "(function(){\nvar FR = " .. (bFrench and "true" or "false") .. ";\n" .. [==[
+  return "(function main(){\nvar FR = " .. (bFrench and "true" or "false") .. ";\n" .. [==[
 if (location.href.indexOf('Frontend.html') < 0) return 'other page';
 if (window.MPZ) return 'already there';
+if (!document.body || !document.head) {   // handed over while the page is still being read
+  if (!window.__mpzWait) { window.__mpzWait = true; document.addEventListener('DOMContentLoaded', main); }
+  return 'waiting for the page';
+}
 function T(f, e) { return FR ? f : e; }
 var out = window.__mpzOut = [];
 function send() { out.push(Array.prototype.slice.call(arguments).join('\u001f')); }
@@ -126,6 +130,17 @@ function toast(text) {
   setTimeout(function () { if (e.parentNode) e.parentNode.removeChild(e); }, 7000);
 }
 
+// closes what is open of the window or the panel -> whether there was something to close
+function shut() {
+  var game = S.where === 'game', was = game ? panelOpen && !!S.role : opened;
+  if (game) { panelOpen = false; send('panel', '0'); } else { opened = false; send('shut'); }
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // (or the keys would still go to a hidden field)
+  paint();
+  return was;
+}
+// Escape, also while something is being typed; the game's own Escape is held by lobby.lua meanwhile
+window.addEventListener('keydown', function (ev) { if (ev.keyCode === 27 && shut()) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+
 // ---------------------------------------------------------------- the menu
 var root = h('div'); root.id = 'mpz_root';
 var tabHost = h('div', 'mpz-tab', T('Héberger une partie', 'Host a game'));
@@ -140,7 +155,7 @@ nameIn.addEventListener('focus', function () { typing.name = true; });
 nameIn.addEventListener('blur', function () { typing.name = false; sayName(); });
 onEnter(nameIn, function () { nameIn.blur(); });
 var closeX = h('div', 'mpz-x', '×');
-closeX.addEventListener('click', function () { opened = false; send('shut'); paint(); });
+closeX.addEventListener('click', shut);
 var headVer = h('div', 'mpz-small');   // the installed version of the mod: every player needs the same
 var head = h('div', 'mpz-head', null, h('div', 'mpz-title', 'MPZoo – ' + T('Multijoueur', 'Multiplayer')), headVer, tabs, h('div', 'mpz-grow'),
   h('div', 'mpz-small', T('Pseudo', 'Player name')), (function () { nameIn.style.marginLeft = '1vh'; return nameIn; })(), closeX);
@@ -251,10 +266,10 @@ function playersInto(box, title) {
 // ---------------------------------------------------------------- in a zoo: button, panel, messages
 var badge = h('span', 'mpz-badge');
 var tog = h('div', null, null, h('span', null, 'MPZoo'), badge); tog.id = 'mpz_tog';
-tog.addEventListener('click', function () { panelOpen = !panelOpen; if (panelOpen) unread = 0; paint(); bottom(); });
+tog.addEventListener('click', function () { panelOpen = !panelOpen; if (panelOpen) unread = 0; send('panel', panelOpen ? '1' : '0'); paint(); bottom(); });
 var panTitle = h('div', 'mpz-title mpz-grow'), panPlayers = h('div', 'mpz-box'), panState = h('div', 'mpz-small mpz-mut');
 var panX = h('div', 'mpz-x', '×');
-panX.addEventListener('click', function () { panelOpen = false; paint(); });
+panX.addEventListener('click', shut);
 var bResync = btn('mpz-sec', T('Resynchroniser', 'Resynchronise'), function (ev, b) {
   send('resync'); off(b, true); setTimeout(function () { off(b, false); }, 120000);
 });
@@ -367,6 +382,7 @@ function lit(c, on) {
     e.className = on ? s + ' hover focused' : s;
   });
 }
+var cardFast = 0;   // looked for often until it is there the first time
 function card() {
   try {
     if (document.getElementById('mpzoo_card')) return;
@@ -383,6 +399,7 @@ function card() {
     c.addEventListener('mouseleave', function () { lit(c, false); });
     c.addEventListener('click', function () { lit(c, false); MPZ.open(); });
     box.appendChild(c);
+    if (cardFast) { clearInterval(cardFast); cardFast = 0; }
     send('card');
   } catch (ex) { }
 }
@@ -391,12 +408,13 @@ window.MPZ = {
   set: function (s) { var k; for (k in s) S[k] = s[k]; if (s.fr !== undefined) FR = !!s.fr; paint(); },
   saves: function (l) { saves = l || []; paintSaves(); },
   chat: function (c) { addLine(c); },
+  close: shut,
   open: function (keep) { opened = true; send('open', keep ? 'keep' : ''); paint(); }
 };
 var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 document.body.appendChild(root); document.body.appendChild(tog); document.body.appendChild(panel); document.body.appendChild(toasts);
 paint(); paintSaves();
-card(); setInterval(card, 500);
+cardFast = setInterval(card, 50); card(); setInterval(card, 500);
 send('hello');
 return 'installed';
 })()]==]
