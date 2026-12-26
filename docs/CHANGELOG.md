@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.9-gm32 - the original's 0.5.9 and the fork's fixes together (fork)
+
+- **Everything of the original's 0.5.9 is in** (its own section is below): the visitors' window and the finances for everybody, the water network, the roofs of
+  habitats, rounded and painted paths, the track of a ride piece by piece, buildings that no longer vanish after a save, and its crash fixes.
+- **Where both had mended the same thing, one version was kept:**
+  - Changes to a fence, gates, pillars and nets: the original's. It also covers posts that move, colours and a whole habitat that is moved. Kept from the
+    fork: every post and panel is looked for before anything is changed, so a fence that differs is refused instead of half changed.
+  - Rides: the original's. It also shares the building of the track. The fork had only shared opening, tests, prices, names, trains and colours.
+  - A player cut off behind a long queue of actions: the two were combined.
+  - The preview of an action left open when a session ends: the original's.
+  - Exhibit animals from storage: the fork's names for them first, then the original's look into storage.
+- **Undo with rides, gates and pipes.** Each game names its steps so that an undo never takes back another one; the steps of the original's new messages are counted too.
+- A station that was moved is found again by its place with the fork's names for objects as well.
+- A guest's questions to the host no longer count as building, for all of the fork's questions too: they kept the check for a quiet moment from ever ending.
+- To install by hand, copy the whole MPZoo folder: there are new files (`trackmsg.lua`, `plumbsync.lua`, `guestsync.lua`).
+
 ## 0.5.8-gm31 - exhibit animals without a load (fork)
 
 - **An animal added to an exhibit, by anybody, appears in every game without a load.** A birth, a death, a sale or a purchase in an exhibit used to leave the zoos different
@@ -321,6 +337,63 @@ players (`sync_test.py`); **not tried in the real game yet**.
 - **An open tool that blocks the others' actions** is put down after 300 frames.
 - **Staff hired by two guests** no longer get the same name in the messages (the second one was refused everywhere).
 - "Stop waiting" asks for a second click: it disconnects the players still loading.
+
+## 0.5.9 - the window of the visitors for everybody; leaving a co-op game with an object in hand
+
+- **New: the window of the visitors shows the same thing to everybody**: how many, their satisfaction, energy, hunger, thirst,
+  toilets and education, what they spend, their thoughts and how many share them, the favourite species and the graphs, as
+  well as the thoughts shown for the entrance, a shop, an exhibit or a habitat. They are those of the host's game. The people seen
+  walking in the zoo are still each game's own.
+- **New: the finances and the sales of the shops are those of the host for everybody**: this season, the seasons before, the whole
+  history with its graph, and what each shop sold, earned and cost, in its window and in the list of the facilities; the donation
+  boxes, and the seasons an objective about the profit counts, as well.
+- **New: the track of a transport ride is built together without the zoo being sent again**: a station placed, pieces added,
+  changed and removed, the station made longer, the whole ride moved, turned or demolished, its ways in and out, the colours of
+  the track and of the trains, with undo and redo. A track another player is editing closes the track editor of this one first.
+- **New: the water network** (the pipes between the lakes and the water filters, and their junctions) is built together. It was
+  sent in no version before: only the player who made it had it.
+- **New: the roofs of the habitats and their pillars** are sent: laid, changed, moved, removed. A roof was in one game only.
+- **New: the gate of a habitat and the way in of an aquarium** are sent as they are, placed, removed or moved; the whole zoo was sent
+  again each time one was placed or removed by hand, and one that was moved stood where it was in the other games.
+- **Fixed: a fence changed where it stands** (made higher, of another kind, painted, a post pulled up or moved, a whole habitat pulled to another place) was changed for the player
+  who did it only. And a fence that closes no habitat is now found in the other games.
+- **Fixed: a piece of path demolished together with pieces another game did not have** stayed there, and every path laid in its place
+  was refused afterwards.
+- **Fixed: an animal that died in the zoo of the host could be made to die again every twenty seconds in the game of a guest.**
+- The emergency capture of an animal that got out, asked by one player, is asked for everybody.
+- **New: the corners of a path rounded, the path paint brush, and holes cut in a path**, are sent as they are; the zoo was sent
+  again each time.
+- **New: a transport ride moved in the same selection as plants, scenery or pieces of path** is moved with them in the other
+  games, in one step for undo; the zoo was sent again.
+- With three players or more, a selection of paths and scenery moved by a guest could move other parts in the game of another
+  guest.
+- **Transport rides**: the tests of a ride started by one player start for everybody, and its name is shared (neither was sent). Its
+  number of trains and their speed no longer send the whole zoo again. Its opening, its ticket price and the loading rules and names
+  of its stations now find the ride by its first station.
+- **Fixed: a building or a wall placed by another player was lost when the zoo was saved and loaded again.** The game keeps what
+  stands on a grid in groups and does not save it otherwise; the group was not sent. It was there on the screen of everybody
+  until the zoo was loaded, by a player who joined for example. Present in all the versions until 0.5.8. What was already lost does not come back.
+- **Fixed: the game could stop while drawing, now and then, when another player changed a path or a station.** The game
+  redraws its paths in the background, and the changes of the others were made at a moment of the frame when it may be reading them.
+  They are now made at the same moment as the changes of the game's own tools. Found and compared on two PCs: the same series of changes
+  stopped the game within a minute before.
+- **Fixed: the game could stop when another player placed a building while the list of the facilities was open.** The game reads that
+  list again and again, and stops on a building that is only a preview yet. The list now shows what it had just before
+  until the building is there (found and compared on two PCs).
+- **Fixed: leaving a co-op game at the very moment an action of another player was being applied** left the preview of that action
+  open for ever: no building tool worked any more, and the game stopped when a blueprint was taken in hand (found with two PCs).
+  With a plant or another object in hand, the game could even stop at once.
+- **Fixed: a player cut off for nothing, and the zoo sent again, after more than 45 seconds of actions waiting.** While a long row
+  of actions was applied (what the others did during a load, or during a visit to the hub, on a slow PC), nothing was read
+  from the others: they were taken for silent, and the connection was closed. Found with two PCs.
+  An action that would never end still closes the connection, after two minutes.
+- **Fixed: the zoo was sent again for an animal that died in the zoo of the host, when a guest had many actions waiting.** The list
+  of the animals of the host puts that right by itself, but it waited behind these actions, and the whole zoo was asked for
+  meanwhile (found and tried again on two PCs).
+- Fixed: an exhibit animal taken from storage and put in an exhibit was refused in the other games. A species that lives both in
+  exhibits and in habitats can go from one to the other. Found by reading the code; tried without the game only.
+- Fixed: an action of another player on a lake, or a terrain stamp, refused by this game could have its preview cancelled twice when the
+  session ended just after, which stops the game. Found by reading the code; tried with a pretend undo system only.
 
 ## 0.5.8 - crashes when building while another player acts; hour, season and weather for everybody
 

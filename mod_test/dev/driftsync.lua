@@ -62,6 +62,9 @@ local function deadSet()
   local d = {}
   local ok, t = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
   if ok and type(t) == "table" then for _, g in pairs(t) do g = tostring(g) d[MPZ.tTwin and MPZ.tTwin[g] or g] = true end end
+  -- (made to die here already, and this game still counts it among the living: it was made to die again every twenty
+  -- seconds, for as long as the session lasted; seen by hand, 25/12/2026)
+  for g in pairs(M.tDied or {}) do d[g] = true end
   return d
 end
 local function animals()
@@ -116,7 +119,9 @@ end
 -- (tests of 23/12/2026).
 local function activity()
   local s = MPZ.Coop.tStats or {}
-  return (M.nChg or 0) + (s.nSent or 0) + (MPZ.sCoopPeer and 0 or (s.nRecv or 0))   -- (a guest's count of received messages moves all the time)
+  return (M.nChg or 0) + (s.nSent or 0) + (MPZ.sCoopPeer and 0 or (s.nAct or 0))   -- (a guest's count of received messages moves all the time)
+  -- (the questions of the guests are left out: their window of the visitors asks one every two seconds, and no difference of the
+  -- parts was ever put right any more; release test of 26/12/2026)
 end
 M.Read = function() local t = M.tMine if not t then return "nothing yet" end return t.parts .. "|" .. t.animals .. "|" .. t.staff .. "|" .. t.zones .. "|" .. tostring(t.exhibits or "-") end
 M.State = function()
@@ -169,7 +174,13 @@ MPZ.Coop.H.DRIFT = function(a)
     if tHost[k] ~= mine[k] and tHost[k] ~= "?" and mine[k] ~= "?" and tHost[k] ~= "-" and mine[k] ~= "-" then
       M.tBad[k] = bStill and ((M.tBad[k] or 0) + 1) or 1
       M.nDiff = M.nDiff + 1
-      if k == "animals" and M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") end
+      -- (behind a long queue of actions the answer is handled late: it is waited for, 90 s at most, before a whole zoo is asked for)
+      local bList = false
+      if k == "animals" then
+        local now = api.time.GetTotalTimeUnscaled()
+        if M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") M.nListAsked = M.tBad[k] == 2 and now or M.nListAsked end
+        bList = M.nListAsked ~= nil and now - M.nListAsked < 90
+      end
       -- (the staff is put right one by one, staffsync.lua: never a reason to load the zoo)
       if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") MPZ.Coop.N.send("STAFFQ") end
       -- (so are the animals of the exhibits, exhibit.lua: only what lasts two minutes is told, and never while this player's own are being shared)
@@ -183,7 +194,7 @@ MPZ.Coop.H.DRIFT = function(a)
       -- (they are put right piece by piece meanwhile, WHEREF: only what lasts longer is told)
       if k == "parts" and not MPZ.bNoPartFix and M.tBad[k] >= 3 and M.tBad[k] < 18 then bAgain = true end
       if k == "parts" and M.tBad[k] == (MPZ.bNoPartFix and 3 or 18) and not bAgain and M.bAuto then MPZ.sPartsTold = M.sPartsOdd end
-      if M.tBad[k] >= (bEx and 12 or 3) and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
+      if M.tBad[k] >= (bEx and 12 or 3) and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals and not bList) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
   if #tWhy > 0 then
@@ -461,6 +472,7 @@ M.GiveTick = function()
   else G.tNext = t + 5 end   -- (none can be described yet)
 end
 MPZ.Coop.H.DRIFTA = function(a)
+  M.nListAsked = nil
   if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0
   for g in (a[2] or ""):gmatch("[^,]+") do tHost[g] = true nHost = nHost + 1 end
@@ -492,6 +504,13 @@ MPZ.Coop.H.DRIFTA = function(a)
       if tDead[x[1]] then
         -- dead in the host's zoo: it dies here too (the call works while this game's own deaths are switched off: tried 23/12/2026)
         local ok, err = pcall(A.KillAnimal, A, x[2])
+        M.tKilled = M.tKilled or {}
+        if M.tKilled[x[1]] then
+          M.tDied = M.tDied or {}
+          M.tDied[x[1]] = true
+          if not ok then M.sLast = "an animal that cannot die here" ask(M.sLast) end   -- (the zoo of the host does not have it)
+        end
+        M.tKilled[x[1]] = true
         L("animal " .. x[1] .. " died in the host's zoo, dies here -> " .. tostring(ok) .. " " .. tostring(err or ""))
         M.nKilled = (M.nKilled or 0) + 1
       else
@@ -708,7 +727,7 @@ MPZ.Coop.H.WHEREA = function(a)
 end
 -- ---- the places built on, and what the paths and the ground look like there (host)
 local tSpots, nAskNo, tAsked, tOther = {}, 0, nil, {}
-local tSpotOf = { PATH = true, TERRAIN = true, STAMP = true, DELVOL = true, DELCHUNK = true, OUTLINE = true, BARRIER = true, FENCEOP = true, CHUNKS = true, BLUEPRINT = true }
+local tSpotOf = { PATH = true, TERRAIN = true, STAMP = true, DELVOL = true, DELCHUNK = true, OUTLINE = true, BARRIER = true, CHUNKS = true, BLUEPRINT = true }
 if not MPZ.sCoopPeer and HD then
   HD.touched = function(s)
     local c = s:match("^%u+")

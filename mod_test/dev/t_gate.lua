@@ -1,62 +1,82 @@
--- Fake player: a gate put in a fence, a pillar or a net over a habitat, through the calls the game's fence tool makes.
--- MPZ.tGate = { sDo = "gate" | "pillar" | "roof" | "noroof", x, y, z (on the fence, or inside the habitat), fx, fz (along the fence), sName, nHigh }
--- Result in MPZ.sGate.
+-- Fake player: the way in or out of a station placed, moved or deleted as EntranceExitPlacementMode does.
+-- "T": moved as the tool does it: removed without a step for undo, then placed again with one.
+-- MPZ.tGateDo = { s = "N"|"M"|"D"|"T", sType = "Entrance"|"Exit", dx, dz (from the middle of the station) }. Result in MPZ.sGate.
 local Vector3 = require("Vector3")
-local W = api.world.GetWorldAPIs()
-local ed, hb, gt = W.editors, W.habitatboundary, W.gameterrain
-local t = MPZ.tGate
+local W, T = api.world.GetWorldAPIs(), MPZ.tGateDo
+local R, V, ed = W.ridestation, W.volumes, W.editors
+local function S(s) MPZ.sGate = tostring(s) MPZ.log("GATE TEST " .. tostring(s)) end
 MPZ.sGate = "running"
-MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-  local ok, r = pcall(function()
-    local Y = api.task.YieldFrame
+MPZ.tTasks[#MPZ.tTasks + 1] = MPZ.Coop.AtTools(function()
+  local co = coroutine.create(function()
+    local Y = coroutine.yield
+    local function done(wt) while not api.undo.IsOperationComplete(wt) do Y() end end
+    local e for _, n in pairs(W.rides:GetAllRides() or {}) do for _, x in pairs(W.rides:GetStationsForRide(n) or {}) do e = e or x end end
+    if not e then S("no station") return end
     while api.undo.IsPreviewingChangeList() or api.undo.IsBusy() do Y() end
-    local v = Vector3:new(t.x, t.y, t.z)
-    local h = ed:CreateUndoOperationsHierarchy()
-    h:SetBoundaryEditPreviewModeModifyVolumes(true)
-    h:SetPerformTerrainModificationsModifyVolumes(false)
-    local op = h:GetTerrainEditOperation()
-    gt:SetTerrainEditOpCollisionFlags(op, true, false, false, true, true, gt.CheckLakesMode_WhenTerrainCollisionEnabled, false)
-    gt:SetTerrainEditOpGridRenderingEnabled(op, false)
-    local bcl = h:GetHabitatBoundaryChangeList()
-    h:BeginVolumeModificationsBlock()
-    if t.sDo == "gate" then
-      -- a ray from the player's eye to the fence, a little from the side
-      local d = (v + Vector3:new(0, 0.5, 0)) - (v + Vector3:new(-(t.fz or 0) * 12, 9, (t.fx or 1) * 12))
-      local from = v + Vector3:new(-(t.fz or 0) * 12, 9, (t.fx or 1) * 12)
-      hb:PlaceAttachableProp(t.sName or "habitatgate", { oHabitatBoundaryChangeList = bcl, vRayStart = from, vRayDir = d / d:Length(), vFacingDirection = Vector3:new(t.fx or 1, 0, t.fz or 0),
-        nSmoothness = 1, nPanelMode = hb.PanelMode_FlatTop, nHeightAngleStart = 0, nHeightAngleEnd = 0, nWindowCutDistFromBase = 0.35, nWindowCutDistFromTop = 0.35, nBoundaryExtraFlags = 0,
-        nTopRelativeHeight = t.nHigh or 2, nTopWorldHeight = t.y + (t.nHigh or 2), bTopHeightWorldRelative = false, bBottomHeightWorldRelative = false, vPlacePoint = v, bUseHeightDeadZones = false,
-        nDeadZoneRange = 0.1, bAlignMultiSelectHeights = false, sBoundaryType = t.sFence or "Brick_Red", sHabitatType = "Standard" })
-    elseif t.sDo == "pillar" then
-      bcl:AddRoofPillar(hb:CreateNewRoofPillar({ vBasePos = v, vYawPitchRoll = Vector3:new(0, math.rad(-90), 0), nConnectHeight = t.nHigh or 11, sPillarType = t.sName or "Aviary_Netting_01",
-        tFlexiColours = hb:NewFlexiColourDataForRoofPillarType("Standard", t.sName or "Aviary_Netting_01") }))
+    if (T.s ~= "N") ~= (R[T.sType == "Entrance" and "HasEntranceGate" or "HasExitGate"](R, e) and true or false) then S("REFUSED " .. T.s .. ": the gates are not as expected") return end
+    if T.s == "T" then
+      local st, clh = R:GetRideStationEditToken(e), ed:CreateUndoOperationsHierarchy()
+      clh:BeginVolumeModificationsBlock()
+      V:CreateMoveObjectPlatformGateJoin(clh, R:GetPathJoinPartGroupIDForToken(st), R:GetEntranceExitEditToken(st, T.sType), true):Destroy()
+      R:RemoveEntranceExit(clh:GetFullUndoChangeList(), st, R:GetEntranceExitEditToken(st, T.sType))
+      clh:EndVolumeModificationsBlock()
+      local wt, pt = api.undo.PreviewChangeList(clh:GetFullUndoChangeList())
+      while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(clh:GetFullUndoChangeList()) end
+      done(wt)
+      while api.undo.CanCommitPreview(pt) == nil do Y() end
+      done(api.undo.CommitPreview(pt))
+      for _ = 1, T.nGap or 40 do Y() end   -- (how long the gate stays in hand)
+      T.s = "N"
+    end
+    local st = R:GetRideStationEditToken(e)
+    local clh = ed:CreateUndoOperationsHierarchy()
+    clh:SetPerformTerrainModificationsModifyVolumes(false)
+    local i = T.s == "N" and R:CreateEntranceExitEditToken(T.sType == "Entrance" and "StationEntranceGate" or "StationExitGate", T.sType) or R:GetEntranceExitEditToken(st, T.sType)
+    local nG = R:GetPathJoinPartGroupIDForToken(st)
+    local tok, join
+    if T.s == "D" then
+      V:CreateMoveObjectPlatformGateJoin(clh, nG, i, true):Destroy()
+      R:RemoveEntranceExit(clh:GetFullUndoChangeList(), st, i)
     else
-      local e = W.habitat:GetHabitatContainingPoint(v, true, 0.01)
-      if not e then h:EndVolumeModificationsBlock() return "REFUSED no habitat there" end
-      local id = W.habitat:GetHabitatIDFromEntityID(e)
-      if t.sDo == "roof" then bcl:AddRoof(id, { sRoofType = t.sName or "AviaryRoof_Netting_01", nSagFactor = -0.2 }) else bcl:RemoveRoof(id) end
+      if T.s == "N" then tok = R:AddEntranceExit(clh:GetFullUndoChangeList(), st, i) else tok = R:MoveEntranceExit(clh:GetFullUndoChangeList(), st, i) end
+      join = V:CreateMoveObjectPlatformGateJoin(clh, nG, i, T.s == "M")
+      V:SetPlatformGateJoinRaycastToGround(join, true)
     end
-    h:EndVolumeModificationsBlock()
-    h:SetCashPos(v)
-    local cl = h:GetFullUndoChangeList()
-    local wt, pt = api.undo.PreviewChangeList(cl)
-    while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(cl) end
-    while not api.undo.IsOperationComplete(wt) do Y() end
-    h:SetPerformTerrainModificationsModifyVolumes(true)
+    -- (the place is given before the preview: moved from a task while it is shown, the game stopped now and then, see trackmsg.lua)
+    local tr = W.transform:CalculateWorldTransform(e)
+    local p = tr:GetPos()
+    local bFound = T.s == "D"
+    if join then
+      clh:BeginVolumeModificationsBlock()
+      join:SetPosition(Vector3:new(p:GetX() + (T.dx or 0), p:GetY(), p:GetZ() + (T.dz or 0)), {})
+      bFound = V:GetPlatformGateJoinSuccess(join)
+      if bFound then ed:UpdatePreviewTransform(tok, tr:ToLocal(join:GetTransform())) end
+      clh:EndVolumeModificationsBlock()
+    end
+    local g, op = W.gameterrain, clh:GetTerrainEditOperation()
+    g:SetTerrainEditOpCollisionFlags(op, true, false, false, true, true, g.CheckLakesMode_Off, false)
+    g:SetTerrainEditOpGridRenderingEnabled(op, false)
+    local wt, pt = api.undo.PreviewChangeList(clh:GetFullUndoChangeList())
+    while wt == nil or pt == nil do Y() wt, pt = api.undo.PreviewChangeList(clh:GetFullUndoChangeList()) end
+    done(wt)
+    if join then
+      for _ = 1, 10 do Y() end
+      clh:BeginVolumeModificationsBlock() clh:SetPerformTerrainModificationsModifyVolumes(true) clh:EndVolumeModificationsBlock()
+    end
     local b, n = api.undo.CanCommitPreview(pt), 0
-    while b == nil and n < 600 do Y() n = n + 1 b = api.undo.CanCommitPreview(pt) end
-    if not b then
-      local w = {} for k, x in pairs(api.undo.GetCommitFailReasons(pt) or {}) do if x then w[#w + 1] = tostring(k) end end
-      wt = api.undo.CancelPreview(pt)
-      while not api.undo.IsOperationComplete(wt) do Y() end
-      return "REFUSED " .. tostring(b) .. " " .. table.concat(w, " ")
+    while b ~= true and n < 200 do Y() n = n + 1 b = api.undo.CanCommitPreview(pt) end
+    if b ~= true or not bFound then
+      local okR, r = pcall(function() local t = {} for k, v in pairs(api.undo.GetCommitFailReasons(pt)) do if v then t[#t + 1] = tostring(k) .. "=" .. tostring(v) end end return table.concat(t, ",") end)
+      done(api.undo.CancelPreview(pt)) S("REFUSED found=" .. tostring(bFound) .. " " .. tostring(r):sub(1, 200)) return
     end
-    wt = api.undo.CommitPreview(pt)
-    while not api.undo.IsOperationComplete(wt) do Y() end
-    api.undo.Checkpoint({})
-    return "DONE"
+    done(api.undo.CommitPreview(pt)) api.undo.Checkpoint({})
+    S("DONE " .. T.s .. " " .. T.sType)
   end)
-  MPZ.sGate = ok and tostring(r) or ("ERROR " .. tostring(r))
-  MPZ.log("GATE " .. tostring(t.sDo) .. " " .. MPZ.sGate)
+  while true do
+    local ok, err = coroutine.resume(co)
+    if not ok then S("ERROR " .. tostring(err)) return end
+    if coroutine.status(co) == "dead" then return end
+    if coroutine.yield() then return end
+  end
 end)
-return "queued"
+return "started"
