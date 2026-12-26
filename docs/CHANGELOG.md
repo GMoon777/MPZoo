@@ -4,14 +4,15 @@
 
 - **A guest loaded the zoo about half a minute after each time building stopped**, and again after that load (host's log of 26/12/2026, six times). The
   comparison counted every part the game has a name for: one in a player's hand, and the groups of buildings, which have no place. The host's game held 20 to 27
-  such parts more than the zoo it sent. Only what stands in the zoo counts now. That this was the difference is very likely, not proven: the host's log does not say.
+  such parts more than the zoo it sent. Only what stands in the zoo counts now. The guest's log confirms it: seven of eight such loads were one or two
+  `PartDataBuildingGroup` too many at the host.
 - A real difference of the parts is named, part by part, in the logs of both. The same one after a load is not asked for again.
 - The tests added by the fork are sorted: `mod_test/simulated`, `mod_test/real_game`, `mod_test/probes`.
 
 ## 0.5.8-gm23 - the staff is put right without a load (fork)
 
 - **A difference between two lists of employees no longer loads the zoo.** After somebody was hired, a guest's game asked for the whole zoo about 30 s after each
-  load (host's log of 26/12/2026: twice, with a hired employee in the zoo; its reason is in the guest's log, not read yet). The guest now asks for the
+  load (host's log of 26/12/2026: twice, with a hired employee in the zoo; the guest's log showed later that the cause was another one, see gm24). The guest now asks for the
   host's list of employees: names are given again, who is missing is hired, who is one too many leaves, a salary is corrected. Also once after each load.
 - Employees who were dismissed no longer count in the comparison: they walk out of each zoo in their own time.
 
