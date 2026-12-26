@@ -77,6 +77,11 @@ for sApi, t in pairs(tCalls) do
       local g = x
       if sKind == "e" or sKind == "et" then g = guidOf(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
+      -- (an exhibit animal goes by the name the host knows it by, exhibit.lua)
+      if sApi == "exhibits" and MPZ.Exhibit and g ~= nil then
+        if tostring(g) ~= "" then g = MPZ.Exhibit.Name(g) end
+        if sFn == "AttemptToSendToTradeCentre" then MPZ.Exhibit.Store(g) end
+      end
       if sKind == "c" then g = "-" end
       if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
@@ -124,7 +129,11 @@ MPZ.Coop.H.ANIMAL = function(a)
     end
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
+  local E = sApi == "exhibits" and MPZ.Exhibit
+  if E and sFn == "AttemptToSendToTradeCentre" then E.Store(sGuid) end
   if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
+  -- (as this game knows it: in an exhibit, in storage, or dead)
+  if E then local uid = E.Here(sGuid) if uid == nil then uid = E.Stored(sGuid) end if uid == nil then uid = E.Back(sGuid) end if uid ~= nil then x = uid end end
   if sKind == "m" or sKind == "c" then
     M.nMem = (M.nMem or 0) + 1
     local nMine = M.nMem
@@ -158,7 +167,10 @@ MPZ.Coop.H.ANIMAL = function(a)
     local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
     if okD and not bIs then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
-  if sKind == "x" then
+  if sKind == "x" and E then
+    x = select(2, E.Here(sGuid))
+    if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
+  elseif sKind == "x" then
     local bHere = false
     for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if (type(u) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(u.nEntityID)) or tostring(u)) == sGuid then bHere = true end end end   -- (the game lists tables { nEntityID, ... })
     x = bHere and W.exhibits:ExhibitAnimalUIDToEntityID(x) or nil

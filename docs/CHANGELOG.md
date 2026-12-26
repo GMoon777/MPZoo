@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8-gm31 - exhibit animals without a load (fork)
+
+- **An animal added to an exhibit, by anybody, appears in every game without a load.** A birth, a death, a sale or a purchase in an exhibit used to leave the zoos different
+  until everybody loaded, and a guest's new exhibit animal sent its whole zoo to the others. Each game now makes or removes the one animal
+  (`EXQ`, `EXA`, exhibit.lua). Its species, sex, name and contraceptive setting are those of the original; its age, colours and genes come right with the next load.
+- **Naming, selling, storing and placing such an animal reaches the others.** Each game gives the animal its own id, so they now go by the host's.
+- **An exhibit animal put in storage can be placed again by any player.** The other games refused it because it was in no exhibit at that moment.
+- An animal the host does not know yet is told to the host, never taken away.
+- To install by hand, copy the whole MPZoo folder: it has one new file, `exhibit.lua`.
+
 ## 0.5.8-gm30 - burrow entrances placed by a guest (fork)
 
 - **The host's game accepts a burrow entrance another player places or moves.** It refused every one as "obstructed". The entrance digs a hole in the previewed ground

@@ -114,8 +114,8 @@ M.DropWorld = function()
   MPZ.PartSet, MPZ.tPrevLeft, MPZ.tOpen = nil, nil, nil   -- (tOpen: the last preview of that zoo; it was let go of after the load only)
   -- The other modules of the session, and the functions the game's own objects call: they hold the interfaces and the tables of that zoo, and
   -- stayed until the next session took their place, a split second after the load, where a guest's game stopped five times on 26/12/2026.
-  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
-  MPZ.tTwin, MPZ.tReal = nil, nil   -- (the next zoo has the host's own animals)
+  for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "Exhibit", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
+  MPZ.tTwin, MPZ.tReal, MPZ.tExTwin, MPZ.tExKnown = nil, nil, nil, nil   -- (the next zoo has the host's own animals)
   if MPZ.Drift then MPZ.Drift = { tExAsk = MPZ.Drift.tExAsk, tOutAsk = MPZ.Drift.tOutAsk, tAsk = MPZ.Drift.tAsk, nAsked = MPZ.Drift.nAsked, tSaid = MPZ.Drift.tSaid } end
   if MPZ.SimSync then MPZ.SimSync = { nSlow = MPZ.SimSync.nSlow } end
   if MPZ.Anim then MPZ.Anim = { nGen = MPZ.Anim.nGen, sFishMode = MPZ.Anim.sFishMode, bFish = MPZ.Anim.bFish } end

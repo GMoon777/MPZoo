@@ -73,6 +73,7 @@ end
 -- the animals of the exhibits (a birth or a death there is the host's alone: the guest's game is told not to decide any)
 -- WRITTEN WITHOUT THE GAME (22/12/2026)
 local function exhibits()
+  if MPZ.Exhibit and not MPZ.bNoExhibitTwins then return MPZ.Exhibit.Summary(hash) end   -- (by name since they are put right one by one, exhibit.lua)
   -- counted by species (the game's own count for each exhibit): an animal added during the game may not carry the same id in
   -- every game, and the exhibits have no order
   local t, n = {}, 0
@@ -171,6 +172,10 @@ MPZ.Coop.H.DRIFT = function(a)
       if k == "animals" and M.tBad[k] % 6 == 2 then MPZ.Coop.N.send("DRIFTQ") end
       -- (the staff is put right one by one, staffsync.lua: never a reason to load the zoo)
       if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") MPZ.Coop.N.send("STAFFQ") end
+      -- (so are the animals of the exhibits, exhibit.lua: only what lasts two minutes is told, and never while this player's own are being shared)
+      local bEx = k == "exhibits" and MPZ.Exhibit and not MPZ.bNoExhibitTwins
+      if bEx and M.Sharing() then M.tBad[k] = 0 end
+      if bEx and M.tBad[k] % 6 == 2 then L("the exhibits differ: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", the host's animals are asked for") MPZ.Coop.N.send("EXQ") end
       if k == "parts" and M.tBad[k] == 2 then MPZ.Coop.N.send("PARTSQ") end   -- (which ones: for the log)
       -- (the same parts again after a load: another load cannot cure it, and the player is not told to try)
       local bAgain = k == "parts" and M.sPartsOdd and (M.sPartsOdd == "" or M.sPartsOdd == MPZ.sPartsTold)
@@ -178,7 +183,7 @@ MPZ.Coop.H.DRIFT = function(a)
       -- (they are put right piece by piece meanwhile, WHEREF: only what lasts longer is told)
       if k == "parts" and not MPZ.bNoPartFix and M.tBad[k] >= 3 and M.tBad[k] < 18 then bAgain = true end
       if k == "parts" and M.tBad[k] == (MPZ.bNoPartFix and 3 or 18) and not bAgain and M.bAuto then MPZ.sPartsTold = M.sPartsOdd end
-      if M.tBad[k] >= 3 and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
+      if M.tBad[k] >= (bEx and 12 or 3) and not bAgain and k ~= "staff" and (k ~= "animals" or MPZ.bLoadForAnimals) then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end
   if #tWhy > 0 then
@@ -235,6 +240,7 @@ MPZ.Coop.H.DRIFTQ = function()
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
 local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or K.tGive) and true or false end
+M.Sharing = sharing
 -- ---- the host's new animals, without a load
 --   TWINQ|guid,guid...  ->  TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...   (those in no crate, in a habitat)
 -- The game offers no way to give an animal its GUID, its genes or its age (tried in the real game, 26/12/2026: 997 names of functions). So the guest makes
@@ -342,9 +348,16 @@ MPZ.Coop.H.NEWA = function(a)
   if MPZ.sCoopPeer or not K then return "REFUSED|NEWA|guest" end
   K.tGot, K.tPaid = K.tGot or {}, K.tPaid or {}   -- (asked twice when an answer is late: made once, paid once)
   local r = {}
+  -- those of the exhibits, all at once
+  local X = MPZ.Exhibit
+  if X then
+    local t = {}
+    for s in tostring(a[3] or ""):gmatch("[^;]+") do if X.Is(s) and not K.tGot[s:match("^(.-)~")] then t[#t + 1] = s end end
+    for g, h in pairs(X.Make(t)) do K.tGot[g] = h end
+  end
   for s in tostring(a[3] or ""):gmatch("[^;]+") do
     local g = s:match("^(.-)~")
-    if g and not K.tGot[g] then
+    if g and not K.tGot[g] and not (X and X.Is(s)) then
       local e, gHere, fLook, sSpecies = make(s)
       if e then
         K.tGot[g] = gHere
@@ -372,6 +385,7 @@ MPZ.Coop.H.NEWB = function(a)
   local K = MPZ.Link
   local G = MPZ.sCoopPeer and K and K.tGive
   if not G then return "OK|NEWB" end
+  local bBad = false
   if a[2] ~= "" and G.bills[1] and G.bills[1].id == a[2] then table.remove(G.bills, 1) end
   for g, h in (a[3] or ""):gmatch("([^,=]+)=([^,]*)") do
     if h ~= "" then
@@ -379,14 +393,17 @@ MPZ.Coop.H.NEWB = function(a)
       G.want[g], G.rec[g], G.bad[g] = nil, nil, nil
       if K.tNew then K.tNew[g] = nil end
       -- (the zoo may have been loaded since: the host's animal is here then)
-      local mine = guids()
-      if mine[g] and not mine[h] then
+      local mine, ex = guids(), MPZ.Exhibit and MPZ.Exhibit.List() or {}
+      if ex[g] and not ex[h] then
+        MPZ.tExTwin[g] = h
+        if MPZ.tExKnown then MPZ.tExKnown[h] = true end
+      elseif mine[g] and not mine[h] then
         MPZ.tTwin[g] = h
         if MPZ.Gene and MPZ.Gene.Share then MPZ.tReal[g] = true MPZ.Gene.Share(h) end
       end
-    elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 end
+    elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 bBad = true end
   end
-  G.tNext = 0
+  G.tNext = bBad and api.time.GetTotalTimeUnscaled() + 10 or 0   -- (what it lacked may be on its way: its exhibit, a resting point)
   M.tMine = nil
   return "OK|NEWB"
 end
@@ -396,8 +413,9 @@ M.Give = function(tNew, tPlaced, nCash, nCc)
   if MPZ.bNoGuestLook or not (K and K.sRole == "guest") then return false end
   local mine, G = guids(), K.tGive or { want = {}, rec = {}, bad = {}, bills = {} }
   local tWant = {}
+  local ex = MPZ.Exhibit and not MPZ.bNoExhibitTwins and MPZ.Exhibit.List() or {}
   for g in pairs(tNew or {}) do
-    if mine[g] then tWant[g] = true
+    if mine[g] or ex[g] then tWant[g] = true
     elseif tPlaced and tPlaced[g] then L("an exhibit animal among the new ones: the whole zoo is shared") return false end
   end
   for g in pairs(mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
@@ -418,9 +436,10 @@ M.GiveTick = function()
   local t = api.time.GetTotalTimeUnscaled()
   if t < (G.tNext or 0) then return end
   local mine, r, nLeft, bHard = guids(), {}, 0, false
+  local ex = MPZ.Exhibit and MPZ.Exhibit.List() or {}
   for g in pairs(G.want) do
-    if not G.rec[g] and mine[g] then G.rec[g] = describe(mine[g], g) end
-    if not mine[g] and not G.rec[g] then G.want[g] = nil   -- (sold, or gone with a load before it could be described)
+    if not G.rec[g] and mine[g] then G.rec[g] = describe(mine[g], g) elseif not G.rec[g] and ex[g] then G.rec[g] = MPZ.Exhibit.Describe(g) end
+    if not mine[g] and not ex[g] and not G.rec[g] then G.want[g] = nil   -- (sold, or gone with a load before it could be described)
     else
       nLeft = nLeft + 1
       if (G.bad[g] or 0) >= 3 then bHard = true
