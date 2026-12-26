@@ -404,7 +404,7 @@ local function takeNeeded()   -- the guests whose turn has come; nil: none
   local r, t = nil, now()
   for k, at in global.pairs(M.tNeed) do
     if not (M.tPeers[k] and M.tPeers[k].bHello) then M.tNeed[k] = nil
-    elseif t >= at then r = r or {} r[k] = true end
+    elseif t >= at and not (M.tHubs and M.tHubs[k] and t - M.tHubs[k] < 1800) then r = r or {} r[k] = true end   -- (never loaded behind the hub)
   end
   return r
 end
@@ -500,6 +500,7 @@ local function guestBegin()
   -- the first thing it was asked (seen three times on 23/12/2026): the tool is put down before anything else.
   local okT, errT = pcall(function() global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end)
   L("open tool put down before the load -> " .. tostring(okT) .. (okT and "" or (" " .. tostring(errT))))
+  M.bRebaseLate = nil
   M.tShareAt, M.bHandoffPending, M.sHandoff, M.tHandoffRetry, M.tArrivalWait = nil, false, nil, nil, nil   -- this zoo is about to be replaced
   M.tAskAt = nil
   M.nLoadTries = nil
@@ -595,6 +596,7 @@ local function onFrame(s, k)
     if M.tPeers[k].bBusy then L("guest " .. k .. " still loads the zoo sent before: it gets the new one after") else M.Need(k) end
   elseif c == "KA" then return
   elseif c == "LOBBY" or c == "CHAT" then
+    if c == "LOBBY" and a[2] == "AWAY" and M.sRole == "guest" then M.away(k, a[3] == "1") end
     if MPZ.Lobby and MPZ.Lobby.OnFrame then local ok, err = pcall(MPZ.Lobby.OnFrame, a, k) if not ok then L("lobby frame error " .. tostring(err)) end end
   elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
   elseif c == "RESYNC" then
@@ -618,6 +620,11 @@ local function onFrame(s, k)
       syncAnswered(k)
       failed(k)
     elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3]
+    elseif a[2] == "REBASE" and M.sRole == "guest" and M.bInHub then
+      -- (a session never starts on a zoo in the background: this player went back to the hub before the answer came, and its game stopped the
+      -- moment it was back in the zoo, ten minutes later, 26/12/2026)
+      L("the host took this zoo: the session starts again once this player is back from the hub")
+      M.bRebaseLate = true
     elseif a[2] == "REBASE" and M.sRole == "guest" then
       -- the host took this game's zoo: same ids everywhere now, the session starts again to forget its tables
       L("the host took this zoo: the session starts again")
@@ -648,8 +655,23 @@ M.OnFrame = onFrame
 
 ---------------------------------------------------------------- back from the hub, and animals brought back
 local function announce(sFr, sEn) if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sFr, sEn) end end
+-- who is in the hub, or was until a moment ago: that game answers nothing meanwhile, which means nothing (it was sent the whole zoo, in the hub,
+-- after thirty seconds without an answer)
+M.away = function(k, b)
+  M.tAway = M.tAway or {}
+  M.tAway[k] = b and "hub" or M.tAway[k] and now() + 150 or nil
+end
+M.Away = function(k) local x = M.tAway and M.tAway[k] return x == "hub" or x ~= nil and now() < x end
 M.BackFromHub = function()
+  if M.bRebaseLate then
+    M.bRebaseLate = nil
+    L("the host took this zoo: the session starts again")
+    local tFences = MPZ.Coop and MPZ.Coop.tFences
+    M.StopSession("rebase") startSession() M.sHandoff = nil
+    if MPZ.Coop and tFences then MPZ.Coop.tFences = tFences end
+  end
   M.bBackFromHub = false
+  M.tBackAt = now()
   local bArr = MPZ.bArrivals
   MPZ.bArrivals = false
   if bArr and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
@@ -686,6 +708,7 @@ local function placingGuids()
   end)
   return ok and t or nil
 end
+M.Placing = function() return placingGuids() ~= nil end
 -- every living habitat animal of this zoo, by GUID; nil when the game does not tell (never taken for "no animal")
 local function aliveGuids()
   local ok, t = pcall(function()
@@ -890,6 +913,7 @@ M.OnHandoff = function(a, k)
     if c == "HUB" then   -- a guest went to the hub (1) or left it (0): the first one there may send animals, the others are told before they buy
       M.tHubs = M.tHubs or {}
       M.tHubs[k] = a[3] == "1" and (M.tHubs[k] or now()) or nil
+      M.away(k, a[3] == "1")
       -- told before it sends anything: its zoo could not be shared as it is
       local n = a[3] == "1" and lackingIn(a[4]) or 0
       if n > 0 then sendTo(k, "HANDOFF|LACK|" .. n) end
@@ -1027,6 +1051,8 @@ end
 -- the synchronisation waits (its own zoo comes within 5 minutes and goes to everybody, also to a player who just joined).
 local function guestPlacing()
   if M.bOwed then return false end   -- a zoo everybody waits for goes first (its maker is not sent it back)
+  -- (nor is a zoo for everybody sent while one of them is in the hub: it would load behind it, or be left out)
+  if M.bWantSync then for k, t0 in global.pairs(M.tHubs or {}) do if k ~= 0 and M.tPeers[k] and now() - t0 < 900 then return true end end end
   for k, t0 in global.pairs(M.tPlacing or {}) do
     if now() - t0 > 330 or not M.tPeers[k] then M.tPlacing[k] = nil
     else
@@ -1070,12 +1096,13 @@ local function hostLoad()
 end
 -- peers that arrived or left (the library's events)
 local function peerLost(k)
-  if M.sRole == "guest" and M.tAhead then M.tAhead = {} end   -- (read from the connection that is gone)
+  if M.tAhead then local t = {} for _, e in global.ipairs(M.tAhead) do if e.k ~= k then t[#t + 1] = e end end M.tAhead = t end   -- (read from the connection that is gone)
   M.tRefused[k] = nil
   M.tNeed[k], M.tFails[k], M.tNeedLast[k], M.tDiffer[k] = nil, nil, nil, nil
   if M.tLater then local t = {} for _, e in global.ipairs(M.tLater) do if e.k ~= k then t[#t + 1] = e end end M.tLater = t end
   L("peer " .. k .. " lost")
   M.tPeers[k] = nil
+  if M.tAway then M.tAway[k] = nil end
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
   if M.tPlacing then M.tPlacing[k] = nil end
   local bWasUp = M.bUp
@@ -1133,6 +1160,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
+  M.tAway, M.bRebaseLate, M.tBackAt = nil, nil, nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -1291,7 +1319,7 @@ M.Tick = function()
   if M.bHandoffPending and t >= (M.tWayAt or 0) and onTheirWay() > 0 and t - (M.tWayFrom or t) < 1800 then
     M.tWayAt, M.tWayFrom = t + 5, M.tWayFrom or t
     if t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
-  elseif M.bHandoffPending and t >= (M.tWayAt or 0) and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
+  elseif M.bHandoffPending and t >= (M.tWayAt or 0) and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and #(M.tAhead or {}) == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending, M.tWayAt, M.tWayFrom = false, nil, nil
     M.sHandoff = "asked" M.tHandoffAsked = t
     send(askText(), "HANDOFF|ASK")

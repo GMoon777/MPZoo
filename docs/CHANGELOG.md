@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.8-gm11 - coming back from the hub no longer stops the game (fork)
+
+From a guest's own log of the same evening. Replaces gm10. Simulated tests only so far.
+
+- **A session no longer starts on a zoo in the background.** A guest went back to the hub right after sharing animals. The host's answer started the mod's
+  session again there, on an empty world (0 parts, 0 animals); back in the zoo, the first path of the host was built with it and the game stopped. The session
+  now waits for the way back.
+- **What the others built meanwhile waits until the player has settled**: three seconds after a load or the hub, and while the game asks where new animals go.
+  Then it is done one action at a time. The chat goes on.
+- **No zoo is sent to a guest in the hub.** It answers nothing there, and after 30 s without an answer the host sent it the whole zoo, behind the hub.
+- The log names every message of a session's first seconds before it is done, to find two other crashes seen about two seconds after a load.
+
 ## 0.5.8-gm10 - the new zoo is loaded at once, habitats have one name (fork)
 
 From the same evening. Replaces gm9. Simulated tests only so far.

@@ -75,6 +75,16 @@ G[0].execute('PARK.animals.hare2 = "box"'); hub(1); send(1, 'a4'); arrive(1, 'em
 check('an animal of the host\'s in a crate: the guest waits', host('LOADS') == n and 'emu1' in zoo(1), (zoos(), host('LOADS') - n))
 G[0].execute('PARK.animals.hare2 = "home"'); frames(2500); check('... then it is shared', all('emu1' in z and 'hare2' in z and '*' not in z for z in zoos()) and state() == [IDLE] * 3, (zoos(), state()))
 check('an animal that comes out in another habitat is sent to its own, that one alone', host('MOVED') == 'emu1>2;', host('MOVED'))
+# the guest goes back to the hub before the host has taken its zoo: the session starts again once it is back, never on the zoo in the background
+G[1].execute('NSTART = 0 local f = MPZ.log MPZ.log = function(s) if s:find("session start %->") then NSTART = NSTART + 1 if MPZ.Link.bInHub then BADSTART = true end end return f(s) end')
+hub(1); send(1, 'a5'); arrive(1, 'yak1'); back(1); frames(100); home(1, 'yak1')
+for _ in range(3000):
+    frames(1)
+    if G[1].eval('MPZ.Link.sHandoff ~= nil'): break
+hub(1); frames(1500)
+check('a guest in the hub when its zoo is taken: no session is started there', G[1].eval('NSTART') == 0 and G[1].eval('MPZ.Link.bRebaseLate') is True and 'yak1' in zoo(0), (G[1].eval('NSTART'), G[1].eval('MPZ.Link.bRebaseLate'), zoos()))
+n = G[1].globals().LOADS; G[0].execute('MPZ.Link.Need(1)'); frames(900); check('... it is not made to load a zoo behind the hub', G[1].globals().LOADS == n and G[1].eval('MPZ.Link.bInHub') is True, G[1].globals().LOADS - n)
+back(1); frames(2500); check('... it starts on the way back, and all is shared', G[1].eval('NSTART') >= 1 and not G[1].eval('BADSTART') and all('yak1' in z for z in zoos()) and state() == [IDLE] * 3, (G[1].eval('NSTART'), G[1].eval('BADSTART'), zoos(), state()))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

@@ -12,7 +12,7 @@ forward = cut('local function forward(a, res, nFromK)', '\nend\n') + '\nend\n'
 pump = cut('  local bFresh = false\n', '  L("stopped")')
 FAKE = """
 return function(G)
-  local MPZ = { nTicks = 1, nPumpGen = 1, Coop = {}, Link = { sRole = G.role or "host", bHold = false, tPeers = { { bHello = true }, { bHello = true } } }, SimSync = {} }
+  local MPZ = { bNoSettle = true, nTicks = 1, nPumpGen = 1, Coop = {}, Link = { sRole = G.role or "host", bHold = false, tPeers = { { bHello = true }, { bHello = true } } }, SimSync = {} }
   local LOG = {}
   local function log(s) LOG[#LOG + 1] = s end
   local function L(s) end

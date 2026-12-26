@@ -1101,6 +1101,7 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
   local t = api.time.GetTotalTimeUnscaled()
   for k, tP in pairs(tPend) do
     local b = false
+    if MPZ.Link and MPZ.Link.Away and MPZ.Link.Away(k) then for id, t0 in pairs(tP) do tP[id] = t0 < 0 and -t or t end end   -- (in the hub: the time does not count)
     for id, t0 in pairs(tP) do if t - math.abs(t0) > 30 then tP[id] = nil b = true end end
     if b then flush(k) return end
   end
@@ -3999,7 +4000,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
   HD.lookAhead = function(co)
     local K = MPZ.Link
     if HD.bNewZoo and #(K.tAhead or {}) == 0 then HD.bNewZoo = nil end   -- (the connection was lost before it was looked at)
-    if not co or HD.bNewZoo or not bLink or K.sRole ~= "guest" or K.bHold or K.sState ~= "idle" then return end
+    local bEarly = HD.bSettling or HD.bPace   -- (the chat and the list of players do not wait)
+    if not co and not bEarly or HD.bNewZoo or not bLink or K.sRole ~= "guest" and not bEarly or K.bHold or K.sState ~= "idle" then return end
     K.tAhead = K.tAhead or {}
     for _ = 1, 200 do
       local n = N.poll()
@@ -4015,8 +4017,33 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         L("a new zoo is announced: " .. (nWas + 1 - #t) .. " change(s) that waited are dropped, they are in that zoo")
         return   -- (what follows is the zoo itself: read once this one is looked at)
       end
-      K.tAhead[#K.tAhead + 1] = { s = s, k = k }
+      local c = s:match("^[^|]*")
+      if HD.bSettling and (c == "ANIM" or c == "APOS") then   -- (out of date by then)
+      elseif bEarly and (HD.tAtOnce[c] or c == "HANDOFF" and K.sRole == "guest") then
+        local ok, err = pcall(K.OnFrame, s, k)
+        if not ok then L("link frame error " .. tostring(err)) end
+        if bStop or MPZ.nPumpGen ~= nPumpGen then return end
+      else K.tAhead[#K.tAhead + 1] = { s = s, k = k } end
     end
+  end
+  -- A player comes back from the hub, or its session has just started: ten minutes of the others' building reached such a game at once, in
+  -- the very second it was getting going again, with the animals it brought in hand. It stopped at the first of them (26/12/2026). Nothing is
+  -- done to the zoo for three seconds, nor while the game asks where the new animals go (a minute and a half at most); then what waited is
+  -- done one action at a time, with a rest between two.
+  HD.tAtOnce = { HELLO = true, BYE = true, KA = true, LOBBY = true, CHAT = true, REPORT = true }
+  HD.tSettle, HD.bSettling, HD.bPace, HD.nPaceAt = api.time.GetTotalTimeUnscaled(), nil, nil, 0
+  HD.tBorn = HD.tSettle
+  HD.settle = function()
+    local K = MPZ.Link
+    if bLink and K.tBackAt then HD.tSettle, K.tBackAt = K.tBackAt, nil end
+    if not HD.tSettle or not bLink or MPZ.bNoSettle then return false end
+    local n = api.time.GetTotalTimeUnscaled() - HD.tSettle
+    if not HD.bNewZoo and (n < 3 or n < 90 and K.Placing and K.Placing()) then return true end
+    HD.tSettle, HD.tBorn = nil, api.time.GetTotalTimeUnscaled()
+    local nWait = #tInject + #(K.tAhead or {})
+    HD.bPace = nWait > 0
+    if nWait > 0 then L("settled after " .. string.format("%.1f", n) .. " s: " .. nWait .. " frame(s) that waited are done one at a time") end
+    return false
   end
   local sHeld, kHeld, coBat   -- what came behind edits that waited; those edits, while their change is being made
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
@@ -4030,10 +4057,13 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
     if MPZ.nTicks % 60 == 0 then lateFlush() end
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
+    HD.bSettling = not co and HD.settle()
     HD.lookAhead(co)
+    if bStop or MPZ.nPumpGen ~= nPumpGen then break end
     -- everything that arrived is applied in this frame, in order, up to an action that needs several frames: with one message
     -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
-    for _ = 1, 60 do
+    for _ = 1, HD.bSettling and 0 or 60 do
+      if HD.bPace and not co and MPZ.nTicks - HD.nPaceAt < 8 then break end
       local bGot = co ~= nil
       local bHoldNow = bLink and (MPZ.Link.bHold or MPZ.Link.bQuiet)   -- (bQuiet: the zoo is about to be saved)
       if not co and (HD.tBat or not bHoldNow) then
@@ -4165,6 +4195,9 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
             -- frames, then use it, and this player could have deleted it meanwhile.
             co = coroutine.create(function()
               local sStep
+              -- (every message of a session's first seconds is named before it is done: three games of a guest stopped there on 26/12/2026, and
+              -- no log could tell at which one)
+              if HD.tBorn and api.time.GetTotalTimeUnscaled() - HD.tBorn < 20 then L("begins " .. tostring(a[1]) .. " " .. tostring(a[2]):sub(1, 40)) end
               local ok, r = pcall(function()
                 if HD.tBuild[a[1]] then if a[1] ~= "TERRAIN" then acquire() end sStep = HD.stepName(table.concat(a, "|")) end
                 local r = h(a)
@@ -4204,6 +4237,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         if not ok then res = "ERROR|" .. tostring(coA and coA[1]) .. "|" .. tostring(res) end
         if not ok or coroutine.status(co) == "dead" then
           co = nil
+          HD.nPaceAt = coA and (HD.tBuild[coA[1]] or coA[1] == "UNDO" or coA[1] == "REDO") and MPZ.nTicks or HD.nPaceAt
           local tAgain
           -- What this player moved while that action was being applied was told to the others before it, and is done here after it: when both
           -- moved the same part, the others are told again, or it stood elsewhere in their zoos.
@@ -4245,6 +4279,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
         co = coroutine.create(release)
         break
       end
+      if not co and not bGot and not bHoldNow then HD.bPace = nil end
       if not co and not bGot and not bHoldNow and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
       if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end
