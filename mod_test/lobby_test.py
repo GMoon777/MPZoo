@@ -121,7 +121,7 @@ check('hote revenu au menu : il n\'est pas renvoye une seconde fois', H.eval('RE
 G.execute('AT_MENU = true MPZ.bSession = false'); G.globals().ui('join', '10.0.0.1', ''); G.execute('MPZ.Link.sLastError = "wrong password"'); G.globals().ticks(20)
 check('mot de passe refuse : message clair, retour au menu', G.eval('MPZ.Link.sRole') is None and 'mot de passe' in G.eval('MPZ.Lobby.sError'))
 G.globals().ui('join', '10.0.0.1', ''); G.execute('MPZ.Link.sLastError = "version 1.0 here, 0.9 there"'); G.globals().ticks(20)
-check('versions differentes : message clair', 'même version' in G.eval('MPZ.Lobby.sError'))
+check('versions differentes : message clair, avec les deux versions', all(x in G.eval('MPZ.Lobby.sError') for x in ('même version', '1.0', '0.9')), G.eval('MPZ.Lobby.sError'))
 G.globals().ui('join', '10.0.0.1', ''); G.globals().ticks(100, 0.5)
 check('hote injoignable : abandon apres 40 s avec un message', G.eval('MPZ.Link.sRole') is None and 'Connexion impossible à 10.0.0.1' in G.eval('MPZ.Lobby.sError'), G.eval('MPZ.Lobby.sError'))
 G.execute('INVITE = "192.168.0.10:47800,25.1.2.3:47800"'); G.globals().ticks(80)

@@ -12,7 +12,7 @@ if (window.MPZ) return 'already there';
 function T(f, e) { return FR ? f : e; }
 var out = window.__mpzOut = [];
 function send() { out.push(Array.prototype.slice.call(arguments).join('\u001f')); }
-var S = { phase: 'none', where: 'menu', role: '', players: [], addrs: [], error: '', name: '', save: '', clip: '', last: '', port: 47800 };
+var S = { phase: 'none', where: 'menu', role: '', players: [], addrs: [], error: '', name: '', save: '', clip: '', last: '', port: 47800, version: '' };
 var shownErr = '', saves = [], opened = false, tab = 'host', panelOpen = false, unread = 0, filter = '', typing = {}, lists = [];
 
 function h(tag, cls, txt) {
@@ -141,7 +141,8 @@ nameIn.addEventListener('blur', function () { typing.name = false; sayName(); })
 onEnter(nameIn, function () { nameIn.blur(); });
 var closeX = h('div', 'mpz-x', '×');
 closeX.addEventListener('click', function () { opened = false; send('shut'); paint(); });
-var head = h('div', 'mpz-head', null, h('div', 'mpz-title', 'MPZoo – ' + T('Multijoueur', 'Multiplayer')), tabs, h('div', 'mpz-grow'),
+var headVer = h('div', 'mpz-small');   // the installed version of the mod: every player needs the same
+var head = h('div', 'mpz-head', null, h('div', 'mpz-title', 'MPZoo – ' + T('Multijoueur', 'Multiplayer')), headVer, tabs, h('div', 'mpz-grow'),
   h('div', 'mpz-small', T('Pseudo', 'Player name')), (function () { nameIn.style.marginLeft = '1vh'; return nameIn; })(), closeX);
 var err = h('div', 'mpz-err'); var note = h('div', 'mpz-err');
 
@@ -298,6 +299,7 @@ function paint() {
   show(tabs, ph === 'none'); show(pHost, ph === 'none' && tab === 'host'); show(pJoin, ph === 'none' && tab === 'join');
   tabHost.className = 'mpz-tab' + (tab === 'host' ? ' mpz-on' : ''); tabJoin.className = 'mpz-tab' + (tab === 'join' ? ' mpz-on' : '');
   show(pLobby, lobby); show(pWait, !lobby && ph !== 'none');
+  headVer.textContent = S.version ? 'v' + S.version : ''; headVer.style.marginRight = '3vh';
   err.textContent = S.error; show(err, !!S.error);
   note.textContent = S.notice || ''; show(note, !!S.notice && !S.error);
   if (!typing.name && nameIn.value !== S.name) nameIn.value = S.name;
@@ -347,7 +349,7 @@ function paint() {
     }
   }
   if (game && S.role) {
-    panTitle.textContent = 'MPZoo · ' + (host ? T('vous hébergez', 'you host') : T('invité', 'guest'));
+    panTitle.textContent = 'MPZoo · ' + (host ? T('vous hébergez', 'you host') : T('invité', 'guest')) + ' · v' + S.version;
     playersInto(panPlayers, T('Joueurs', 'Players'));
     panState.textContent = S.wait || linkText();
     show(bStopWait, host && !!S.wait && !S.waitplay);

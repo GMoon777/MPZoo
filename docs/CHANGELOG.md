@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8-gm13 - the version is shown (fork, in progress)
+
+- The Multiplayer window and the session panel show the installed version of the mod.
+- A join refused over versions names both of them, at the host and at the guest.
+
 ## 0.5.8-gm12 - a player who joins no longer waits for the animals (fork)
 
 From the first minutes of gm10 in the real game. Replaces gm11. Simulated tests only so far.

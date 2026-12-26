@@ -450,6 +450,11 @@ local tErr = { ["wrong password"] = { "L'hôte a refusé le mot de passe. Entrez
 local function linkError(s)
   s = tostring(s or "")
   if tErr[s] then return T(tErr[s][1], tErr[s][2]) end
+  local sHost, sMine = s:match("^version (%S+) here, (%S+) there")   -- (told by the host: "here" is its own)
+  if sHost then return T("L'hôte et vous n'avez pas la même version de MPZoo : l'hôte a la " .. sHost .. ", vous la " .. sMine .. ". Installez la même.",
+    "The host and you do not have the same MPZoo version: the host has " .. sHost .. ", you have " .. sMine .. ". Install the same one.") end
+  local sTheirs = s:match("^version mismatch: (.+)")
+  if sTheirs then return T("Un joueur a été refusé : il a MPZoo " .. sTheirs .. ", vous avez " .. tostring(MPZ.sVersion) .. ".", "A player was refused: they have MPZoo " .. sTheirs .. ", you have " .. tostring(MPZ.sVersion) .. ".") end
   if s:find("^version") then return T("L'hôte et vous n'avez pas la même version de MPZoo : installez tous les deux la dernière.", "The host and you do not have the same MPZoo version: both install the latest.") end
   return s
 end
