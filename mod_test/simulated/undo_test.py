@@ -14,6 +14,21 @@ end)
 local des0 = HM.DestroyExistingPart
 HM.DestroyExistingPart = function(h, id) local c = des0(h, id) c.v, c.q = W.transform:CalculateWorldPosition(id), { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end } return c end
 rawset(W.editors, "CreateTerrainUndoOperationsHierarchy", W.editors.CreateUndoOperationsHierarchy)
+-- the money, as measured in the game: one message for each change made, taken back or done again, in their order, some frames later. A tree costs 50, and
+-- taking one away costs 500; everything else costs 100 and gives them back
+CASH, MSG, fnMsg = 100000, {}, nil
+W.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, HasUnlimitedCash = function() return false end, GetConservationCredits = function() return 0 end, SetConservationCredits = function() end,
+  GetHUDData = function() return 0, 0, 0, false end }
+api.messaging = { MsgType_CashSpentMessage = 7, RegisterReceiver = function(n, f) if n == 7 then fnMsg = f end end, UnregisterReceiver = function() end }
+local function price(s, k) local bTree = tostring(s):find("tree") ~= nil if k == "P" then return bTree and -50 or -100 elseif k == "D" then return bTree and -500 or 100 end return 0 end
+local function pay(n) CASH = CASH + n MSG[#MSG + 1] = { at = nFrame + math.random(1, 6), n = n } end
+local com0, un0, re0 = U.CommitPreview, U.Undo, U.Redo
+U.CommitPreview = function(pt) local n = 0 for _, c in ipairs(pt.cl.h.t) do n = n + price(c.s or PARK.parts[c.id], c.kind) end local w = com0(pt) OPENSTEP.tCost = OPENSTEP.tCost or {} table.insert(OPENSTEP.tCost, n) pay(n) return w end
+U.Undo = function() local w = un0() local e = REDO[#REDO] for _, n in ipairs(e and e.tCost or {}) do pay(-n) end return w end
+U.Redo = function() local w = re0() local e = UNDO[#UNDO] for _, n in ipairs(e and e.tCost or {}) do pay(n) end return w end
+function money() while MSG[1] and MSG[1].at <= nFrame do local m = table.remove(MSG, 1) if fnMsg then fnMsg({ { nDelta = m.n, bAccumulate = false } }) end end end
+local frame0 = frame
+function frame(dt) frame0(dt) money() end
 '''
 def drill(G, frames, loads):
     for L in G.values():
@@ -122,6 +137,17 @@ end''')
         check('player %d: a part made larger, undo, redo, undo with another one\'s piece on top: the same size for everybody' % k, w == [[1.5] * 3, [1] * 3, [1.5] * 3, [1] * 3] and has(574 + k) == [True] * 3 and same(), w)
         press(k, 1, 'Redo'); put(2, 'S', None, 0, 2.0, part(2, 570 + k)); press(k, 1)
         check('... another player made it larger still: it stays', size(570 + k) == [2.0] * 3, size(570 + k))
+    # what it costs: nothing in all once it is taken back, its price once it is there again (the money is the host's)
+    cash = lambda: G[0].eval('CASH')
+    for k in (0, 1, 2):
+        o = (k + 1) % 3; w = []
+        put(o, 'P', 'tree', 580 + k, 1); put(o, 'P', 'bench', 584 + k, 1); frames(60); c0 = cash()
+        put(k, 'D', None, 0, 0, part(k, 580 + k)); frames(40); c1 = cash(); put(o, 'P', 'lamp', 588 + k, 1); frames(40); c2 = cash()
+        for s in ('Undo', 'Redo', 'Undo', 'Redo', 'Undo'): press(k, 1, s); frames(100); w.append(cash() - c2)
+        check('player %d: a deleted tree costs 500 once, however often it is taken back and done again' % k, c1 - c0 == -500 and w == [500, 0, 500, 0, 500], (c1 - c0, w))
+        put(k, 'D', None, 0, 0, part(k, 584 + k)); put(o, 'P', 'lamp', 592 + k, 1); frames(60); c2 = cash(); w = []
+        for s in ('Undo', 'Redo', 'Undo'): press(k, 1, s); frames(100); w.append(cash() - c2)
+        check('... a bench gives its 100 back and takes them again', w == [-100, 0, -100] and same(), w)
     put(1, 'P', 'rock', 560, 1); i1 = part(1, 560); put(1, 'M', None, 561, 1, i1); put(1, 'M', None, 562, 1, i1); put(1, 'D', None, 0, 0, i1); put(0, 'P', 'lamp', 563, 1)
     w = []
     for x in (562, 561, 560, None): press(1, 1); w.append([has(q) for q in (560, 561, 562)] == [[q == x] * 3 for q in (560, 561, 562)] and same())

@@ -1880,7 +1880,11 @@ local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList, undo
 do
   local fn = prevCommit
   HD.fnCommit = fn
-  prevCommit = function(pt, ...) if pt == HD.ptRemote then HD.ptRemote = nil end return fn(pt, ...) end
+  prevCommit = function(pt, ...) if pt == HD.ptRemote then HD.ptRemote = nil end if HD.payOpen then HD.payOpen(not bRemote or HD.nWho == 0) end return fn(pt, ...) end
+  local fnU, fnR = prevUndo, prevRedo
+  local function steps(bRedo) local e = HD.top and HD.payOpen and HD.top(bRedo) if HD.payOpen then for _ = 1, e and math.max(1, e.n or 1) or 1 do HD.payOpen(false) end end end
+  prevUndo = function(...) pcall(steps, false) return fnU(...) end
+  prevRedo = function(...) pcall(steps, true) return fnR(...) end
 end
 HD.fnPreview = prevPreview   -- the game's own; the one below also notes the preview of the peer action being applied (see the watchdog)
 prevPreview = function(...)
@@ -6267,6 +6271,62 @@ HD.noPathTick = function()   -- (something else was built since: the host looks 
     if t - x.t > 12 then table.remove(HD.tNoPath, i) uncovered("a path the host's game refuses, with something else built after it", 1, false, x.sAll) end
   end
 end
+-- WHAT DID IT COST? The game tells after every committed change what it cost (CashSpentMessage: one for each, in their order, zero too, measured 27/12/2026).
+-- Taking away a plant costs money, and so does putting it back: a deletion taken back by a change of its own was paid twice, where the undo of the game
+-- gives the money back. HD.tPay: the changes whose message has not come yet.
+HD.tPay = {}
+HD.payOpen = function(bOwn)
+  local t = HD.tPay
+  while t[1] and MPZ.nTicks - t[1].t > 120 do table.remove(t, 1) end
+  local p = { t = MPZ.nTicks }
+  t[#t + 1] = p
+  if bOwn then
+    if HD.ePay and HD.ePay.t == p.t then local e = HD.ePay.e e.tPay = e.tPay or {} e.tPay[#e.tPay + 1] = p HD.ePay = nil else HD.pPay = p end
+  end
+  if HD.tPayRun then HD.tPayRun[#HD.tPayRun + 1] = p end
+end
+HD.payFor = function(e)   -- (the change this step was just made with, or is about to be made with in this frame)
+  if HD.pPay and HD.pPay.t == MPZ.nTicks then e.tPay = e.tPay or {} e.tPay[#e.tPay + 1] = HD.pPay else HD.ePay = { e = e, t = MPZ.nTicks } end
+  HD.pPay = nil
+end
+HD.paid = function(tMessages)
+  for _, m in ipairs(tMessages) do
+    local t = HD.tPay
+    while t[1] and MPZ.nTicks - t[1].t > 120 do table.remove(t, 1) end
+    local p = table.remove(t, 1)
+    if p then p.n = tonumber(tostring(m.nDelta)) end
+  end
+end
+HD.payAll = function(t)   -- what these came to; nil: one is not known
+  local n = 0
+  for _, p in ipairs(t or {}) do if not p.n then return nil end n = n + p.n end
+  return t and n
+end
+-- CASHFIX|amount   a guest took back a change of its own by another change: what the two cost together is put right in the money, which is the host's
+H.CASHFIX = function(a)
+  local n = tonumber(a[2])
+  if MPZ.sCoopPeer or not n or n ~= n or math.abs(n) > 1e7 then return "REFUSED|CASHFIX" end
+  local m = api.world.GetWorldAPIs().money
+  if not m:HasUnlimitedCash() then m:SetCash(tonumber(tostring(m:GetCash())) + n) end
+  return "OK|CASHFIX"
+end
+HD.payBalance = function(e, sTo, tRun)   -- after goTo: nothing spent in all once it is taken back, and the price of the change once it is there again
+  local n = 0
+  while HD.payAll(tRun) == nil and n < 60 do coroutine.yield() n = n + 1 end
+  local nX, nRun = HD.payAll(e.tPay), HD.payAll(tRun)
+  if not nX or not nRun then if HD.bPayOn then L("undo: what it cost is not known, the money stays as it is") end return end
+  e.nBal = (e.nBal or nX) + nRun
+  local d = (sTo == "b" and 0 or nX) - e.nBal
+  if math.abs(d) <= 5 then return end   -- (the game rounds each one)
+  e.nBal = e.nBal + d
+  L("undo: money put right by " .. f9(d))
+  if MPZ.sCoopPeer then out("CASHFIX|" .. f9(d)) else H.CASHFIX({ "CASHFIX", f9(d) }) end
+end
+if api.messaging and type(api.messaging.RegisterReceiver) == "function" and api.messaging.MsgType_CashSpentMessage ~= nil then
+  HD.fnPaid = function(t) local ok, err = pcall(HD.paid, t) if not ok then L("money message: " .. tostring(err)) end end
+  local ok, err = pcall(api.messaging.RegisterReceiver, api.messaging.MsgType_CashSpentMessage, HD.fnPaid)
+  if ok then HD.bPayOn = true else HD.fnPaid = nil L("what changes cost can't be read: " .. tostring(err)) end
+end
 -- TAKEN BACK BY ITSELF. The game can only take back the last step of all, and with three players building somebody else has nearly always done something
 -- since: counted in the real game on 27/12/2026, one step of another player was enough and nothing but a placed piece could be undone any more. So this
 -- player's change is reversed by a change of its own, told to the others as any other: what was moved goes back, what was deleted is put there again, what
@@ -6330,6 +6390,7 @@ HD.itemsOf = function(rec)
   return r
 end
 HD.keepItems = function(e, tItems, tSent)
+  HD.payFor(e)
   local ok = type(tItems) == "table" and e.tItems ~= false
   for _, s in ipairs(tSent or {}) do if not (s:sub(1, 6) == "PLACE|" or s:sub(1, 5) == "MOVE|" or s:sub(1, 6) == "PARTS|" or s:sub(1, 7) == "DELETE|") then ok = false end end
   if not ok then e.tItems = false return end
@@ -6382,6 +6443,15 @@ HD.describe = function(tQ)   -- what these parts look like now: { id, s } gets a
   end
 end
 HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
+  HD.tPayRun = {}
+  local ok, b, sWhy = pcall(HD.goTo1, e, sTo)
+  local tRun = HD.tPayRun
+  HD.tPayRun = nil
+  if not ok then error(b, 0) end
+  if b and HD.bPayOn and #tRun > 0 then HD.payBalance(e, sTo, tRun) end
+  return b, sWhy
+end
+HD.goTo1 = function(e, sTo)
   local sFrom = sTo == "b" and "a" or "b"
   local m, tQ, tF = {}, {}, {}
   for _, x in ipairs(e.tItems) do
@@ -7043,6 +7113,7 @@ MPZ.Coop.Rejoin = function(k)
 end
 MPZ.Coop.Forget = function(k) HD.tOutN, HD.tInN = {}, {} HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
+  if HD.fnPaid then pcall(api.messaging.UnregisterReceiver, api.messaging.MsgType_CashSpentMessage, HD.fnPaid) HD.fnPaid = nil end
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)
   HD.payBack()
