@@ -1449,6 +1449,26 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
     for id, t0 in pairs(tP) do if t - math.abs(t0) > 30 then tP[id] = nil b = true end end
     if b then flush(k) return end
   end
+  -- (a ready-made building takes longer: it waits for what that player holds in hand)
+  for k, q in pairs(tBpMineOf) do
+    local w = HD.tBpAt[k]
+    if not q[1] then HD.tBpAt[k] = nil
+    elseif not w or w.q ~= q[1] or MPZ.Link and MPZ.Link.Away and MPZ.Link.Away(k) then HD.tBpAt[k] = { q = q[1], t = t }
+    elseif t - w.t > 90 then
+      L("no answer about a ready-made building from " .. k .. ": what came after it goes on")
+      HD.bpNo(k)
+      return
+    end
+  end
+end
+-- A ready-made building that was refused, or never answered: its parts have no numbers in that game. What was told since waited for them, for
+-- ever, and everything after it with it (builds, undo, fences; found 27/12/2026). -> its parts here
+HD.tBpAt = {}
+HD.bpNo = function(k)
+  local t = table.remove(bpq(tBpMineOf, k), 1)
+  HD.tBpAt[k] = nil
+  flush(k)
+  return t or {}
 end
 MPZ.CoopFlush = flush
 -- What another player built was paid for in that player's game. Two players who spend the last of the money at the same moment, or the host's
@@ -1538,6 +1558,9 @@ HD.stepName = function(s)
   if c == "BARRIER" then local t = {} for x in HD.fencePos(s):gmatch("[^;]+") do t[#t + 1] = x if #t == 12 then break end end return c .. #s .. " " .. table.concat(t, " ") end
   if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
   if c == "PATH" or c == "DELVOL" or c == "DELCHUNK" or c == "OUTLINE" then return c .. #s .. " " .. (s:sub(#c + 2, 60):gsub("[|%c]", " ")) end
+  -- (with their place: an undo of one that a game had not been able to build took away the one built before it there, found 27/12/2026)
+  if c == "BLUEPRINT" then return "?" .. c .. " " .. table.concat(a, " ", 3, math.min(5, #a)) end
+  if c == "STAMP" or c == "LAKE" then return "?" .. c .. " " .. (s:sub(#c + 2, 80):gsub("[|%c]", " ")) end
   return "?" .. tostring(c)
 end
 HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
@@ -6307,7 +6330,20 @@ HD.pump = function()
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
             local sWas, bNo = HD.answer(k, a), a[1] == "ERROR" or a[1] == "REFUSED"
-            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then HD.failed(k, a, nil, "a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and bNo and tMapped[k] then
+              local mine = HD.bpNo(k)
+              -- (a guest's building that the host does not take is taken away here, as an object is: it stood in this zoo only)
+              if MPZ.sCoopPeer and a[1] == "REFUSED" and a[3] ~= "synchronising" then
+                local t = {}
+                for id in pairs(mine) do if exists(id) then t[#t + 1] = id .. "~" .. tostring(placementAPI:GetPartResourceName(id)) end end
+                if #t > 0 then
+                  L("a building refused by the host: taken away here too, " .. #t .. " part(s)")
+                  tInject[#tInject + 1] = "DELETE|" .. table.concat(t, ",")
+                  if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse le bâtiment que vous venez de poser : il est retiré.", "The host's game does not accept the building you just placed: it is taken away.", true) end
+                end
+              end
+            end
+            if a[2] == "BLUEPRINT" and bNo then HD.failed(k, a, nil, "a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -6360,8 +6396,8 @@ HD.pump = function()
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then
               local t = HD.placesOf(a[3])
-              local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
-              matchBlueprints(k)
+              -- (nobody waits for it: an answer that came after its time, HD.bpNo)
+              if bpq(tBpMineOf, k)[1] then local q = bpq(tBpTheirsOf, k) q[#q + 1] = t matchBlueprints(k) end
             end
           elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
             -- that guest keeps its zoo: what it does during the save is done right after it (link.lua), never refused
