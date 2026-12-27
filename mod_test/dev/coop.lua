@@ -1439,7 +1439,7 @@ end
 -- centimetre: a burrow entrance that stood in its player's game was "obstructed" in the host's, twelve times out of twelve (26/12/2026). What
 -- stands in the game it comes from may stand here: once refused, it is tried with these checks off, and the player's own options come back.
 MPZ.tFreed = MPZ.tFreed or {}
-HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction", "RideObstruction" }
+HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction" }
 HD.checks = function() local r = {} for i, s in ipairs(HD.tChecks) do local ok, b = pcall(function() return api.gamevolatileconfig["GetDisable" .. s]() end) r[i] = not ok and "?" or b and "off" or "on" end return table.concat(r, "/") end
 HD.free = function()
   local b = false
@@ -1471,7 +1471,7 @@ HD.again = function(h, a, r)
   if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
   local sChecks = HD.checks()
   local bLent, bFree = HD.lend(), HD.free()
-  if not (bLent or bFree or a[1] == "PATH") then return r end   -- (a path is tried another way, see H.PATH)
+  if not (bLent or bFree) then return r end
   local ok, r2 = pcall(h, a)
   HD.payBack()
   L("refused (" .. tostring(r):sub(1, 60) .. "), tried again" .. (bLent and " with the money it takes" or "") .. (bFree and " without collisions (here: " .. sChecks .. ")" or "") .. " -> " .. tostring(r2):sub(1, 60))
@@ -3412,12 +3412,12 @@ local function decList(s) local r, n = {}, 0 for part in (s .. "~"):gmatch("(.-)
 -- A player looks before the click: between a preview and the commit, and between two changes, the game's tools always leave the engine some
 -- frames. Without them the engine's own jobs on the fences and the ground crashed now and then (seen in the real game, a panel of another player).
 HD.rest = function(n) for _ = 1, n or MPZ.nRest or 15 do coroutine.yield() end end
--- (fnTool: as the path tool of the game does it. It sets the path once more while it is shown, and tells the change in each frame what the exact answer
--- is, not the quick one. Tried when the first way was refused.)
+-- (The path tool of the game moves the end of the path again while it is shown. Not to be done here: from a task, with a tunnel or a fill, the game
+-- stopped in 8 tries of 18, see t_path2.lua.)
 -- A refusal is not waited for longer than nVolNo frames: 300, twice, held up a host for ten seconds at each of 22 glass tunnels, 68 of 82 seconds once
 -- (27/12/2026). What is allowed was allowed within twenty.
 HD.nVolNo = 40
-local function commitVol(clh, tCheckpoint, bShown, fnTool)   -- (bShown: shown for twenty frames at least, a ride is in it)
+local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twenty frames at least, a ride is in it)
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
   wait(function() return not api.undo.IsBusy() end)
@@ -3430,8 +3430,7 @@ local function commitVol(clh, tCheckpoint, bShown, fnTool)   -- (bShown: shown f
   local nNo = 0
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
-    if fnTool then fnTool() end
-    bApprox = api.undo[fnTool and "CanCommitPreview" or "CanCommitPreviewApprox"](pt)
+    bApprox = api.undo.CanCommitPreviewApprox(pt)
     if bApprox ~= nil then clh:SetCanCommitResultModifyVolumes(bApprox) end
     if bApprox and (not bShown or i >= 20) then break end
     nNo = bApprox == false and nNo + 1 or 0
@@ -3444,7 +3443,7 @@ local function commitVol(clh, tCheckpoint, bShown, fnTool)   -- (bShown: shown f
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
-    L("the game does not allow it" .. (fnTool and ", as its own tool does it either" or "") .. ": " .. HD.whyNot(pt))
+    L("the game does not allow it: " .. HD.whyNot(pt))
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false, "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
@@ -3495,14 +3494,7 @@ H.PATH = function(a)
   volTerrain(mo, a[9])
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vEnd)
-  a.nTry = (a.nTry or 0) + 1
-  local fnTool = a.nTry > 1 and function()   -- (VolumeSplineMode:_UpdatePreview)
-    if a[6] ~= "nil" then local o = decList(a[6]) tVolPrev.SetSplineBuildingOptions(vol, mo, o[1], o[2], o[3], o[4], o[5], o[6]) end
-    mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, vEnd), {})
-    volTerrain(mo, a[9])
-  end or nil
-  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd }, nil, fnTool)
-  if ok and fnTool then L("path: laid as the game's own tool does it, the first way was refused") end
+  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
   return (ok and "OK" or "REFUSED") .. "|PATH|" .. tostring(why)
 end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
@@ -5138,7 +5130,7 @@ for _, sWhat in ipairs({ "UNDO", "REDO" }) do
     return "OK|" .. sWhat
   end
 end
--- A path this guest laid and the host's game refuses, both ways: it is taken back here at once. It stayed, in this zoo only: the next ones were joined to
+-- A path this guest laid and the host's game refuses: it is taken back here at once. It stayed, in this zoo only: the next ones were joined to
 -- it, their player deleted what nobody else had, and the paths jumped about at the next load (a glass tunnel, 22 times in an evening, 27/12/2026).
 HD.tNoPath = {}   -- { s = name of the step, sAll = the message, t }
 HD.pathNo = function(a, s)

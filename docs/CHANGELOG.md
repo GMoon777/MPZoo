@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.5.9-gm37 - paths the host's game refuses (fork)
+## 0.5.9-gm38 - paths the host's game refuses (fork)
 
 - **Paths jumped about for the guests.** The host's game refused 22 of 55 glass tunnels a guest laid. They stayed in that guest's zoo only; the next ones were joined to them,
   50 deletions found nothing at the host, and the next load changed it all. A refused path is now taken back at its player at once, and the chat says so.
-- **A refusal held the host up for ten seconds**, 68 of 82 seconds at the worst. It is over after about a second.
-- A refused path is tried a second time the way the game's own path tool does it.
+- **A refusal held the host up for ten seconds**, 68 of 82 seconds at the worst. It is over after a few seconds at most.
+- (gm37 had this too, with a second try at a refused path that can stop the game with tunnels. Not to be used.)
 - Why the game refuses a path is in the log now ("the game does not allow it: ..."). It is still unknown for those tunnels.
 - Deleting a path the host doesn't have is no error any more, and isn't told again and again.
 - New test: `simulated/pathno_test.py`.
