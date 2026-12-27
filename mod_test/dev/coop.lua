@@ -6014,10 +6014,56 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   t.bPlan = true
   return t
 end
+-- The wall of a tank put back while water stands at it: the game refuses it (bDisruptsLakePlacement, an aquarium, 27/12/2026), with the lake taken away
+-- first it allows it, and once the tank is closed the water is there again by itself. fAct(message) -> true, answer: does it, and tells the others or not.
+HD.lakesBy = function(sPos)   -- the lakes at these places: where they are filled from, and the message that makes each again
+  local tId, r, n = {}, {}, 0
+  for x in tostring(sPos):gmatch("[^;]+") do
+    n = n + 1
+    local v = n <= 400 and pv(x)
+    for y = -3, 9, 3 do
+      local ok, t = pcall(function() return v and gt:FindLakesWithSphereCheck(v:PlusY(y), 2.5) end)
+      for _, id in pairs(ok and type(t) == "table" and t or {}) do
+        if not tId[id] then
+          tId[id] = true
+          local sAt = v3(gt:GetLakeFillPoint(id))
+          local okM, sM = pcall(HD.lakeAsMsg, sAt)
+          r[#r + 1] = { sAt = sAt, sMsg = okM and sM or nil }
+        end
+      end
+    end
+  end
+  return r
+end
+HD.fenceDry = function(sPos, sWhy, fBarrier, fAct)   -- a fence was refused with sWhy: again without the water -> its answer
+  if not tostring(sWhy):find("bDisruptsLakePlacement=%s*true") then return false, sWhy end
+  local t = HD.lakesBy(sPos)
+  if #t == 0 then return false, sWhy end
+  local tAt = {}
+  for i, x in ipairs(t) do if not x.sMsg then L("fence: the water there can't be described, it stays") return false, sWhy end tAt[i] = x.sAt end   -- (never taken away when it can't be given back)
+  L("fence: " .. #t .. " water(s) in the way, taken away for it")
+  if not fAct("LAKE|remove|" .. table.concat(tAt, ";")) then return false, sWhy end
+  local ok, r = fBarrier()
+  -- (the game fills a tank that is closed again a few frames later)
+  local n = 0
+  local function missing() local m = {} for _, x in ipairs(t) do if not HD.lakeNear(x.sAt) then m[#m + 1] = x end end return m end
+  while ok and n < 90 and #missing() > 0 do coroutine.yield() n = n + 1 end
+  wait(idle0)
+  for _, x in ipairs(missing()) do
+    local okL, rL = fAct(x.sMsg)
+    L("fence: the water is put back -> " .. tostring(rL))
+    if not okL then HD.lakesAsk() end
+  end
+  if ok then L("fence: made without the water, which was back after " .. n .. " frame(s)") end
+  return ok, r
+end
 H.FENCEFIX = function(a)
   local t = HD.fencePlan(a)
   if not t then return t == nil and "OK|FENCEFIX|0" or "REFUSED|FENCEFIX|not understood" end
-  return (tostring(applyBarrier(t, false)):gsub("|BARRIER", "|FENCEFIX", 1))
+  local function go() local r = tostring(applyBarrier(t, false)) return r:sub(1, 3) == "OK|", r end
+  local ok, r = go()
+  if not ok then ok, r = HD.fenceDry(a[4], r, go, function(s) local x = tostring(H.LAKE(HD.split(s))) return x:sub(1, 3) == "OK|", x end) end
+  return (r:gsub("|BARRIER", "|FENCEFIX", 1))
 end
 HD.applyBarrier = applyBarrier
 -- PNAME|part|G or P|name: the name a player gives to a building (a group of parts, told by one of its parts) or to one object
@@ -6597,11 +6643,21 @@ HD.goTo1 = function(e, sTo)
     for i = 1, 3 do
       local t = HD.fencePlan(aTo)
       if not t then break end
-      local ok, r = run(HD.applyBarrier, t)
+      local function go()   -- (told at once: before the water that comes after it)
+        local ok, r = run(HD.applyBarrier, t)
+        if ok then HD.nHist0 = 0 HD.step("?BARRIER") out(table.concat(t, "|")) end
+        return ok, r
+      end
+      local ok, r = go()
+      if not ok then
+        ok, r = HD.fenceDry(aTo[4], r, go, function(s)
+          local okL, rL = run(H.LAKE, HD.split(s))
+          if okL then HD.nHist0 = 0 HD.step("?LAKE") out(s) end
+          return okL, rL
+        end)
+      end
       if not ok and i > 1 then L("undo: the fence is not quite as it was: " .. r:sub(1, 200)) break end
       if not ok then return false, "the game does not allow it: " .. r:sub(1, 300) end
-      HD.nHist0 = 0 HD.step("?BARRIER")
-      out(table.concat(t, "|"))
     end
     F.nSeq = sTo == "a" and HD.nFenceSeq or nil
   end

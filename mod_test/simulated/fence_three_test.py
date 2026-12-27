@@ -70,7 +70,7 @@ local gt = { SetTerrainEditOpCollisionFlags = function() end, SetTerrainEditOpGr
 local tGtPrev, bRemote, tPkg, nFrom, tVolPrev, tOwner, bStop = {}, false, {}, 1, {}, {}, false
 local W = { habitatboundary = hb0, spatial = spa, habitat = { GetHabitats = function() return {} end, GetHabitatIDFromEntityID = function() end } }
 api = { time = { GetTotalTimeUnscaled = function() return NOW end }, world = { GetWorldAPIs = function() return W end }, undo = { IsBusy = function() return false end, IsPreviewingChangeList = function() return false end,
-  IsOperationComplete = function() return true end, CanCommitPreview = function() return true end, Checkpoint = function() end } }
+  IsOperationComplete = function() return true end, CanCommitPreview = function(b) return not wet(b) end, CancelPreview = function() return 1 end, Checkpoint = function() end } }
 MPZ = { sCoopPeer = PEER, nTicks = 0, Coop = { tInject = {} }, dump = tostring, Lobby = {} }
 local HD, H, SPA = { rest = function() end, stage = function() end, mode = function() end, habitatNames = function() return {} end, roofList = function() return {} end, roofForget = function() end, roofText = function() return "" end,
   colours = function() end, fenceKind = function() end }, {}, spa
@@ -78,6 +78,18 @@ local function f9(x) return string.format("%.9g", x) end
 local function wait(f) while not f() do coroutine.yield() end end
 local function acquire() end
 local function uncovered(s) LOG[#LOG + 1] = "UNCOVERED " .. s end
+-- water at a place: a panel added near it is refused while it stands there; REFILL: it is back by itself once one was made
+WATER, REFILL, STUBBORN = nil, false, false
+function wet(b) if STUBBORN then return true end for _, q in ipairs(WATER and type(b) == "table" and b.aQ or {}) do for _, v in ipairs({ q.d.vBasePosStart, q.d.vBasePosEnd }) do if (v.x - WATER.x) ^ 2 + (v.z - WATER.z) ^ 2 < 400 then return true end end end return false end
+gt.FindLakesWithSphereCheck = function(_, v, n) return WATER and (v.x - WATER.x) ^ 2 + (v.z - WATER.z) ^ 2 < 400 and { 7 } or {} end
+gt.GetLakeFillPoint = function() return WATER end
+HD.lakeNear = function() return WATER and 7 end HD.lakesAsk = function() end
+HD.lakeAsMsg = function() return WATER and "LAKE|add|" .. WATER.x .. "," .. WATER.z .. "|0|fix" end
+HD.whyNot = function() return "tReasons= bGeneric= true bDisruptsLakePlacement= true" end
+local function idle0() return true end
+H.LAKE = function(a) if a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z = a[3]:match("(.-),(.*)") WATER = N(tonumber(x), 0, tonumber(z)) else if not WATER then return "REFUSED|LAKE|none" end WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
+do local c = commitNow commitNow = function(b, s) c(b, s) if BACKAT and #b.aQ > 0 then WATER, BACKAT = BACKAT, nil end end end
+function flood(x, z, b) WATER, OLD, REFILL = N(x, 0, z), N(x, 0, z), b end
 PEERS = {}
 local function peers() return PEERS end
 local out HD.step = function() end HD.toPeer = function(k, s) SENT[#SENT + 1] = { k, s } end
@@ -226,6 +238,30 @@ if __name__ == '__main__':
                 if not ((r1, r2, r3) == ('done',) * 3 and len(set(u)) == len(set(v)) == len(set(z)) == 1 and set(u[0].split('\n')) - {''} == want - {''} and v == w2 and z == u) or any(g.BAD[1] or g.ERR[1] for _, g in G):
                     wrong.append((me, kind, seed, r1, r2, r3, sorted((set(u[0].split('\n')) ^ want) - {''})[:4], [list(g.BAD.values())[:2] + list(g.ERR.values())[:2] for _, g in G]))
     check('%d changes of ten kinds, by the host and by a guest, taken back, made again and taken back under a fence of somebody else: the same in all three zoos' % tried, not wrong, (len(wrong), wrong[:4]))
+    # the wall of a tank with water in it
+    def tank(bRefill, bStubborn, who):
+        G = [game(i, 3) for i in range(3)]
+        for _, g in G:
+            for x1, z1, x2, z2 in ((20, 20, 24, 20), (24, 20, 24, 24), (24, 24, 20, 24), (20, 24, 20, 20)): g.put(x1, z1, x2, z2, 'Glass')
+            g.flood(22, 22, bRefill)
+        def run_all():
+            for _ in range(60):
+                WAY = []
+                for i in range(3):
+                    for x in list(G[i][1].SENT.values()):
+                        WAY.append((i, 0 if i else x[1], x[2]))
+                        if x[2].startswith('BARRIER|'): G[i][0].execute('function was(k, s) table.insert(WAS[k], s) end'); G[i][1].was(1 if i else x[1], x[2])
+                    G[i][0].execute('SENT = {}')
+                for i, to, q in WAY: G[to][1].NOW += 10; G[to][1].recv(i if to == 0 else 1, q)
+                if not WAY: return
+        w0 = [g.state() for _, g in G]; G[who][1].own('postaway', lambda: 0.3); run_all(); w1 = [g.state() for _, g in G]
+        for _, g in G: g.put(200, 200, 204, 200, 'Wood')
+        G[who][0].execute('STUBBORN = %s' % str(bStubborn).lower()); r = G[who][1].undoOwn(); run_all()
+        return r, w0, w1, [g.state() for _, g in G], [g.WATER is not None for _, g in G], [list(g.ERR.values()) + list(g.BAD.values()) for _, g in G]
+    got = [tank(b, False, w) for b in (True, False) for w in (0, 1)]
+    check('the wall of a tank put back while the water stands: made, and every zoo has its water after it', all(r == 'done' and w1[0] != w0[0] and all(set(w0[0].split('\n')) <= set(x.split('\n')) for x in u) and len(set(u)) == 1 and w == [True] * 3 and not any(e) for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
+    got = [tank(True, True, w) for w in (0, 1)]
+    check('... refused all the same: nothing is lost, the water neither', all('does not allow' in r and all(set(a.split('\n')) <= set(x.split('\n')) for a, x in zip(w1, u)) and w == [True] * 3 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     nDiff = nBad = nBack = nNo = 0; ex = ''
     for seed in range(first, first + many):
         S, bad, done, left, G = play(seed, back=0.3); d = len(set(S)) > 1; nDiff += d; nBad += bool(bad)
