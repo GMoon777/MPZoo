@@ -122,6 +122,15 @@ end''')
     put(2, 'P', 'tree', 545, 1); fix(2); fix(2); press(2, 1); check('a repair on top of a player\'s last change: one undo takes the change back', has(545) == [False] * 3 and same(), has(545))
     press(2, 1, 'Redo'); check('... one redo brings it back', has(545) == [True] * 3 and same(), has(545))
     put(0, 'P', 'lamp', 546, 1); fix(1); press(0, 1); check('... on top of another player\'s, at a guest: that player\'s undo is done there too', has(546) == [False] * 3 and has(545) == [True] * 3 and same(), has(546))
+    # ... the ground, which goes in by another way: the message of a real stroke, marked as a repair
+    msg = [w[2] for w in WIRE if w[2].startswith('TERRAIN|') and 'i750' in w[2]][0].split('|')
+    def ground(k, x):
+        m = (msg + [''] * 9)[:9]; m[3] = m[3].replace('750', str(x), 1); m[7], m[8] = '', 'fix'
+        G[0].globals().MPZ.Coop.HD.toPeer(k, '|'.join(m)); G[0].globals().MPZ.Coop.HD.toPeer(k, 'CKPT'); frames(60)
+    put(2, 'P', 'tree', 547, 1); n = len(zoo(2)); ground(2, 777); check('the ground is put right at a guest', len(zoo(2)) == n + 1, (len(zoo(2)) - n, msg))
+    press(2, 1); check('... on top of its last change: undo takes the change back', has(547) == [False] * 3 and same(), has(547))
+    press(2, 1, 'Redo'); check('... redo brings it back, and the repair (unless the game forgot it when it filled the tank: the look in the background gives it again)', has(547) == [True] * 3 and len(zoo(2)) == n + (0 if G[2].eval('REFILLS') else 1), (has(547), len(zoo(2)) - n))
+    press(2, 1); check('... undo once more', has(547) == [False] * 3 and same(), has(547))
     # two at the same moment
     for i in range(12):
         G[0].globals().make('P', 'lamp', 560 + i, 1); G[2].globals().make('P', 'tree', 580 + i, 1); frames(25)
@@ -144,7 +153,7 @@ end
 local frame1 = frame
 function frame(dt) frame1(dt) if nGhostAt and nFrame >= nGhostAt and not CUR_PT and not OPENSTEP then nGhostAt = nil UNDO[#UNDO + 1] = { t = {} } REDO = {} GHOSTS = GHOSTS + 1 end end
 '''
-REFILL = '''local redo2 = U.Redo
+REFILL = '''REFILLS = true local redo2 = U.Redo
 U.Redo = function(...) local b = REDO[#REDO] and REDO[#REDO][1] and not REDO[#REDO][1].a local wt = redo2(...) if b then nGhostAt = nFrame + 3 end return wt end
 '''
 M0 = MOCK

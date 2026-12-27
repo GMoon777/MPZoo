@@ -6418,7 +6418,7 @@ HD.pump = function()
               end
               return r
             end)
-            if ok and tostring(r):sub(1, 3) == "OK|" then for _ = 1, #ba.tA do HD.step("?TERRAIN") end end   -- (the player who made them counts one for each)
+            if ok and tostring(r):sub(1, 3) == "OK|" then for _, x in ipairs(ba.tA) do HD.step(x[9] == "fix" and "~" or "?TERRAIN") end end   -- (the player who made them counts one for each)
             HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
         end
         if s and tLinkCmd[s:match("^[^|]*")] then
