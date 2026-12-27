@@ -78,7 +78,8 @@ function player()
   if not ok then if not tostring(e):find("GAME STOPS") then STOPS[#STOPS + 1] = "tool: " .. tostring(e) end T, TOOL = nil, nil end
 end
 -- the session: the part of coop.lua that minds the previews
-local HD = { who = function() return 0 end, accOf = function() return {} end, step = function() end, stepBack = function() return "?" end, can = function() return true end }
+local tLake = {}
+local HD = { tLakeMsg = {}, who = function() return 0 end, accOf = function() return {} end, step = function() end, stepBack = function() return "?" end, can = function() return true end }
 local weakK, tStats, tOwner, PL = { __mode = "k" }, {}, setmetatable({}, { __mode = "k" }), { GetPartResourceName = function() return "x" end }
 local bRemote, bStop, fnAfterCommit = false, false, nil
 HD.tBuild, HD.tRideStep, HD.tUndoAsk = { PLACE = true }, {}, {}

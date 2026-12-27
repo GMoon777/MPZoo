@@ -13,6 +13,8 @@
   A refusal no longer holds the host up for ten seconds, and the game's reason is logged.
 - **Several objects copied at once**: what they look like is read on the originals. It was read on the copies before they were in the zoo, the most likely cause of a crash of
   the host's game.
+- **Water placed by two players at once**: both are placed. The second was dropped, and its tool waited for it for ever, with no window opening any more. No tool waits longer
+  than 45 seconds for anything now. Water the host's game refuses is taken away at its player, and a repair of the lakes stops after three tries.
 - **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
   removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
   what was placed is taken away by itself; anything else stays, and the chat says so.

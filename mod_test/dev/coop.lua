@@ -1070,7 +1070,11 @@ do
       local okF, f = pcall(function() return gt[k] end)
       if okF and type(f) == "function" then
         tGtPrev[k] = f
-        rawset(gt, k, function(...) if not bRemote and bLakeRemote then tLakeLater = nil return end return f(...) end)
+        rawset(gt, k, function(...)
+          if not bRemote and bLakeRemote then tLakeLater = nil return end
+          if not bRemote and HD.lakeBusy and HD.lakeBusy() then return end   -- (what this player placed is being worked out again from it)
+          return f(...)
+        end)
       end
     end
     for _, k in ipairs({ "IsPreviewLakeAdditionDone", "IsPreviewLakeAdditionCommitableInTheory", "IsPreviewLakeAdditionCommitableInPractice" }) do
@@ -1372,6 +1376,15 @@ HD.answer = function(k, a)   -- -> the message this one answers (each kind is an
 end
 HD.failed = function(k, a, s, sWhy)
   if a[3] == "synchronising" then return end
+  if a[2] == "LAKE" and tostring(a[3]):find("no water can be put there", 1, true) then
+    -- (not told again: 48 times refused in 13 minutes, each time with the tool of the other player put aside, 27/12/2026. The lakes are compared, once.)
+    if s then HD.tTold[k .. s] = nil end
+    L("no water there in the game of " .. k .. ": the lakes are compared")
+    if MPZ.sCoopPeer and s and s:sub(1, 9) == "LAKE|add|" and MPZ.Lobby and MPZ.Lobby.Announce then
+      pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse l'eau que vous venez de placer : elle est retirée.", "The host's game does not accept the water you just placed: it is taken away.", true)
+    end
+    return
+  end
   if s and not MPZ.bNoRetry and not MPZ.bAutoLoad then
     local n = (HD.tTold[k .. s] or 0) + 1
     HD.tTold[k .. s] = n
@@ -1387,6 +1400,7 @@ end
 HD.toPeer = function(k, s) local q = tQueue[k] if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end end   -- (to that one alone, after what waits for it)
 HD.laterTick = function()
   local t = api.time.GetTotalTimeUnscaled()
+  if HD.bLakesDue and t - (HD.tLakesAsk or 0) >= 3 then HD.lakesAsk() end
   for i = #HD.tLater, 1, -1 do local x = HD.tLater[i] if t >= x.t then table.remove(HD.tLater, i) if tMapped[x.k] then HD.toPeer(x.k, x.s) end end end
 end
 local function flush(k)
@@ -1480,6 +1494,7 @@ HD.tRideStep = { TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GAT
 -- a refused action of another player, once more with the money it takes and without the collision checks
 HD.again = function(h, a, r)
   if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
+  if a[1] == "LAKE" and tostring(r):find("no water can be put there", 1, true) then return r end   -- (the shape of the ground says so: always the same answer)
   local sChecks = HD.checks()
   local bLent, bFree = HD.lend(), HD.free()
   if not (bLent or bFree) then return r end
@@ -1701,7 +1716,18 @@ for k, v in pairs({ IsOperationComplete = true, CanCommitPreview = false, CanCom
       if p and p.ptTool == x and p.ptReal ~= nil then MPZ.tPrevLeft = nil return prev(p.ptReal) end
       if x ~= nil and MPZ.tDead[x] then x = nil end
       if type(x) == "table" and (x.fnDone or x.bTicket) then
-        if v == true and x.fnDone then return x.fnDone() end
+        if v == true and x.fnDone then
+          if x.fnDone() then return true end
+          -- (No wait of ours lasts for ever: a tool that waits can't be closed, and with it no window opens, not even the one to leave the session.
+          -- The host on 27/12/2026, water placed at the same time as somebody else's: only closing the game helped.)
+          local t = api.time.GetTotalTimeUnscaled()
+          if MPZ.bFrozen or not x.tAsk then x.tAsk = t return false end
+          if t - x.tAsk < (MPZ.nWaitMost or x.fnLetGo and 20 or 45) then return false end   -- (45: an action of another player is itself given up after 40)
+          MPZ.log("COOP a tool waited " .. math.floor(t - x.tAsk) .. " s for something that did not come: it is let go")
+          if x.fnLetGo then pcall(x.fnLetGo) end
+          x.fnDone = function() return true end
+          return true
+        end
       elseif x ~= nil then return prev(x, ...) end
       if v == 0 then return {} elseif v == 1 then return nil end
       return v
@@ -1735,6 +1761,61 @@ end
 -- applied, then the same change list is previewed again and the tool's token is mapped to the new one.
 local tAlias = setmetatable({}, weakK)   -- token the game holds -> slot { cl, ptReal }
 local tLoc, bSusp = nil, false
+-- what a tool waits for once the player has clicked, when the change is made a little later (after another player's)
+HD.commitWait = function(sl)
+  return { fnDone = function() return HD.bStop() or tLoc ~= sl or sl.bDropped or false end,
+    fnLetGo = function()
+      if tLoc ~= sl or sl.ptReal then return end   -- (it is being made at last)
+      sl.bDropped, tLoc = true, nil
+      HD.uncovered("what this player placed, and the others were told of, was never made here", nil, false)
+      if sl.sLake then pcall(HD.lakesAsk) end
+    end }
+end
+-- Water in hand, or just placed, when another player's water goes in: the game has one lake preview, and the change list made from it is worth nothing once
+-- it was used for the other lake. It is worked out again from the same point. It used to be dropped: the water of a player who had just clicked was
+-- never made though the others had it, and the tool waited for it for ever (the host, 27/12/2026). -> true: sl.cl is new, false: no water can be put there
+-- any more, nil: not worked out yet (asked at each frame).
+HD.lakeAgain = function(sl) local ok, r = pcall(HD.lakeAgain0, sl) if ok then return r end L("local tool: its water: " .. tostring(r)) return false end
+HD.lakeAgain0 = function(sl)
+  local g = HD.tGtPrev
+  if not sl.nLake then
+    local a = {} for x in (sl.sLake .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
+    local p, np = HD.decList(a[3])
+    pcall(g.ResetPreviewLakeAddition, HD.gt)
+    local ok, err = pcall(g.PreviewLakeAddition, HD.gt, table.unpack(p, 1, np))
+    if not ok then L("local tool: its water could not be asked again: " .. tostring(err)) return false end
+    sl.nLake, sl.bAutoPaint = 0, a[4] == "1"
+    return nil
+  end
+  sl.nLake = sl.nLake + 1
+  if not g.IsPreviewLakeAdditionDone(HD.gt) then if sl.nLake > 600 then return false end return nil end
+  if not g.IsPreviewLakeAdditionCommitableInTheory(HD.gt) then return false end
+  local ok, cl = pcall(g.CreateLakeAddOperationFromLakePreview, HD.gt, sl.bAutoPaint)
+  if not ok or cl == nil then return false end
+  HD.tLakeMsg[cl] = sl.sLake
+  sl.cl, sl.bLakeAgain, sl.nLake = cl, nil, nil
+  L("local tool: its water is worked out again")
+  return true
+end
+HD.lakeBusy = function() return tLoc ~= nil and tLoc.bCommit and tLoc.sLake ~= nil and not tLoc.bDropped and (tLoc.nLake ~= nil or tLoc.ptReal ~= nil) end
+HD.lakeNo = function(sl)   -- (its place is taken now)
+  L("local tool: its water can't be put there any more" .. (sl.bCommit and ", and the others were told of it" or ""))
+  sl.bDropped, sl.bNo, sl.bRedo, sl.bLakeAgain, sl.nLake = true, true, nil, nil, nil
+  if tLoc == sl then tLoc = nil end
+  pcall(HD.tGtPrev.ResetPreviewLakeAddition, HD.gt)
+  if sl.bCommit then
+    if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Votre eau n'a pas pu être placée : un autre joueur vient de changer cet endroit.", "Your water could not be placed: another player has just changed that place.", true) end
+    pcall(HD.lakesAsk)   -- (the others may have it: the lakes are compared)
+  end
+end
+-- the lakes a list empties or changes that are not there any more
+HD.lakeGone = function(cl)
+  local s = cl ~= nil and HD.tLakeMsg[cl]
+  local sAt = s and (s:match("^LAKE|del|(.*)$") or s:match("^LAKE|mod|.*|([^|]*)$"))
+  if not sAt then return false end
+  for x in (sAt .. ";"):gmatch("(.-);") do if not HD.lakeNear(x) then return true end end
+  return false
+end
 local tUndoPrev = {}
 HD.tUndoPrev = tUndoPrev   -- (for what is written above this line)
 for _, k in ipairs({ "CancelPreview", "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFailReasons", "IsPreviewingChangeList", "IsOnlyTooExpensiveReason", "IsOperationComplete" }) do tUndoPrev[k] = undo[k] end
@@ -1891,6 +1972,7 @@ HD.ticketWatch = function()
     tLoc = nil
     if b then HD.nWho = 0 pcall(prevCommit, pt) HD.nWho = nil HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks end
     else HD.cancel(pt) uncovered("what this player placed, and the others were told of, could not be placed any more", nil, false) end
+    if sl.sLake then pcall(HD.tGtPrev.ResetPreviewLakeAddition, HD.gt) if not b then HD.lakesAsk() end end
     return
   end
   if bSusp or not sl or MPZ.bFrozen or not (sl.bTicket or sl.bGiven or sl.bLost) then return end
@@ -1916,6 +1998,10 @@ HD.ticketWatch = function()
     if sl.bCommit then uncovered("what this player placed, and the others were told of, could not be placed any more", nil, false) end
     return
   end
+  if sl.bLakeAgain then
+    local b = HD.lakeAgain(sl)
+    if b == nil then return elseif not b then HD.lakeNo(sl) return end
+  elseif HD.lakeGone(sl.cl) then sl.bDropped, sl.bNo, sl.bRedo, tLoc = true, true, nil, nil return end
   local wt, pt = prevPreview(sl.cl)
   if pt ~= nil then
     sl.ptReal, sl.wtPrev, sl.bRedo = pt, wt, nil
@@ -2070,6 +2156,7 @@ for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFai
     end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
+    if sl.bNo then return tUndoPrev[k](nil) end   -- ("no", so that the tool shows it and goes on)
     if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
     return tUndoPrev[k](sl.ptReal, ...)
   end) end
@@ -2185,7 +2272,15 @@ local function release()
       if sl and tLoc == sl then tLoc = nil end   -- (a tool that waits for its preview is told that it is over)
     end
   end
-  if sl and not sl.ptReal and not sl.bDropped then
+  if sl and not sl.ptReal and not sl.bDropped and sl.bLakeAgain then
+    local b = HD.lakeAgain(sl)
+    while b == nil and tLoc == sl do coroutine.yield() if tLoc == sl then b = HD.lakeAgain(sl) end end
+    if tLoc == sl and not b then HD.lakeNo(sl) end
+  elseif sl and not sl.ptReal and not sl.bDropped and HD.lakeGone(sl.cl) then
+    L("local tool: the water in hand is gone, no preview")   -- (two players who empty the same lake)
+    sl.bDropped, sl.bNo, tLoc = true, true, nil
+  end
+  if sl and not sl.ptReal and not sl.bDropped and tLoc == sl then
     L("local tool: its preview is given back")
     sl.bRedo = nil
     local function mine(f, ...) HD.nWho = 0 local ok, wt, pt = pcall(f, ...) HD.nWho = nil if not ok then error(wt, 0) end return wt, pt end
@@ -2216,6 +2311,7 @@ local function release()
           HD.cancel(pt)
           uncovered("what this player placed, and the others were told of, could not be placed any more", nil, false)
         end
+        if sl.sLake then pcall(HD.tGtPrev.ResetPreviewLakeAddition, HD.gt) if not b then HD.lakesAsk() end end
         if tLoc == sl then tLoc = nil end
       end
     elseif pt ~= nil then
@@ -2304,13 +2400,15 @@ HD.waits = function(K, s, k)
   return true
 end
 -- This player puts the piece down while changes of the others wait -> what its tool waits for; the piece is made after them, by release()
+HD.bStop = function() return bStop end
 HD.commitLater = function(sl)
   if not (HD.tWaitAt or HD.bDrain) or not sl or not sl.ptReal or sl.bRedo or not sl.cl or sl.bOld or tLoc ~= sl then return nil end
   sl.bCommit, sl.bGiven = true, true
   HD.tSusp = MPZ.nTicks
   bSusp = true   -- (the tool gets no other preview until then)
   tStats.nAfter = (tStats.nAfter or 0) + 1
-  return { fnDone = function() return bStop or tLoc ~= sl end }
+  if tLake[sl.cl] and tLake[sl.cl]:sub(1, 9) == "LAKE|add|" then sl.sLake, sl.bLakeAgain, sl.nLake = tLake[sl.cl], true, nil end   -- (its tool closes the lake preview now)
+  return HD.commitWait(sl)
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 HD.uncovered = function(sWhy, k, bSure) return uncovered(sWhy, k, bSure) end
@@ -2480,6 +2578,12 @@ do
 end
 rawset(undo, "CommitPreview", function(pt, ...)
   local wtLater
+  if not bRemote and tAlias[pt] and tAlias[pt].bDropped then   -- (nothing is made of it here: the others are not told of it)
+    local sl = tAlias[pt]
+    tAlias[pt] = nil
+    L("local tool: placed something that was dropped, nothing is done")
+    return sl.wtDone
+  end
   if not bRemote then
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
@@ -2835,7 +2939,15 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if sl then
     tAlias[pt] = nil
     if sl.ptReal and not sl.bRedo then pt = sl.ptReal sl.ptReal = nil if tLoc == sl then tLoc = nil end
-    else sl.bCommit = true if not fn then return sl.wtDone end pt = nil end
+    else
+      sl.bCommit = true
+      if not fn and tLoc == sl and tLake[sl.cl] then
+        if tLake[sl.cl]:sub(1, 9) == "LAKE|add|" then sl.sLake, sl.bLakeAgain, sl.nLake = tLake[sl.cl], true, nil end
+        return HD.commitWait(sl)
+      end
+      if not fn then return sl.wtDone end
+      pt = nil
+    end
   end
   if not fn then return prevCommit(pt, ...) end
   local wt = pt ~= nil and prevCommit(pt, ...) or sl.wtDone
@@ -3419,6 +3531,7 @@ local function pv(s)
   return Vector3:new(x, y, z)
 end
 local function decList(s) local r, n = {}, 0 for part in (s .. "~"):gmatch("(.-)~") do n = n + 1 r[n] = dec(part) end return r, n end
+HD.decList = decList
 -- preview + commit for hierarchies that modify volumes (paths, blueprints): the Lua side must feed the approx result back
 -- A player looks before the click: between a preview and the commit, and between two changes, the game's tools always leave the engine some
 -- frames. Without them the engine's own jobs on the fences and the ground crashed now and then (seen in the real game, a panel of another player).
@@ -3969,6 +4082,7 @@ end
 end
 -- TERRAIN|collisionflags|function|args
 -- the lake of this game whose filling point is the one another game gives
+HD.tGtPrev, HD.tLakeMsg, HD.gt = tGtPrev, tLake, gt
 local function lakeNear(s)
   if not s or s == "?" then return nil end
   local v = pv(s)
@@ -4303,9 +4417,8 @@ H.LAKE = function(a)
   local cl
   if a[2] == "add" then
     local p, np = decList(a[3])
-    -- a lake the local water tool was showing is not given back to it: it was worked out from the preview taken here (the
-    -- tool makes it again when it moves)
-    if tLoc and tLoc.cl and tLake[tLoc.cl] and tLake[tLoc.cl]:sub(1, 8) == "LAKE|add" then tLoc.bDropped = true end
+    -- the lake the local water tool shows, or has just placed, is worked out again when this is over: it came from the preview taken here
+    if tLoc and tLoc.cl and tLake[tLoc.cl] and tLake[tLoc.cl]:sub(1, 9) == "LAKE|add|" then tLoc.sLake, tLoc.bLakeAgain, tLoc.nLake = tLake[tLoc.cl], true, nil end
     bLakeRemote = true
     local ptL
     local okL, r = pcall(function()
@@ -5112,7 +5225,12 @@ H.GIVESTEP = function(a)   -- (never sent: from undoRefused only)
   if id then HD.fixPart({ id = id, sName = PL:GetPartResourceName(id) }) end
   return "OK|GIVESTEP"
 end
-HD.lakesAsk = function(k) HD.lakesLater()() end   -- (the lakes are compared once the zoo is quiet)
+HD.lakesAsk = function(k)
+  local t = api.time.GetTotalTimeUnscaled()
+  if HD.tLakesAsk and t - HD.tLakesAsk < 3 and t >= HD.tLakesAsk then HD.bLakesDue = true return end   -- (one look for all that came at once)
+  HD.tLakesAsk, HD.bLakesDue = t, nil
+  HD.lakesLater()()
+end   -- (the lakes are compared once the zoo is quiet)
 -- n steps taken back or done again, one after the other
 HD.backBy = function(n, bRedo)
   local tN = {}
