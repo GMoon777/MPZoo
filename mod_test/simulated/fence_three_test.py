@@ -89,7 +89,7 @@ out = function(s) if not PEER then HD.fenceEdit(0, HD.fencePos(s)) end for _, k 
 local function record(rec)
 ''' + cut("        local ok, err = pcall(function()\n          local b = rec.bcl\n", '      L("commit objs="').rstrip().rsplit('end', 1)[0] + r'''
 end
-function mine(b) fnAfterCommit = nil record({ bcl = b }) commitNow(b, "own") if fnAfterCommit then local ok, e = pcall(fnAfterCommit) if not ok then ERR[#ERR + 1] = tostring(e) end end end
+function mine(b) fnAfterCommit = nil LAST = { bcl = b } record(LAST) commitNow(b, "own") if fnAfterCommit then local ok, e = pcall(fnAfterCommit) if not ok then ERR[#ERR + 1] = tostring(e) end end end
 local function split(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return a end
 local function run(f, a) local co, r, ok = coroutine.create(f) repeat ok, r = coroutine.resume(co, a) until not ok or coroutine.status(co) == "dead" if not ok then r = "ERROR|" .. a[1] .. "|" .. tostring(r) end return r end
 function recv(k, s)   -- what the loop of the session does with a message, and with an answer
@@ -132,6 +132,12 @@ DO.split = function(b, r) local Q = panels() local q = Q[1 + r() * #Q // 1] if n
   local m = newPost(b, v, q.d.sBoundaryType) b:RemovePanel(q) newPanel(b, q.d.oStartControlPost, m, q.d.sBoundaryType) newPanel(b, m, q.d.oEndControlPost, q.d.sBoundaryType) end
 DO.gate = function(b, r) local Q = panels() local q = Q[1 + r() * #Q // 1] if not q then return end if q.d.oAttachedProp then local g = q.d.oAttachedProp change(b, q, {}).d.oAttachedProp = nil b:RemoveAttachableProp(g) return end
   local g = hb0:CreateNewAttachableProp({ sPropName = "Gate", vPos = (q.d.vBasePosStart + q.d.vBasePosEnd) / 2, vDir = N(0, 0, 1) }) change(b, q, { oAttachedProp = g }) b:AddAttachableProp(g) end
+OWN, BACK = {}, {}
+''' + cut('HD.goTo = function(e, sTo)', '\nHD.renumber = ') + r'''
+function own(s, r) LAST = nil if not act(s, r) then return false end if LAST and LAST.tFence then OWN[#OWN + 1] = { tItems = { { tFence = LAST.tFence } } } end return true end
+local function go(e, sTo) local co, ok, r, w = coroutine.create(HD.goTo) repeat ok, r, w = coroutine.resume(co, e, sTo) until not ok or coroutine.status(co) == "dead" if not ok then ERR[#ERR + 1] = tostring(r) return "error" end return r and "done" or tostring(w) end
+function undoOwn() local e = OWN[#OWN] if not e then return "nothing" end local r = go(e, "b") if r == "done" then OWN[#OWN] = nil BACK[#BACK + 1] = e end return r end
+function redoOwn() local e = BACK[#BACK] if not e then return "nothing" end local r = go(e, "a") if r == "done" then BACK[#BACK] = nil OWN[#OWN + 1] = e else BACK = {} end return r end
 function act(s, r) local b = newBcl() DO[s](b, r) if b:HasChanges() then mine(b) return true end return false end
 local function postAt(x, z) for _, o in ipairs(posts()) do if o.d.vPos.x == x and o.d.vPos.z == z then return o end end end
 function put(x1, z1, x2, z2, s, gate)   -- a panel of its own, nobody is told
@@ -158,7 +164,7 @@ def game(me, n):
     L = LuaRuntime(unpack_returned_tuples=True); g = L.globals(); g.PEER = None if me == 0 else 'host'; g.ID0 = me * 100000
     L.execute(PRE)
     L.execute('WAS = { {}, {}, {} } PEERS = { %s }' % (', '.join(str(i) for i in range(1, n)) if me == 0 else '1')); return L, g
-def play(seed, n=3, acts=60, calm=0.35, delay=0.4):
+def play(seed, n=3, acts=60, calm=0.35, delay=0.4, back=0):
     R = random.Random(seed); G = [game(i, n) for i in range(n)]; now = 0.0; net = {}; done = []
     def flush(i):
         g = G[i][1]
@@ -173,7 +179,9 @@ def play(seed, n=3, acts=60, calm=0.35, delay=0.4):
     KINDS = ['draw'] * 4 + ['join'] * 2 + ['panel', 'postaway', 'kind', 'raise', 'move', 'split', 'gate', 'post']
     for k in range(acts):
         i = R.randrange(n); s = R.choice(KINDS if k > 6 else ['post', 'draw', 'draw']); G[i][1].NOW = now
-        if G[i][1].act(s, R.random): done.append((round(now, 2), i, s)); flush(i)
+        if back and R.random() < back:
+            w = G[i][1].undoOwn() if R.random() < 0.7 else G[i][1].redoOwn(); done.append((round(now, 2), i, 'BACK ' + w)); flush(i)
+        elif (G[i][1].own if back else G[i][1].act)(s, R.random): done.append((round(now, 2), i, s)); flush(i)
         for _ in range(R.choice([0, 1, 1, 3, 12] if R.random() < calm else [0, 1])): now += 0.05; deliver()
     for _ in range(400): now += 0.05; deliver()
     S = [g.state() for _, g in G]; bad = [(i, x) for i, (_, g) in enumerate(G) for x in g.BAD.values()]; left = sum(len(q) for q in net.values())
@@ -191,5 +199,39 @@ if __name__ == '__main__':
         if os.environ.get('SHOW'): print(seed, len(done), 'diff' if d else '', bad[:2], er[:2])
     check('%d zoos, %d changes by three players at once: everybody has the same fences in the end' % (many, nActs), not nDiff, (nDiff, ex))
     check('never a panel without its post, a gate without its panel, a thing taken away twice, a block left open', not nBad, (nBad, ex))
+    # a player takes back a change of a fence that has others' changes on top of it (HD.goTo)
+    KINDS = ['post', 'draw', 'join', 'panel', 'postaway', 'kind', 'raise', 'move', 'split', 'gate']; wrong = []; tried = 0
+    for me in (0, 1):
+        for kind in KINDS:
+            for seed in range(8):
+                R = random.Random(seed); G = [game(i, 3) for i in range(3)]; WAY = []
+                def run_all():
+                    for _ in range(60):
+                        some = False
+                        for i in range(3):
+                            for x in list(G[i][1].SENT.values()):
+                                WAY.append((i, 0 if i else x[1], x[2])); some = True
+                                if x[2].startswith('BARRIER|'): G[i][0].execute('function was(k, s) table.insert(WAS[k], s) end'); G[i][1].was(1 if i else x[1], x[2])
+                            G[i][0].execute('SENT = {}')
+                        while WAY: i, to, q = WAY.pop(0); G[to][1].NOW += 10; G[to][1].recv(i if to == 0 else 1, q)
+                        if not some: return
+                def st(): return [g.state() for _, g in G]
+                for k in range(8): G[0][1].act('post' if k < 2 else R.choice(['draw', 'draw', 'join', 'gate']), R.random); run_all()
+                w0 = st()
+                if not G[me][1].own(kind, R.random): continue
+                run_all(); w1 = st(); tried += 1
+                G[2][1].put(200, 200, 204, 200, 'Wood'); G[0][1].put(200, 200, 204, 200, 'Wood'); G[1][1].put(200, 200, 204, 200, 'Wood'); w2 = st()
+                r1 = G[me][1].undoOwn(); run_all(); u = st(); r2 = G[me][1].redoOwn(); run_all(); v = st(); r3 = G[me][1].undoOwn(); run_all(); z = st()
+                extra = set(w2[0].split('\n')) - set(w1[0].split('\n')); want = set(w0[0].split('\n')) | extra
+                if not ((r1, r2, r3) == ('done',) * 3 and len(set(u)) == len(set(v)) == len(set(z)) == 1 and set(u[0].split('\n')) - {''} == want - {''} and v == w2 and z == u) or any(g.BAD[1] or g.ERR[1] for _, g in G):
+                    wrong.append((me, kind, seed, r1, r2, r3, sorted((set(u[0].split('\n')) ^ want) - {''})[:4], [list(g.BAD.values())[:2] + list(g.ERR.values())[:2] for _, g in G]))
+    check('%d changes of ten kinds, by the host and by a guest, taken back, made again and taken back under a fence of somebody else: the same in all three zoos' % tried, not wrong, (len(wrong), wrong[:4]))
+    nDiff = nBad = nBack = nNo = 0; ex = ''
+    for seed in range(first, first + many):
+        S, bad, done, left, G = play(seed, back=0.3); d = len(set(S)) > 1; nDiff += d; nBad += bool(bad)
+        nBack += sum(x[2] == 'BACK done' for x in done); nNo += sum(x[2].startswith('BACK ') and x[2] not in ('BACK done', 'BACK nothing') for x in done)
+        er = [x for _, g in G for x in g.ERR.values()]
+        if (d or bad or er) and not ex: ex = (seed, bad[:3], [sorted(set(S[0].split('\n')) ^ set(x.split('\n')))[:4] for x in S[1:]], er[:2])
+    check('three players at once, undo and redo in between (%d made, %d refused because of what others changed): the same fences in the end' % (nBack, nNo), not nDiff and not nBad and nBack > 50, (nDiff, nBad, ex))
     print('   (the host told %d times how it looks, %d changes answered with an error)' % (nTruth, nErr))
     print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

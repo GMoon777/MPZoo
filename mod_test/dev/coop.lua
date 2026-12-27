@@ -2864,6 +2864,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
           for _, o in pairs(b:GetAddedControlPosts() or {}) do tP[#tP + 1] = o end
           for _, o in pairs(b:GetAddedPanels() or {}) do tQ[#tQ + 1] = o end
           if #tP + #tQ + #tA > 0 or sRemPosts .. sRemPanels .. sRemProps ~= "" or bRoof then
+            local okF, tF = pcall(HD.fenceBefore, tP, tQ, tA, b)
+            if okF and #tRoofs + #tPn + #tPc == 0 and sPr == "" then rec.tFence = tF
+            else rec.bNoFence = true if not okF then L("how the fences were before is not known: " .. tostring(tF)) end end
             local tDel = {}
             for _, g in ipairs({ "GetRemovedControlPosts", "GetRemovedPanels" }) do for _, o in pairs(b[g](b) or {}) do tDel[#tDel + 1] = o end end
             fnAfterCommit = function()
@@ -2891,6 +2894,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
                 MPZ.sLastBarrierMsg = MPZ.sLastBarrierMsg .. "|" .. sRoofs .. "|" .. table.concat(r4, "~") .. "|" .. sPr .. "|" .. table.concat(r5, "~") .. "|" .. table.concat(r6, "~") .. "|" .. table.concat(r7, "~") .. "|" .. table.concat(r8, "~")
               end
               out(MPZ.sLastBarrierMsg)
+              if rec.tFence then local okA, errA = pcall(HD.fenceNow, rec.tFence, MPZ.sLastBarrierMsg) if not okA then L("how the fences are now is not known: " .. tostring(errA)) end end
             end
           end
         end)
@@ -5618,15 +5622,68 @@ H.FENCETRUTH = function(a)
   for x in tostring(a[3]):gmatch("[^;]+") do tPos[#tPos + 1] = x end
   for i = 1, #tPos, 60 do
     local sPos = table.concat(tPos, ";", i, math.min(#tPos, i + 59))
-    local x, t, tLone = HD.fencesAt(sPos), {}, {}
-    for _, p in ipairs(x.panels) do t[#t + 1] = HD.fenceText(p.o, p.d) end
-    for _, p in ipairs(x.posts) do if #(hb:GetPanelsConnectedToControlPost(p.o) or {}) == 0 then tLone[#tLone + 1] = HD.fenceData(p.o, p.d.nEntityID) end end
-    local s = "FENCEFIX|" .. table.concat(t, "\30") .. "||" .. sPos .. "|" .. table.concat(tLone, "~")
+    local s = HD.fenceTruth(sPos)
     if a[2] == "all" then for _, k in ipairs(peers()) do HD.toPeer(k, s) end else HD.toPeer(tonumber(a[2]), s) end
     HD.fenceEdit("fix", sPos)
   end
   return "OK|FENCETRUTH"
 end
+-- How the fences look at these places, as the message below. (tMore, tNot: the change is still being shown: these are in the zoo, whatever the game finds
+-- there; those are not yet)
+HD.fenceTruth = function(sPos, tMore, tNot)
+  local x, t, tLone, tIn = HD.fencesAt(sPos), {}, {}, {}
+  local function is(o, k) return not (tNot and tNot[o]) and (tNot == nil or hb[k] == nil or hb[k](hb, o) ~= false) end
+  for _, l in ipairs({ x.panels, x.posts }) do for _, p in ipairs(l) do tIn[p.d.nEntityID] = true end end
+  for _, o in ipairs(tMore or {}) do
+    local d = o:GetAllData()
+    if d.nEntityID and not tIn[d.nEntityID] then
+      tIn[d.nEntityID] = true
+      if d.vBasePosStart then x.panels[#x.panels + 1] = { o = o, d = d } elseif d.vPos and not d.sPropName then x.posts[#x.posts + 1] = { o = o, d = d } end
+    end
+  end
+  local tHeld = {}
+  for _, p in ipairs(x.panels) do if is(p.o, "IsCommittedPanel") then
+    t[#t + 1] = HD.fenceText(p.o, p.d)
+    for _, q in pairs({ p.d.vBasePosStart, p.d.vBasePosEnd }) do tHeld[#tHeld + 1] = q end
+  end end
+  for _, p in ipairs(x.posts) do if is(p.o, "IsCommittedControlPost") then
+    local b = false
+    for _, v in ipairs(tHeld) do if fenceAt(v, p.d.vPos) then b = true break end end
+    if not b then tLone[#tLone + 1] = HD.fenceData(p.o, p.d.nEntityID) end
+  end end
+  return "FENCEFIX|" .. table.concat(t, "\30") .. "||" .. sPos .. "|" .. table.concat(tLone, "~")
+end
+-- This player's own change of a fence: how its places look before it, and after it. An undo with others' steps on top goes from one to the other (HD.goTo).
+HD.fenceBefore = function(tP, tQ, tA, b)
+  local tAt, tMore, tNot = {}, {}, {}
+  local function at(o, bIn)
+    local d = o:GetAllData()
+    for _, v in pairs({ d.vPos or false, d.vBasePosStart or false, d.vBasePosEnd or false }) do if v and not d.sPropName then tAt[#tAt + 1] = v3(v) end end
+    if bIn then tMore[#tMore + 1] = o else tNot[o] = true end
+  end
+  for _, l in ipairs({ tP, tQ, tA }) do for _, o in ipairs(l) do at(o) end end
+  for _, g in ipairs({ "GetRemovedControlPosts", "GetRemovedPanels", "GetRemovedAttachableProps" }) do for _, o in pairs(b[g] and b[g](b) or {}) do at(o, true) end end
+  for _, g in ipairs({ "GetChangedNewControlPosts", "GetChangedPanels" }) do for o, n in pairs(b[g] and b[g](b) or {}) do at(o, true) at(n) end end
+  local sPos = HD.fencePos(table.concat(tAt, ";"))
+  return { pos = sPos, b = HD.fenceTruth(sPos, tMore, tNot) }
+end
+HD.fenceNow = function(F, sMsg)
+  local tAt = {} for x in F.pos:gmatch("[^;]+") do tAt[#tAt + 1] = pv(x) end
+  if #tAt >= 400 then return end
+  local a = {} for x in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
+  for _, i in ipairs({ 2, 3 }) do   -- (what was made stands where it was shown, or its place was not looked at before)
+    for x in ((a[i] or "") .. "~"):gmatch("(.-)~") do
+      local d = x ~= "" and dec(x)
+      for _, v in pairs(type(d) == "table" and { d.vPos or false, d.vBasePosStart or false, d.vBasePosEnd or false } or {}) do
+        local b = not v
+        for _, w in ipairs(b and {} or tAt) do if fenceAt(v, w) then b = true break end end
+        if not b then return end
+      end
+    end
+  end
+  F.a = HD.fenceTruth(F.pos)
+end
+HD.split = function(s) local a = {} for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end return a end
 -- FENCEFIX|panels||places|posts alone      the host puts the fences of a guest right at these places (HD.fenceAsk). A panel: its two posts, itself
 -- and its gate as data() writes them, "\30" between two panels and "\29" inside one. Whatever else stands there goes, the panels, gates and
 -- posts there are these.
@@ -5728,7 +5785,7 @@ H.FENCEMEND = function()
   if bDone then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
   return (tostring(r):gsub("|BARRIER", "|FENCEMEND", 1))
 end
-H.FENCEFIX = function(a)
+HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or false: not understood
   local tAll = allFences()
   local tAtPos = HD.fencesAt(a[4] or "")
   for _, l in ipairs({ tAtPos.posts, tAtPos.panels }) do for _, x in ipairs(l) do tAll.add(x.o) if x.d.oAttachedProp then tAll.add(x.d.oAttachedProp) end end end
@@ -5748,7 +5805,7 @@ H.FENCEFIX = function(a)
     local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
     if b[3] then
       local q = dec(b[3])
-      if type(q) ~= "table" or not q.vBasePosStart or not q.vBasePosEnd then return "REFUSED|FENCEFIX|not understood" end
+      if type(q) ~= "table" or not q.vBasePosStart or not q.vBasePosEnd then return false end
       tItems[#tItems + 1] = { b = b, q = q }
       local x = panelAt(q.vBasePosStart, q.vBasePosEnd)
       if x then tKeep[x.d.nEntityID] = true end
@@ -5797,13 +5854,18 @@ H.FENCEFIX = function(a)
     local p = not bUsed and postAt(v)
     if p and not tSeen["x" .. sAt] then tSeen["x" .. sAt] = true tRemP[#tRemP + 1] = enc("P" .. v3(p.d.vPos)) end
   end
-  if #tQ + #tRemQ + #tChQ + #tP + #tRemP + #tRemG + #tG + #tChP == 0 then return "OK|FENCEFIX|0" end
+  if #tQ + #tRemQ + #tChQ + #tP + #tRemP + #tRemG + #tG + #tChP == 0 then return nil end
   L("fence put right: " .. #tP .. "/" .. #tQ .. "/" .. #tG .. " posts, panels, gates made, " .. #tRemP .. "/" .. #tRemQ .. "/" .. #tRemG .. " taken away, " .. #tChP .. "/" .. #tChQ .. " changed")
   local t = { "BARRIER", table.concat(tP, "~"), table.concat(tQ, "~"), table.concat(tRemP, "~"), table.concat(tRemQ, "~"), table.concat(tG, "~"), table.concat(tRemG, "~") }
   if #tChP + #tChQ > 0 then for i = 8, 11 do t[i] = "" end t[12], t[13], t[14] = table.concat(tChP, "~"), table.concat(tChQ, "~"), "" end
-  local r = tostring(applyBarrier(t, false))
-  return (r:gsub("|BARRIER", "|FENCEFIX", 1))
+  return t
 end
+H.FENCEFIX = function(a)
+  local t = HD.fencePlan(a)
+  if not t then return t == nil and "OK|FENCEFIX|0" or "REFUSED|FENCEFIX|not understood" end
+  return (tostring(applyBarrier(t, false)):gsub("|BARRIER", "|FENCEFIX", 1))
+end
+HD.applyBarrier = applyBarrier
 -- PNAME|part|G or P|name: the name a player gives to a building (a group of parts, told by one of its parts) or to one object
 do
   local W = api.world.GetWorldAPIs()
@@ -6151,7 +6213,7 @@ MPZ.tCoopCb.was = function(rec, p, obj)   -- (an edit begins: the part still is 
   rec.tWas[id] = { s = PL:GetPartResourceName(id), sAt = xform(obj) .. partText(q), g = HD.groupText(rec, id) }
 end
 HD.itemsOf = function(rec)
-  if rec.bRide or rec.tBlueprint or #rec.tChunks + #rec.tSplines + #rec.tOutlines + #rec.tVolDel + #rec.tTerOps > 0 then return nil end
+  if rec.bNoFence or rec.bRide or rec.tBlueprint or #rec.tChunks + #rec.tSplines + #rec.tOutlines + #rec.tVolDel + #rec.tTerOps > 0 then return nil end
   if #rec.tObjs + #rec.tDel > 400 then return nil end
   local r, tNew, tDel = {}, HD.newIds(rec), {}
   for _, id in ipairs(rec.tDel) do tDel[id] = true end
@@ -6184,6 +6246,7 @@ HD.itemsOf = function(rec)
     end
     r[#r + 1] = { id = id, s = w.s, b = w.sAt .. sG }
   end
+  if rec.tFence then r[#r + 1] = { tFence = rec.tFence } end
   return r
 end
 HD.keepItems = function(e, tItems, tSent)
@@ -6240,10 +6303,11 @@ HD.describe = function(tQ)   -- what these parts look like now: { id, s } gets a
 end
 HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
   local sFrom = sTo == "b" and "a" or "b"
-  local m, tQ = {}, {}
+  local m, tQ, tF = {}, {}, {}
   for _, x in ipairs(e.tItems) do
-    local q = m[x.id]
-    if not q then q = { id = x.id, s = x.s, b = x.b, a = x.a } m[x.id] = q tQ[#tQ + 1] = q else q.a = x.a end
+    local q = m[x.id or 0]
+    if x.tFence then if sTo == "b" then table.insert(tF, 1, x.tFence) else tF[#tF + 1] = x.tFence end
+    elseif not q then q = { id = x.id, s = x.s, b = x.b, a = x.a } m[x.id] = q tQ[#tQ + 1] = q else q.a = x.a end
   end
   local tP, tD = {}, {}
   for _, q in ipairs(tQ) do
@@ -6253,13 +6317,17 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
       if not HD.asLeft(q.id, q[sFrom]) then return false, "part " .. q.id .. " was changed since" end
     end
   end
+  for i, F in ipairs(tF) do
+    if not F.a then return false, "how the fence was is not known" end
+    if i == 1 and HD.fencePlan(HD.split(F[sFrom])) ~= nil then return false, "the fence was changed since" end
+  end
   if e.bShort and sTo == "b" then HD.describe(tQ) end
   for _, q in ipairs(tQ) do
     if q[sFrom] and q[sTo] then if q[sFrom] ~= q[sTo] then tP[#tP + 1] = { q = q, s = "MOVE|\3" .. q.id .. "\4|" .. q[sTo] } end
     elseif q[sFrom] then tD[#tD + 1] = q
     elseif q[sTo] then tP[#tP + 1] = { q = q, bNew = true, s = "PLACE|" .. q.id .. "|" .. q.s .. "|" .. q[sTo] } end
   end
-  if #tP + #tD == 0 then return true end
+  if #tP + #tD + #tF == 0 then return true end
   local function run(f, a)
     HD.nWho, HD.bGoing = -1, true   -- (a change of its own, which no undo of the game takes back)
     local ok, r = pcall(f, a)
@@ -6290,16 +6358,25 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
     HD.nHist0 = 0 HD.step("?DELETE")
     out("DELETE|" .. table.concat(tThere, ","))
   end
+  for _, F in ipairs(tF) do
+    local t = HD.fencePlan(HD.split(F[sTo]))
+    if t then
+      local ok, r = run(HD.applyBarrier, t)
+      if not ok then return false, "the game does not allow it: " .. r:sub(1, 120) end
+      HD.nHist0 = 0 HD.step("?BARRIER")
+      out(table.concat(t, "|"))
+    end
+  end
   if e.bShort and sTo == "b" then   -- (now it is known in full)
     e.bShort = nil
-    for _, x in ipairs(e.tItems) do x.a = m[x.id].a end
+    for _, x in ipairs(e.tItems) do if x.id then x.a = m[x.id].a end end
   end
   return true
 end
 HD.renumber = function(e, tNum)   -- parts put back have new numbers: this step, those before it and those taken back name them
   local function one(x)
     for _, i in ipairs(x.tItems or {}) do
-      i.id = tNum[i.id] or i.id
+      i.id = i.id and tNum[i.id] or i.id
       for _, k in ipairs({ "a", "b" }) do if i[k] then i[k] = i[k]:gsub("([\3\5])(%d+)([\4\6])", function(p, n, q) return p .. (tNum[tonumber(n)] or n) .. q end) end end
     end
   end
