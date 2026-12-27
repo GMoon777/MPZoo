@@ -444,6 +444,7 @@ local function takeNeeded()   -- the guests whose turn has come; nil: none
   local r, t = nil, now()
   for k, at in global.pairs(M.tNeed) do
     if not (M.tPeers[k] and M.tPeers[k].bHello) then M.tNeed[k] = nil
+    elseif not (MPZ.bNoGuestLook or MPZ.bLoadForAnimals) and not M.tPeers[k].bJoins and M.tPlacing and M.tPlacing[k] and t - M.tPlacing[k] < 330 then   -- (its new animals first: they are in its zoo only)
     elseif t >= at and not (M.tHubs and M.tHubs[k] and t - M.tHubs[k] < 1800) then r = r or {} r[k] = true end   -- (never loaded behind the hub)
   end
   return r
@@ -787,15 +788,15 @@ M.BackFromHub = function()
   M.bBought, M.tBuyLook = nil, nil
   if (bArr or bBought) and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
     local okC, c, cc = pcall(function() return M.tMoney:GetCash(), M.tMoney:GetConservationCredits() end)
-    M.nHubSpent = (okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0
-    M.nHubSpentCc = (okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0
-    L(string.format("spent in the hub: %.0f cash, %.0f credits", M.nHubSpent, M.nHubSpentCc))
-    -- (bought and left in the hub's storage: nothing arrives with it, the host is told what it cost all the same)
-    if not bArr then
-      local c1, c2 = global.math.min(0, M.nHubSpent), global.math.min(0, M.nHubSpentCc)
-      M.nHubSpent, M.nHubSpentCc = nil, nil
+    local nC, nCc = (okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0, (okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0
+    L(string.format("spent in the hub: %.0f cash, %.0f credits", nC, nCc))
+    if not bArr then nC, nCc = global.math.min(0, nC), global.math.min(0, nCc) end
+    -- (a second trip before the animals of the first one are told: both are paid)
+    local bFirst = M.tArrivalWait or M.bHandoffPending
+    if bArr or bFirst then M.nHubSpent, M.nHubSpentCc = (M.nHubSpent or 0) + nC, (M.nHubSpentCc or 0) + nCc
+    elseif nC ~= 0 or nCc ~= 0 then   -- (bought and left in the hub's storage: nothing arrives with it, the host is told what it cost all the same)
       M.tBefore = nil   -- (nothing new to look for)
-      if (c1 ~= 0 or c2 ~= 0) and MPZ.Drift and MPZ.Drift.Give then MPZ.Drift.Give({}, nil, c1, c2) end
+      if MPZ.Drift and MPZ.Drift.Give then MPZ.Drift.Give({}, nil, nC, nCc) end
     end
   end
   if M.bHubHold then
@@ -1046,6 +1047,22 @@ local function lackingIn(s)
 end
 -- what the guest's question carries: the animals of its zoo ("?": not known)
 local function askText() local t = aliveGuids() if not t then return "HANDOFF|ASK|?" end local r = {} for g in global.pairs(t) do r[#r + 1] = g end return "HANDOFF|ASK|" .. table.concat(r, ",") end
+-- Host: may guest k's whole zoo replace this one? Not while another player has animals this zoo or that one does not hold yet: they would be gone.
+-- (Two guests who both ask do not wait for each other: the first one goes first.) -> why not, or nil
+M.OthersBring = function(k)
+  local t = now()
+  if M.nHandoffFrom and M.nHandoffFrom ~= k and M.tPeers[M.nHandoffFrom] or M.bOwed then return "another zoo is on its way" end
+  if M.bInHub or M.tArrivalWait or M.tHostBring and t - M.tHostBring < 330 then return "the host is bringing animals" end
+  for g, t0 in global.pairs(M.tHubs or {}) do if g ~= 0 and g ~= k and M.tPeers[g] and t - t0 < 900 then return "guest " .. g .. " is in the hub" end end
+  local mine = M.tWholeAsk and M.tWholeAsk[k]
+  for g, t0 in global.pairs(M.tPlacing or {}) do
+    local x = M.tWholeAsk and M.tWholeAsk[g]
+    if x and t - x.t > 30 then x = nil end
+    local bAfter = x and mine and (x.t0 > mine.t0 or x.t0 == mine.t0 and g > k)
+    if g ~= k and M.tPeers[g] and t - t0 < 330 and not bAfter then return "guest " .. g .. " is bringing animals" end
+  end
+  return nil
+end
 M.OnHandoff = function(a, k)
   local c = a[2]
   if M.sRole == "host" then
@@ -1056,19 +1073,32 @@ M.OnHandoff = function(a, k)
       -- told before it sends anything: its zoo could not be shared as it is
       local n = a[3] == "1" and lackingIn(a[4]) or 0
       if n > 0 then sendTo(k, "HANDOFF|LACK|" .. n) end
-    elseif c == "DROP" then if M.tPlacing then M.tPlacing[k] = nil end   -- (the zoo it was given took their place)
+    elseif c == "DROP" then if M.tPlacing then M.tPlacing[k] = nil end if M.tWholeAsk then M.tWholeAsk[k] = nil end   -- (the zoo it was given took their place)
     elseif c == "PLACING" then
       local kNow = M.Bringing()
-      if kNow == nil or kNow == k then M.tPlacing = { [k] = now() }
+      if not M.Turns() and (kNow == nil or kNow == k) then M.tPlacing = M.tPlacing or {} M.tPlacing[k] = now()
+      elseif kNow == nil or kNow == k then M.tPlacing = { [k] = now() }
       else sendTo(k, "HANDOFF|DENY|" .. M.BringerName(kNow)) end   -- both clicked at the same moment
     elseif c == "ASK" then
       -- another player's animals are on their way to everybody, or this one's: that zoo first. A zoo handed over now would erase them
+      if not M.Turns() then
+        M.tWholeAsk = M.tWholeAsk or {}
+        M.tWholeAsk[k] = { t0 = M.tWholeAsk[k] and M.tWholeAsk[k].t0 or now(), t = now() }
+        M.tPlacing = M.tPlacing or {}
+        M.tPlacing[k] = now()
+        local sWhy = M.OthersBring(k)
+        if sWhy then
+          if M.sAskWhy ~= sWhy then M.sAskWhy = sWhy L("guest " .. k .. "'s whole zoo waits: " .. sWhy) end
+          sendTo(k, "HANDOFF|WAIT") return
+        end
+        M.sAskWhy = nil
+      end
       local kNow = M.Bringing()
       if kNow ~= nil and kNow ~= k then sendTo(k, "HANDOFF|ABORT|" .. M.BringerName(kNow) .. " was first") return end
       -- (an animal of this zoo in a crate would be lost as well: a moved one, or one that goes to quarantine)
       M.tCrate = onTheirWay() > 0 and (M.tCrate or now()) or nil
       if M.tCrate and now() - M.tCrate < 600 or M.sState ~= "idle" or M.co or M.coH or M.tWait or M.bInHub or not MPZ.bSession or M.bOwed then
-        if not M.bOwed then M.tPlacing = { [k] = now() } end   -- it still waits: its turn does not run out meanwhile
+        if not M.bOwed and M.Turns() then M.tPlacing = { [k] = now() } end   -- it still waits: its turn does not run out meanwhile
         sendTo(k, "HANDOFF|WAIT") return
       end
       -- An animal of this zoo the guest does not have (a birth, a purchase it never received) would be gone for everybody with its zoo.
@@ -1080,6 +1110,7 @@ M.OnHandoff = function(a, k)
       end
       M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
       if M.tPlacing then M.tPlacing[k] = nil end
+      if M.tWholeAsk then M.tWholeAsk[k] = nil end
       M.bHostSyncing = true
       M.PauseForSync()
       M.tKeep = nil
@@ -1114,9 +1145,14 @@ end
 -- guest when that changes (HANDOFF|BUSY|name, empty: nobody, or that guest itself).
 local function peerName(k) return MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k] and MPZ.Lobby.tPeers[k].sName or ("#" .. k) end
 local function myName() return MPZ.Lobby and MPZ.Lobby.Name and MPZ.Lobby.Name() or "host" end
+-- Turns: one player at a time could send, because its whole zoo became everybody's. A guest's new animals are made at the host one by one now
+-- (driftsync.lua, NEWA), so everybody buys and sends at once. A turn is only left while a whole zoo does change hands (what the host's game could
+-- not make, a wild territory), and that waits until nobody is in the hub or bringing animals. MPZ.bNoGuestLook, MPZ.bLoadForAnimals: turns as before.
+M.Turns = function() return MPZ.bNoGuestLook or MPZ.bLoadForAnimals or false end
 -- host: the slot of the player concerned (0: the host itself), nil when nobody is
 local function bringing()
   if M.nHandoffFrom and M.tPeers[M.nHandoffFrom] then return M.nHandoffFrom end
+  if not M.Turns() then return M.nBroughtBy and (M.bOwed or M.co or M.tWait or M.sState ~= "idle") and M.nBroughtBy or nil end
   for k, t0 in global.pairs(M.tPlacing or {}) do if M.tPeers[k] and now() - t0 < 330 then return k end end
   if M.tArrivalWait or M.tShareAt or (M.tHostBring and now() - M.tHostBring < 330) then return 0 end
   if M.nBroughtBy and (M.bOwed or M.co or M.tWait or M.sState ~= "idle") then return M.nBroughtBy end   -- its zoo is on its way to the others
@@ -1127,7 +1163,7 @@ M.Bringing = bringing
 -- bought and sent at once each had animals the other's zoo did not hold, and one zoo erased the other's.
 local function turn()
   local k = bringing()
-  if k then return k end
+  if k or not M.Turns() then return k end
   local kBest, tBest
   for g, t0 in global.pairs(M.tHubs or {}) do
     if g ~= 0 and not M.tPeers[g] then M.tHubs[g] = nil
@@ -1183,7 +1219,7 @@ M.ArrivalsMine = function()
 end
 local function tellBringing()
   local k = bringing()
-  if k then M.nBroughtBy = k elseif M.nBroughtBy then M.nBroughtBy = nil end
+  if not k then M.nBroughtBy = nil elseif M.Turns() or M.nHandoffFrom then M.nBroughtBy = k end
   k = turn()
   M.tToldBring = M.tToldBring or {}
   for g in global.pairs(M.tToldBring) do if not M.tPeers[g] then M.tToldBring[g] = nil end end
@@ -1196,6 +1232,8 @@ end
 -- the synchronisation waits (its own zoo comes within 5 minutes and goes to everybody, also to a player who just joined).
 local function guestPlacing()
   if M.bOwed then return false end   -- a zoo everybody waits for goes first (its maker is not sent it back)
+  -- (a load of one guest takes nothing from another who brings animals: takeNeeded leaves out those who do)
+  if not M.Turns() and not M.bWantSync then return false end
   -- (nor is a zoo for everybody sent while one of them is in the hub: it would load behind it, or be left out)
   if M.bWantSync then for k, t0 in global.pairs(M.tHubs or {}) do if k ~= 0 and M.tPeers[k] and now() - t0 < 900 then return true end end end
   for k, t0 in global.pairs(M.tPlacing or {}) do
@@ -1308,6 +1346,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.tHalt, M.tHaltAt = nil, nil
   M.bStale = nil
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
+  M.tWholeAsk, M.sAskWhy = nil, nil
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
@@ -1473,8 +1512,8 @@ M.Tick = function()
     if M.sRole == "guest" and M.bUp then send(MPZ.bNoGuestLook and ((M.sAnimals or "HANDOFF|ASK|?"):gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")) or "HANDOFF|HUB|1|?", "HANDOFF|HUB|1") end
     if M.sRole == "guest" and not M.tBefore and M.sAnimals and M.sAnimals ~= "HANDOFF|ASK|?" then M.tBefore = {} for g in M.sAnimals:sub(13):gmatch("[^,]+") do M.tBefore[g] = true end end
     local sTurn = M.ArrivalsTaken()
-    if sTurn and MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sTurn .. " est dans le hub ou fait venir des animaux : vous pouvez acheter, mais attendez son retour pour envoyer.",
-      sTurn .. " is in the hub or bringing animals: you can buy, but wait for their turn to end before sending any.", true) end
+    if sTurn and MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sTurn .. (M.Turns() and " est dans le hub ou fait venir des animaux : vous pouvez acheter, mais attendez son retour pour envoyer." or " partage son zoo entier pour un instant : vous pouvez acheter, mais attendez une minute pour envoyer."),
+      sTurn .. (M.Turns() and " is in the hub or bringing animals: you can buy, but wait for their turn to end before sending any." or " is sharing its whole zoo for a moment: you can buy, but wait a minute before sending any."), true) end
     if M.sRole == "guest" and MPZ.Lobby and MPZ.Lobby.GuestInHub then pcall(MPZ.Lobby.GuestInHub) end
   elseif not bHub and M.bInHub then
     M.bInHub = false

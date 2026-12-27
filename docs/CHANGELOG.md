@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.9-gm33 - everybody sends animals at once, credits, less flashing (fork)
+
+- **No more turns for animals.** Any number of players can buy in the hub and send animals to the zoo at the same moment. The turn existed because a guest's whole zoo used
+  to become everybody's; since the host's game makes each new animal itself, nothing is lost by sending together. Each purchase is paid once.
+- **An animal the host's game can't make yet is kept and tried again** every half minute, also after a load. Before, the guest's whole zoo was offered instead, and that was
+  refused as soon as somebody else had brought an animal, so the new one was lost.
+- What still sends a whole zoo (a change no message describes) waits by itself until nobody is in the hub or bringing animals.
+- **Credits.** Animals bought by a guest and left in storage are now paid for by the zoo as well. The host's "unlimited credits" setting reaches the guests. The balance
+  before and after a purchase is written in the log. Credits never go below zero when two players spend them at once.
+- **The piece in hand flashes far less while others build.** The game shows one preview at a time, so each action of another player took the piece away for a tenth of a
+  second. What the others build now waits until the piece is put down or let go, six seconds at most, and is then done in one go. The order of the changes, and so of undo,
+  stays the same in every game. `MPZ.bNoHandWait = true` switches it off.
+
 ## 0.5.9-gm32 - the original's 0.5.9 and the fork's fixes together (fork)
 
 - **Everything of the original's 0.5.9 is in** (its own section is below): the visitors' window and the finances for everybody, the water network, the roofs of
