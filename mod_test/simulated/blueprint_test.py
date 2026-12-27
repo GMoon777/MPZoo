@@ -108,8 +108,15 @@ def drill(G, frames, loads):
         n1 = len(zoo(0)); G[0].globals().build(500, 900, 1); frames(300)
         G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
         G[0].execute('local n = 0 for id in pairs(PARK.parts) do if id > n then n = id end end MPZ.Coop.HD.send("PNAME|\\1" .. n .. "\\2|P|x")')   # (a message that names a part of it)
-        G[0].execute('api.undo.Undo()'); G[0].globals().build(900, 900, 1); frames(300 if answer != '"NOTHING"' else 7000)
+        G[0].execute('api.undo.Undo()'); G[0].globals().build(900, 900, 1); frames(300 if answer != '"NOTHING"' else 2200)
         check('a building ' + what + ' in one game: the undo and the next building arrive there all the same', same() and len(zoo(0)) == n1 + 30, [len(zoo(k)) - n1 for k in G])
+    # the answer comes after its time, when the next building already waits for its own
+    n1 = len(zoo(0)); G[1].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function(a) if LATE then return KEEP(a) end LATE = KEEP(a) return "NOTHING" end')
+    G[0].globals().build(1500, 900, 1); frames(3300); G[0].globals().build(1700, 900, 1); t = 0
+    m = len(log(0, 'blueprint ids matched'))
+    G[1].execute('MPZ.Coop.N.send(LATE)'); frames(400); G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+    x = [y for y in log(0, 'blueprint ids matched') if '(peer 1)' in y][-2:]
+    check('an answer after its time: each building gets its own numbers', len(x) == 2 and all('unmatched=0 more than half a metre apart=0' in y for y in x) and same() and len(zoo(0)) == n1 + 60, (x, [len(zoo(k)) - n1 for k in G]))
     n1 = len(zoo(0)); G[0].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function() return "REFUSED|BLUEPRINT|no room" end'); G[1].globals().build(1200, 900, 1); frames(400); G[0].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
     check('a guest\'s building the host does not take: taken away there too', same() and len(zoo(1)) == n1, [len(zoo(k)) - n1 for k in G])
     G[1].globals().build(1200, 1000, 1); frames(400); check('... its next one stands everywhere', same() and len(zoo(0)) == n1 + 30, [len(zoo(k)) - n1 for k in G])

@@ -1303,16 +1303,45 @@ HD.lastField = function(nT, id, tNew)
 end
 local tBpMineOf, tBpTheirsOf = {}, {}   -- per peer: new parts of each blueprint placed here / reported by that peer, oldest first
 local function bpq(t, k) k = k or 1 t[k] = t[k] or {} return t[k] end
+HD.tBpLate = {}
+HD.bpFar = function(tP, mine, theirs)   -- how many of these pairs are more than half a metre apart
+  local n = 0
+  for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then n = n + 1 end end
+  return n
+end
 local function matchBlueprints(k)
   k = k or 1
   local tBpMine, tBpTheirs, tPeerId = bpq(tBpMineOf, k), bpq(tBpTheirsOf, k), idsOf(k)
   while #tBpMine > 0 and #tBpTheirs > 0 do
     local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
     local tP, nSkip = HD.pairPlaces(mine, theirs)
+    -- (an answer that comes after its time is about one that was given up, HD.bpNo; one that never comes leaves its building in front of the
+    -- next one: the place of the parts tells which building an answer is about)
+    if HD.bpFar(tP, mine, theirs) * 2 > #tP then
+      local tLate = HD.tBpLate[k] or {}
+      for i = 1, #tLate + #tBpMine do
+        local x = tLate[i] or tBpMine[i - #tLate]
+        local tL, nL = HD.pairPlaces(x, theirs)
+        if HD.bpFar(tL, x, theirs) * 2 <= #tL then
+          if i <= #tLate then
+            table.insert(tBpMine, 1, mine)
+            table.remove(tLate, i)
+          else
+            local n = i - #tLate
+            tLate[#tLate + 1] = mine
+            for _ = 1, n - 1 do tLate[#tLate + 1] = table.remove(tBpMine, 1) end
+            table.remove(tBpMine, 1)
+            HD.tBpLate[k] = tLate
+            L("no answer about a ready-made building from " .. k .. ", the one after it is there")
+          end
+          mine, tP, nSkip = x, tL, nL
+          break
+        end
+      end
+    end
     local r = {}
     for i, p in ipairs(tP) do tPeerId[p[1]] = p[2] r[i] = p[2] .. ":" .. p[1] end
-    local nFar = 0   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
-    for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then nFar = nFar + 1 end end
+    local nFar = HD.bpFar(tP, mine, theirs)   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
     L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " more than half a metre apart=" .. nFar .. " (peer " .. k .. ")")
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
     if MPZ.CoopFlush then MPZ.CoopFlush(k) end
@@ -1454,7 +1483,11 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
     local w = HD.tBpAt[k]
     if not q[1] then HD.tBpAt[k] = nil
     elseif not w or w.q ~= q[1] or MPZ.Link and MPZ.Link.Away and MPZ.Link.Away(k) then HD.tBpAt[k] = { q = q[1], t = t }
-    elseif t - w.t > 90 then
+    elseif t - w.t > 45 then
+      local l = HD.tBpLate[k] or {}
+      HD.tBpLate[k] = l
+      l[#l + 1] = q[1]
+      if #l > 5 then table.remove(l, 1) end
       L("no answer about a ready-made building from " .. k .. ": what came after it goes on")
       HD.bpNo(k)
       return
@@ -6396,7 +6429,8 @@ HD.pump = function()
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then
               local t = HD.placesOf(a[3])
-              -- (nobody waits for it: an answer that came after its time, HD.bpNo)
+              -- (nobody waits for it any more: an answer that came after its time)
+              if not bpq(tBpMineOf, k)[1] and HD.tBpLate[k] and HD.tBpLate[k][1] then table.insert(bpq(tBpMineOf, k), 1, table.remove(HD.tBpLate[k], 1)) end
               if bpq(tBpMineOf, k)[1] then local q = bpq(tBpTheirsOf, k) q[#q + 1] = t matchBlueprints(k) end
             end
           elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
@@ -6532,7 +6566,7 @@ MPZ.Coop.Rejoin = function(k)
   end
   L("guest " .. k .. " loads the zoo again: " .. #HD.tPartsFor[k] .. " parts in it")
 end
-MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
+MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)
