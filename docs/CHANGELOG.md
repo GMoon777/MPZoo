@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.9-gm41 - ready-made buildings the right way round (fork)
+
+- **A blueprint could stand a quarter or half a turn off in the other games.** The game chooses the frame of a blueprint among several directions, and not the same one each time.
+  "Its frame points this way" meant another building direction there. How the whole was moved from where the file has it is sent now, which is the same in every game.
+- **Each game looks at some of the parts once it is placed.** If the building stands another way round, it is taken back and turned, in the same action.
+- A blueprint is told once it is made, a few frames after the click. An undo pressed in between waits for it.
+- The log says how many parts of a blueprint are more than half a metre apart in the two games.
+- New test: `simulated/blueprint_test.py`.
+
 ## 0.5.9-gm40 - water placed by two players at once (fork)
 
 - **The water tool stayed on "place" for ever when two players placed water at the same time**, and no window opened any more, not even Multiplayer. The other player's water

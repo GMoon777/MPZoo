@@ -43,7 +43,10 @@ local function onCall(rec, name, a1, r1, r2)
     local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
     if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) end
     else rec.tDel[#rec.tDel + 1] = "?" .. tostring(ids) end
-  elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
+  elseif name == "AddBlueprintToCompositeObject" then
+    rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
+    -- (its movement is followed from here, as for path chunks and rides: see HD.bpOnce)
+    if MPZ.tCoopCb.chunkBase then local ok, err = pcall(function() MPZ.tCoopCb.chunkBase(a1, getmetatable(a1)) end) if not ok then L("blueprint: movement not followed: " .. tostring(err)) end end
   elseif name == "StartEditingPart_Scenery" then
     local p = rec.tPending[a1]
     if p and r1 ~= nil then started(rec, p, r1) end
@@ -507,6 +510,7 @@ do
     return table.concat(t, ",", 4, 13), bStill, t[14]
   end
   -- that movement given to a composite of this game, wherever its frame stands
+  HD.frame, HD.between = frame, between
   HD.applyMove = function(comp, a, i)
     local n = function(k) return tonumber(a[i + k]) + 0.0 end
     local F, U, b = { n(3), n(4), n(5) }, { n(6), n(7), n(8) }, frame(comp)
@@ -1307,7 +1311,9 @@ local function matchBlueprints(k)
     local tP, nSkip = HD.pairPlaces(mine, theirs)
     local r = {}
     for i, p in ipairs(tP) do tPeerId[p[1]] = p[2] r[i] = p[2] .. ":" .. p[1] end
-    L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " (peer " .. k .. ")")
+    local nFar = 0   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
+    for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then nFar = nFar + 1 end end
+    L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " more than half a metre apart=" .. nFar .. " (peer " .. k .. ")")
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
     if MPZ.CoopFlush then MPZ.CoopFlush(k) end
   end
@@ -2889,7 +2895,14 @@ rawset(undo, "CommitPreview", function(pt, ...)
         end)
         pcall(function() local p = rec.tBlueprint.obj:GetPosition() tBpSent = { x = p:GetX(), z = p:GetZ(), nLakes = lakeCount() } end)
         local tBp = tBpSent
-        out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat)
+        -- Told once it is made here, with the places of some of its parts and how the whole was moved: the frame of a blueprint does not say which way
+        -- the building faces (two games gave the same file another front, a quarter or half a turn off, 27/12/2026).
+        local sBp = "BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat
+        local okM, sMove, sNo = pcall(HD.rideMove, rec.tBlueprint.obj)
+        if not okM or not sMove then L("blueprint: movement not known: " .. tostring(okM and sNo or sMove)) end
+        local sStep = HD.stepName(sBp)
+        HD.sStep = (HD.sStep and HD.sStep .. "\30" or "") .. sStep
+        HD.nBpLate = MPZ.nTicks
         local before, prevAfter = snapshot(), fnAfterCommit
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
@@ -2897,6 +2910,10 @@ rawset(undo, "CommitPreview", function(pt, ...)
           if tBp then pcall(function() tBp.sGround, tBp.nLakes = bpGround(tBp.x, tBp.z), lakeCount() - tBp.nLakes end) end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
           new = HD.atPlaces(new)
+          HD.nBpLate = nil
+          local sWas = HD.sStep
+          out(sBp .. "|" .. HD.bpRefs(new) .. "|" .. (okM and sMove or ""))
+          HD.sStep = sWas   -- (a change being made at this very moment keeps its own name)
           for _, k in ipairs(peers()) do local q = bpq(tBpMineOf, k) q[#q + 1] = new matchBlueprints(k) end
         end
       end
@@ -2950,7 +2967,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
     end
   end
   if not fn then return prevCommit(pt, ...) end
-  local wt = pt ~= nil and prevCommit(pt, ...) or sl.wtDone
+  local wt
+  if pt ~= nil then wt = prevCommit(pt, ...) elseif tOwner[sl.ptTool] and tOwner[sl.ptTool].tBlueprint and tLoc == sl then wt = HD.commitWait(sl) else wt = sl.wtDone end   -- (a blueprint is told once it is made)
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() or bStop then return end end
     if api.task.YieldFrame() or bStop then return end   -- the session stopped: this zoo is being replaced
@@ -3007,7 +3025,7 @@ HD.undoNow = function()
 end
 local function undoRedo(sWhat, prev)
   local function go(...)
-    if HD.saving() then return nil end
+    if HD.saving() or HD.nBpLate and MPZ.nTicks - HD.nBpLate < 300 then return nil end   -- (nBpLate: a building just placed, not told yet)
     local bRedo = sWhat == "REDO"
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return prev(...) end
     if not bRedo and bTerOpen then bTerOpen = false out("CKPT") end
@@ -3419,8 +3437,15 @@ H.DELETE = function(a)
   return (commit(clh, vPos) and "OK" or "REFUSED") .. "|DELETE|" .. a[2]
 end
 -- BLUEPRINT|file|px|...|scale  (game-provided blueprint files only)
-H.BLUEPRINT = function(a)
-  if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
+-- Which way a building faces can't be read from the frame of its blueprint: the game chooses one of several directions for it, and not the same one
+-- each time. What is sure is how it moved from where the file has it, which is the same in every game (D: { R, t }, x -> R x + t).
+HD.bpOnce = function(a, D)
+  local bLoad, nLoad = prevLoadBp(ws, a[2]), 0
+  while not bLoad and D and D.bAgain and nLoad < 300 do   -- (the one just taken back is still in memory)
+    if nLoad == 10 then collectgarbage() end
+    coroutine.yield() nLoad = nLoad + 1 bLoad = prevLoadBp(ws, a[2])
+  end
+  if not bLoad then return "REFUSED|BLUEPRINT|load failed" end
   local tBefore = snapshot()
   local nLakes0 = lakeCount()
   local clh = newHier()
@@ -3440,6 +3465,8 @@ H.BLUEPRINT = function(a)
   if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
   comp:SetCompositeOriginToOBBCentre()
   comp:AlignCompositeRotation()
+  local tBase = HD.frame(comp)
+  if D then a = HD.bpAt(a, D, tBase) end
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
   local cl = clh:GetFullUndoChangeList()
@@ -3452,6 +3479,8 @@ H.BLUEPRINT = function(a)
   clh:BeginVolumeModificationsBlock()
   pcall(function() comp:StartTransformChanges() end)
   local vPos = setXform(comp, a, 3, { bSnappingToTerrain = true })
+  HD.tDown = nil   -- (nothing may keep a loaded blueprint: no other could be loaded)
+  local okF, R, t = pcall(function() return HD.between(tBase, HD.frame(comp)) end)
   clh:SetCashPos(vPos)
   pcall(function() comp:EndTransformChanges() end)
   clh:EndVolumeModificationsBlock()
@@ -3483,7 +3512,101 @@ H.BLUEPRINT = function(a)
   api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
   local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[id] = sName end end
   for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
-  return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(tonumber(a[3]) or 0, tonumber(a[5]) or 0)
+  return nil, HD.atPlaces(r), lakeCount() - nLakes0, okF and R and { R = R, t = t } or nil
+end
+-- some parts of a blueprint just placed, those there are fewest of: name~x~y~z,...
+HD.bpRefs = function(tNew)
+  local g, l, r = {}, {}, {}
+  for _, p in pairs(tNew) do if p.x and not p.s:find("[|,~%c]") then local t = g[p.s] if not t then t = { s = p.s } g[p.s] = t l[#l + 1] = t end t[#t + 1] = p end end
+  table.sort(l, function(a, b) if #a ~= #b then return #a < #b end return a.s < b.s end)
+  for _, t in ipairs(l) do
+    if #r > 0 and #r + #t > 60 or #t > 200 then break end
+    for _, p in ipairs(t) do r[#r + 1] = string.format("%s~%.2f~%.2f~%.2f", p.s, p.x, p.y, p.z) end
+  end
+  return table.concat(r, ",")
+end
+-- how far round a building stands here, compared with the places the player who built it told: 0, an angle, or nil (cannot be told)
+HD.bpTurn = function(sRefs, tMine, cx, cz)
+  local tR, tM, n = {}, {}, 0
+  for x in tostring(sRefs or ""):gmatch("[^,]+") do
+    local s, px, py, pz = x:match("^([^~]+)~([^~]+)~([^~]+)~([^~]+)$")
+    px, py, pz = tonumber(px), tonumber(py), tonumber(pz)
+    if px and py and pz and #tR < 200 then tR[#tR + 1] = { s = s, x = px - cx, y = py, z = pz - cz } end
+  end
+  for _, p in pairs(tMine) do if p.x then local t = tM[p.s] or {} tM[p.s] = t t[#t + 1] = { x = p.x - cx, y = p.y, z = p.z - cz } end end
+  if #tR < 3 then return nil end
+  local function fits(w)
+    local c, d, k = math.cos(w), math.sin(w), 0
+    for _, q in ipairs(tR) do
+      local x, z = q.x * c - q.z * d, q.x * d + q.z * c
+      for _, p in ipairs(tM[q.s] or {}) do if math.abs(p.x - x) < 0.5 and math.abs(p.z - z) < 0.5 and math.abs(p.y - q.y) < 3 then k = k + 1 break end end
+    end
+    return k / #tR
+  end
+  local n0 = fits(0)
+  if n0 >= 0.8 then return 0, n0 end
+  local best, nBest = nil, 0
+  local function try(w) local k = fits(w) if k > nBest then best, nBest = w, k end end
+  for i = 1, 3 do try(i * math.pi / 2) end
+  if nBest < 0.8 then   -- (another angle: read from the part that stands farthest out)
+    local f for _, q in ipairs(tR) do if tM[q.s] and (not f or q.x ^ 2 + q.z ^ 2 > f.x ^ 2 + f.z ^ 2) then f = q end end
+    for i, p in ipairs(f and tM[f.s] or {}) do if i <= 60 then try(math.atan(p.z, p.x) - math.atan(f.z, f.x)) end end
+  end
+  if nBest >= 0.8 and nBest > n0 + 0.2 then return best, nBest end
+  return nil, n0
+end
+-- the transform that gives a blueprint the movement D, whatever frame the game chose for it here
+HD.bpAt = function(a, D, b)
+  local R, t = D.R, D.t
+  local function by(v) local r = {} for i = 1, 3 do r[i] = R[i][1] * v[1] + R[i][2] * v[2] + R[i][3] * v[3] end return r end
+  local P, F, U = by(b.p), by(b.F), by(b.U)
+  for i = 1, 3 do P[i] = P[i] + t[i] end
+  local n = (P[1] - a[3]) ^ 2 + (P[2] - a[4]) ^ 2 + (P[3] - a[5]) ^ 2
+  if not (n < 4) then L("blueprint: that movement would put it " .. math.floor(n ^ 0.5) .. " m away, not used") return a end
+  local r = {} for i, x in ipairs(a) do r[i] = x end
+  for i = 1, 3 do r[2 + i], r[5 + i], r[8 + i] = f9(P[i]), f9(F[i]), f9(U[i]) end
+  return r
+end
+HD.bpMove = function(s)   -- a movement read from a message
+  local b = {} for x in (tostring(s or "") .. ","):gmatch("([^,]*),") do b[#b + 1] = x end
+  if #b ~= 10 or not HD.rigid(b, 1) then return nil end
+  local n = {} for i = 1, 9 do n[i] = tonumber(b[i]) + 0.0 end
+  local F, U = { n[4], n[5], n[6] }, { n[7], n[8], n[9] }
+  local S = { U[2] * F[3] - U[3] * F[2], U[3] * F[1] - U[1] * F[3], U[1] * F[2] - U[2] * F[1] }
+  return { R = { { S[1], U[1], F[1] }, { S[2], U[2], F[2] }, { S[3], U[3], F[3] } }, t = { n[1], n[2], n[3] } }
+end
+H.BLUEPRINT = function(a)
+  local cx, cz = tonumber(a[3]) or 0, tonumber(a[5]) or 0
+  local D = tonumber(a[12]) == 1 and HD.bpMove(a[15]) or nil
+  for nTry = 1, 3 do
+    local sNo, tNew, nLakes, D1 = HD.bpOnce(a, D)
+    local bBack = false
+    if sNo then
+      if nTry == 1 then return sNo end
+      -- (not possible the right way round: it is better there as it was than not at all)
+      L("blueprint: not put the right way round: " .. sNo)
+      if not HD.backBy(1, true) then return sNo end
+      tNew, nLakes, D1, bBack = HD.tBpWas[1], HD.tBpWas[2], nil, true
+    end
+    local w, nFit = HD.bpTurn(a[14], tNew, cx, cz)
+    if w ~= 0 or nTry > 1 then L(string.format("blueprint: stands %s compared with its player's game, %.0f%% of the parts looked at in their place (try %d)", w and math.floor(math.deg(w) + 0.5) .. " degrees round" or "in a way that can't be told", (nFit or 0) * 100, nTry)) end
+    if not w or w == 0 or nTry == 3 or not D1 or bBack or HD.bNewZoo then
+      HD.tBpWas = nil
+      return "OK|BLUEPRINT|" .. HD.placesText(tNew) .. "|" .. nLakes .. ";" .. bpGround(cx, cz)
+    end
+    HD.tBpWas = { tNew, nLakes }
+    if not HD.backBy(1, false) then HD.tBpWas = nil return "OK|BLUEPRINT|" .. HD.placesText(tNew) .. "|" .. nLakes .. ";" .. bpGround(cx, cz) end
+    -- turned back by that angle around its middle
+    local c, d = math.cos(-w), math.sin(-w)
+    local R, t = {}, {}
+    for j = 1, 3 do
+      R[1] = R[1] or {} R[2] = R[2] or {} R[3] = R[3] or {}
+      R[1][j], R[2][j], R[3][j] = c * D1.R[1][j] - d * D1.R[3][j], D1.R[2][j], d * D1.R[1][j] + c * D1.R[3][j]
+    end
+    local x, z = D1.t[1] - cx, D1.t[3] - cz
+    t[1], t[2], t[3] = c * x - d * z + cx, D1.t[2], d * x + c * z + cz
+    D = { R = R, t = t, bAgain = true }
+  end
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
