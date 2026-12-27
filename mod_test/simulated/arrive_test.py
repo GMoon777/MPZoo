@@ -16,9 +16,9 @@ W.habitat = { GetHabitats = function() return { 1 } end, GetAnimalsInHabitat = f
 HOME = {}
 W.facilities = { GetAllExhibitEntityIDs = function() return {} end }
 W.ModeHelperComponent.GetCurrentMode = function() return PLACING and { tSelectedAnimals = PLACING } or {} end
-W.money = { c = 1000, GetCash = function(m) return m.c end, SetCash = function(m, v) m.c = v end, GetConservationCredits = function() return 0 end, SetConservationCredits = nop }
+W.money = { c = 1000, GetCash = function(m) return m.c end, SetCash = function(m, v) m.c = v end, cc = 50, GetConservationCredits = function(m) return m.cc end, SetConservationCredits = function(m, v) m.cc = v end, GetHUDData = function(m) return m.c, false, m.cc, false end }
 local function copy() ''')
-src = src.replace('api.entity = any()', 'api.entity = any() '+'''api.planetHub = { MarketUISetAnimalToBeSentToZoo = function(id) SENTHUB = (SENTHUB or "") .. id .. ";" end, StorageUISetAnimalsToBeSentToZoo = nop }''')
+src = src.replace('api.entity = any()', 'api.entity = any() '+'''api.planetHub = { MarketUIBuyAnimal = function(id) local m = api.world.GetWorldAPIs().money m.cc = m.cc - 12 end, MarketUISetAnimalToBeSentToZoo = function(id) SENTHUB = (SENTHUB or "") .. id .. ";" end, StorageUISetAnimalsToBeSentToZoo = nop }''')
 src = src.replace('SaveParkToFile = function()', 'SaveParkToFile = function(_, f)').replace('DISK = c return true end', 'for g, s in pairs(c.animals) do if s == "box" then c.animals[g] = nil end end FILES[f] = c if f:find("sync") then DISK = c end return true end')
 src = src.replace('RequestLoadParkFromFile = function()', 'RequestLoadParkFromFile = function(_, f) LOADFILE = f')
 src = src.replace('PARK = { parts', 'PARK = { animals = {}, parts').replace('{ parts = {}, staff', '{ animals = {}, parts = {}, staff')
@@ -113,11 +113,18 @@ n = [G[k].globals().LOADS for k in G]; hub(0); send(0, 'd1'); arrive(0, 'gnu1');
 check('the host brings an animal: nobody loads', [G[k].globals().LOADS for k in G] == n and 'gnu1' in zoo(0) and state() == [IDLE] * 3 and host('MPZ.Link.ArrivalsTaken()') is None, ([G[k].globals().LOADS for k in G], n, zoos(), state()))
 G[1].execute('MPZ.Link.Resync()'); frames(900); check('... a player who asks for it has the animal, that one alone loaded', 'gnu1' in zoo(1) and [G[k].globals().LOADS for k in (0, 2)] == [n[0], n[2]], (zoos(), n))
 # nor for a guest's (driftsync.lua makes them at the host, see drift_animals_test.py; here: when it is called, and that no zoo moves)
-G[1].execute("""MPZ.bNoGuestLook = nil MPZ.Drift = MPZ.Drift or {} TICKS = 0 MPZ.Drift.Give = function(t, set, c) GAVE = "" for g in pairs(t) do GAVE = GAVE .. g end BEFORE, SPENT = MPZ.Link.tBefore, c MPZ.Link.tGive = { rec = {} } return true end
+G[1].execute("""MPZ.bNoGuestLook = nil MPZ.Drift = MPZ.Drift or {} TICKS = 0 MPZ.Drift.Give = function(t, set, c, cc) SPENTCC, NGIVE = cc, (NGIVE or 0) + 1 GAVE = "" for g in pairs(t) do GAVE = GAVE .. g end BEFORE, SPENT = MPZ.Link.tBefore, c MPZ.Link.tGive = { rec = {} } return true end
   MPZ.Drift.GiveTick = function() TICKS = TICKS + 1 if TICKS == 3 then MPZ.Link.tGive = nil MPZ.Link.GiveDone() end end""")
 frames(300); n = [G[k].globals().LOADS for k in G]; WIRE.clear(); hub(1); frames(30); send(1, 'e1'); G[1].execute('api.world.GetWorldAPIs().money.c = 700'); arrive(1, 'kiwi1'); back(1); frames(150); home(1, 'kiwi1'); frames(1500)
 check('a guest brings an animal: told one by one, nobody loads', G[1].globals().GAVE == 'kiwi1' and G[1].globals().TICKS == 3 and [G[k].globals().LOADS for k in G] == n and state() == [IDLE] * 3, (G[1].globals().GAVE, G[1].globals().TICKS, [G[k].globals().LOADS for k in G], n))
 check('... with what it had before the hub and what it spent, and its turn is over', G[1].eval('BEFORE and BEFORE.hare1 and not BEFORE.kiwi1') is True and G[1].globals().SPENT is not None and host('MPZ.Link.ArrivalsTaken()') is None and any(s == 'HANDOFF|HUB|1|?' for _, _, s in WIRE), (G[1].globals().SPENT, host('MPZ.Link.ArrivalsTaken()')))
 # a player who leaves from the hub does not keep the turn
 hub(2); UP.discard(2); G[0].execute('EV[#EV + 1] = -2'); frames(60); check('a player who leaves gives its turn back', host('MPZ.Link.ArrivalsTaken()') is None)
+# bought with credits and left in the hub's storage: the host pays, once
+frames(300); g0 = G[1].eval('NGIVE'); cc0 = host('api.world.GetWorldAPIs().money.cc'); n = [G[k].globals().LOADS for k in G]
+G[1].execute('api.world.GetWorldAPIs().money.cc = %s' % cc0); hub(1); G[1].execute('api.planetHub.MarketUIBuyAnimal("x")'); frames(400); back(1); frames(600)
+check('credits a guest spends in the market, with nothing sent to the zoo: told to the host', G[1].eval('NGIVE') == g0 + 1 and G[1].globals().SPENTCC == -12 and G[1].globals().GAVE == '', (G[1].globals().SPENTCC, G[1].eval('NGIVE')))
+check('... and nobody loads', [G[k].globals().LOADS for k in G] == n, n)
+hub(1); frames(30); back(1); frames(300); check('... a visit without shopping is no purchase', G[1].eval('NGIVE') == g0 + 1)
+
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

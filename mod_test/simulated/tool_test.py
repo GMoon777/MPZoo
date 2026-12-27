@@ -11,12 +11,13 @@ def cut(a, b): i = src.index(a); return src[i:src.index(b, i)]
 grd = cut('MPZ.tUndoNil = MPZ.tUndoNil or {}', 'local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList')
 prv = cut('local prevPreview, prevCommit, prevUndo, prevRedo = undo.PreviewChangeList', 'local bTerOpen = false')
 blk = cut('local tAlias = setmetatable({}, weakK)', '-- the safety net: a change this file cannot describe')
-com = cut('  local sl = not bRemote and tAlias[pt]\n  if sl then\n    tAlias[pt] = nil\n    if sl.ptReal and not sl.bRedo', '  if not fn then return prevCommit(pt, ...) end')
+com = cut('  local sl = not bRemote and tAlias[pt]\n  if wtLater then tAlias[pt] = nil return wtLater end\n  if sl then\n    tAlias[pt] = nil\n    if sl.ptReal and not sl.bRedo', '  if not fn then return prevCommit(pt, ...) end')
 FAKE = r'''
 SEED, SLOW = ...
 math.randomseed(SEED)
 local rnd = math.random
 F, STOPS, LOG, NMADE, NPLACED, NTOLD = 0, {}, {}, 0, 0, 0
+NARRIVED, NAPPLIED, EARLY, NFLASH, OLDEST, bTaking = 0, 0, 0, 0, 0, false
 MPZ = { nTicks = 0, log = function(s) LOG[#LOG + 1] = F .. " " .. s end, Coop = {} }
 local OPEN, nBusy, NEXT, MODE = nil, 0, 0, { "Select" }
 local function stop(s) STOPS[#STOPS + 1] = F .. " " .. s error("THE GAME STOPS: " .. s) end
@@ -25,8 +26,8 @@ local GONE = setmetatable({}, { __mode = "k" })
 local function take(pt, s) if pt == nil then stop(s .. " of nothing") end if OPEN ~= pt then stop(s .. " of a preview that is gone") end end
 local RAW = {
   PreviewChangeList = function(cl) if OPEN or F < nBusy then return nil, nil end local wt = op(rnd(1, SLOW)) OPEN = { cl = cl, at = wt.at } return wt, OPEN end,
-  CancelPreview = function(pt) take(pt, "cancel") if F < pt.at then LOG[#LOG + 1] = F .. " EARLY CANCEL" pt.bStuck = true return { at = 1e9 } end if pt.bStuck then stop("cancel twice") end OPEN = nil return op(rnd(1, 4)) end,
-  CommitPreview = function(pt) take(pt, "commit") if F < pt.at then stop("commit before it is made") end OPEN = nil NMADE = NMADE + 1 return op(rnd(1, 4)) end,
+  CancelPreview = function(pt) take(pt, "cancel") if bTaking and pt.cl.bTool and not pt.cl.nNeed then NFLASH = NFLASH + 1 end if F < pt.at then LOG[#LOG + 1] = F .. " EARLY CANCEL" pt.bStuck = true return { at = 1e9 } end if pt.bStuck then stop("cancel twice") end OPEN = nil return op(rnd(1, 4)) end,
+  CommitPreview = function(pt) take(pt, "commit") if F < pt.at then stop("commit before it is made") end OPEN = nil NMADE = NMADE + 1 if pt.cl.nNeed and NAPPLIED < pt.cl.nNeed and F - pt.cl.nAt < 150 then EARLY = EARLY + 1 end return op(rnd(1, 4)) end,
   CanCommitPreview = function(pt) if pt == nil then stop("asked about nothing") end if pt ~= OPEN then return false end if F < pt.at then return nil end return true end,
   IsOperationComplete = function(w) if w == nil then stop("asked about nothing") end return F >= w.at end,
   IsPreviewingChangeList = function() return OPEN ~= nil end, IsBusy = function() return F < nBusy end, Undo = function() end, Redo = function() end,
@@ -47,7 +48,7 @@ require = function() return { SetNewMode = function() closeTool() end, GetModeHe
 local function tool(t)
   while undo.IsBusy() do Y() end
   while true do
-    local cl, wt, pt = { rnd() }, nil, nil
+    local cl, wt, pt = { rnd(), bTool = true }, nil, nil
     if t.bBrush then   -- (asks at every frame, holds nothing meanwhile)
       wt, pt = undo.PreviewChangeList(cl)
       if pt ~= nil then t.pt = pt waitFor(wt) if undo.CanCommitPreview(pt) then t.pt = nil NTOLD = NTOLD + 1 waitFor(undo.CommitPreview(pt)) else t.pt = nil waitFor(undo.CancelPreview(pt)) end else Y() end
@@ -56,7 +57,7 @@ local function tool(t)
       while wt == nil or pt == nil do Y() wt, pt = undo.PreviewChangeList(cl) end
       t.pt = pt
       waitFor(wt)
-      for _ = 1, rnd(0, 40) do undo.CanCommitPreview(pt) Y() end
+      for _ = 1, NEVERY and rnd() < 0.2 and rnd(0, 400) or rnd(0, 40) do undo.CanCommitPreview(pt) Y() end
       if rnd() < 0.4 then
         local b, n = undo.CanCommitPreview(pt), 0
         while b == nil and n < 300 do Y() n = n + 1 b = undo.CanCommitPreview(pt) end
@@ -80,13 +81,18 @@ end
 local HD = { step = function() end, stepBack = function() return "?" end, can = function() return true end }
 local weakK, tStats, tOwner, PL = { __mode = "k" }, {}, setmetatable({}, { __mode = "k" }), { GetPartResourceName = function() return "x" end }
 local bRemote, bStop, fnAfterCommit = false, false, nil
+HD.tBuild, HD.tRideStep, HD.tUndoAsk = { PLACE = true }, {}, {}
+K = { sState = "idle", tAhead = {} }
 local function L(s) MPZ.log(s) end
 local function uncovered(s) L("UNCOVERED " .. s) NUNC = (NUNC or 0) + 1 end
 local function clearUncovered() end
 local function afterPreview(cl, wt, pt, ...) return wt, pt, ... end
 ''' + grd + prv + blk + r'''
 rawset(undo, "CommitPreview", function(pt, ...)
-  local fn = nil
+  local fn, cl = nil, OPEN and OPEN.cl
+  if not bRemote and cl and OPEN ~= pt and tAlias[pt] and tAlias[pt].cl then cl = tAlias[pt].cl end
+  if not bRemote and cl then cl.nNeed, cl.nAt = NARRIVED, F HD.nHandAt = nil end
+  local wtLater = not bRemote and HD.commitLater(tAlias[pt]) or nil
 ''' + com + r'''
   return prevCommit(pt, ...)
 end)
@@ -94,10 +100,25 @@ WORST, NDONE, FAILS = 0, 0, 0
 function lost() PLAYER = false local wt, pt = MPZ.tUndoNil.PreviewChangeList({}) return pt ~= nil end   -- (a preview nobody holds, whatever left it there)
 function stuck() PLAYER = false local wt, pt = MPZ.tUndoNil.PreviewChangeList({}) if pt then pt.at = 1e9 wt.at = 1e9 end return pt ~= nil end   -- (one the game never finishes)
 local co, nStart
+-- as the task that receives: what arrives is applied at once, or waits for the piece in hand (NEVERY: how often something arrives; nil: a flood)
 function frame(bFlood)
   F = F + 1 MPZ.nTicks = F
   player()
   HD.ticketWatch()
+  local bMore = bFlood
+  if NEVERY then
+    if bFlood and rnd(1, NEVERY) == 1 then NARRIVED = NARRIVED + 1 IN[#IN + 1] = { s = "PLACE|" .. NARRIVED, f = F } end
+    bMore = false
+    if not co then
+      local b = HD.keeps(K, 0)
+      if b then while #IN > 0 do local e = table.remove(IN, 1) if not HD.waits(K, e.s, 1) then STOPS[#STOPS + 1] = "not kept" end K.tAhead[#K.tAhead].f = e.f end
+      else local e = table.remove(K.tAhead, 1) or table.remove(IN, 1) if e then bMore = true OLDEST = math.max(OLDEST, F - e.f) elseif not bSusp then HD.bDrain = nil end end
+    end
+  end
+  return frame1(bMore)
+end
+IN = {}
+function frame1(bFlood)
   if MPZ.tOpen and MPZ.tOpen.fnEnd then MPZ.tOpen.fnEnd() end
   if not co and bFlood then
     nStart = F
@@ -110,6 +131,7 @@ function frame(bFlood)
         while not undo.IsOperationComplete(wt) do coroutine.yield() end
         wt = prevCommit(pt)
         while not undo.IsOperationComplete(wt) do coroutine.yield() end
+        NAPPLIED = NAPPLIED + 1
       end)
       HD.giveBack(not ok)
       if not ok then error(e, 0) end
@@ -117,18 +139,20 @@ function frame(bFlood)
   end
   if not co and not bFlood and bSusp then co = coroutine.create(release) nStart = F end
   if co then
-    bRemote = true
+    bRemote, bTaking = true, true
     local ok, e = coroutine.resume(co)
-    bRemote = false
+    bRemote, bTaking = false, false
     if not ok then FAILS = FAILS + 1 L("ACTION FAILED " .. tostring(e)) end
     if coroutine.status(co) == "dead" then co = nil NDONE = NDONE + 1 WORST = math.max(WORST, F - nStart) end
   end
 end
 '''
-def run(seed, slow, frames=6000):
+def run(seed, slow, frames=6000, every=None, wait=True):
     L = LUA(unpack_returned_tuples=True)
     L.eval('function(s, a, b) return assert(load(s, "tool_test"))(a, b) end')(FAKE, seed, slow)
     g = L.globals()
+    g.NEVERY = every
+    if not wait: g.MPZ.bNoHandWait = True
     for i in range(frames): g.frame(i % 1500 < 1100)
     return g
 if __name__ == '__main__':
@@ -139,10 +163,22 @@ if __name__ == '__main__':
         good = not stops and not g.FAILS and g.WORST < 400 and g.NDONE > 20 and not g.NUNC
         ok += good
         if not good: print('FAIL seed %d (up to %d frames for a preview): %d actions, the longest %d frames, %d failed, %s not placed, stops %s' % (seed, slow, g.NDONE, g.WORST, g.FAILS, g.NUNC, stops[:2]))
+    # the piece in hand: what the others build waits a little
+    T = {}
+    for seed in range(first, first + n):
+        for wait in (True, False):
+            g = run(seed, (3, 6, 12)[seed % 3], 6000, 40, wait); stops = list(g.STOPS.values())
+            t = T.setdefault(wait, [0, 0, 0, 0, 0]); t[0] += g.NFLASH; t[1] = max(t[1], g.OLDEST); t[2] += g.EARLY; t[3] += bool(stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED); t[4] += g.NTOLD
+            if stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED: print('FAIL seed', seed, wait, stops[:2], g.FAILS, g.NUNC, g.NAPPLIED, g.NARRIVED)
+    print('taken away, longest wait in frames, out of order, bad runs, placed:', T)
     g = run(1, 12, 0)
     def check(name, b, info=''):
         global ok, n
         n += 1; ok += bool(b); print(('PASS ' if b else 'FAIL ') + name + ('' if b else '   ' + str(info)))
+    check('with a piece in hand, others building: nothing stops, nothing is lost or left waiting', T[True][3] == 0 and T[False][3] == 0, T)
+    check('... it is taken away far less often', T[True][0] * 2 < T[False][0], T)
+    check('... nothing waits much longer than six seconds', T[True][1] < 30 * 6 + 200, T)
+    check('... and what is put down comes after what had arrived before', T[True][2] == 0, T)
     g.lost()
     for _ in range(400): g.frame(True)
     check('a preview nobody holds is taken away, and the actions go on', g.NDONE > 10 and not g.FAILS and g.WORST < 100, (g.NDONE, g.WORST, g.FAILS))

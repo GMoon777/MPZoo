@@ -142,7 +142,7 @@ local function ask(sWhy)
   L("the zoos differ (" .. sWhy .. ")")
   -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
   local K = MPZ.Link
-  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not K.tGive then K.Auto(sWhy) end
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not M.Giving() then K.Auto(sWhy) end
 end
 -- New animals of the host's are no reason to stop a player's game for forty seconds, and one load in four of a guest ended on the desktop
 -- (26/12/2026): the player is told, and loads when it suits them. Everything else goes on being shared meanwhile.
@@ -210,7 +210,7 @@ MPZ.Coop.H.DRIFT = function(a)
         M.nAsked = M.nAsked + 1
         L("the exhibits differ (" .. M.sLast .. "), asking the host for its zoo")
         local K = MPZ.Link
-        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not K.tGive then K.Resync() end
+        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not M.Giving() then K.Resync() end
       end
     elseif M.bAuto then ask(M.sLast) end
   end
@@ -250,7 +250,9 @@ MPZ.Coop.H.DRIFTQ = function()
   return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",") .. (bWay and "|w" or "")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
-local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or K.tGive) and true or false end
+-- (some the host's game would not make three times running are told again now and then, bSlow: everything else goes on meanwhile)
+M.Giving = function() local G = MPZ.Link and MPZ.Link.tGive return G ~= nil and not G.bSlow end
+local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or M.Giving()) and true or false end
 M.Sharing = sharing
 -- ---- the host's new animals, without a load
 --   TWINQ|guid,guid...  ->  TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...   (those in no crate, in a habitat)
@@ -385,7 +387,12 @@ MPZ.Coop.H.NEWA = function(a)
     local ok, err = pcall(function()
       local m, c, cc = W.money, tonumber(sCash) or 0, tonumber(sCc) or 0
       if c ~= 0 then m:SetCash(m:GetCash() + c) end
-      if cc ~= 0 then m:SetConservationCredits(m:GetConservationCredits() + cc) end
+      if cc ~= 0 then 
+        -- (two guests who spend the same credits at the same moment: never below nothing)
+        local nLeft = m:GetConservationCredits() + cc
+        if nLeft < 0 then L("more credits were spent at once than there were: " .. tostring(nLeft)) nLeft = 0 end
+        m:SetConservationCredits(nLeft)
+      end
     end)
     L("a guest's shopping in the hub: " .. sCash .. " cash, " .. sCc .. " credits -> " .. tostring(ok) .. " " .. tostring(err or ""))
   end
@@ -414,7 +421,20 @@ MPZ.Coop.H.NEWB = function(a)
       end
     elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 bBad = true end
   end
-  G.tNext = bBad and api.time.GetTotalTimeUnscaled() + 10 or 0   -- (what it lacked may be on its way: its exhibit, a resting point)
+  local n, nHard = 0, 0
+  for g in pairs(G.want) do n = n + 1 if (G.bad[g] or 0) >= 3 then nHard = nHard + 1 end end
+  G.bSlow = nHard > 0 and nHard == n and #G.bills == 0 or nil
+  G.tNext = bBad and api.time.GetTotalTimeUnscaled() + (G.bSlow and 30 or 10) or 0   -- (what it lacked may be on its way: its habitat, its exhibit, a resting point)
+  -- The host's game does not make them. This player's whole zoo went to everybody then, one zoo after another; it was refused as soon as an animal of
+  -- somebody else had been made here, and the new ones were lost with it. They are told again every half minute instead, from where they stand by
+  -- then, and stay known after a load.
+  if G.bSlow and G.nSaid ~= nHard and MPZ.Lobby and MPZ.Lobby.Announce then
+    G.nSaid = nHard
+    if K.GiveDone then K.GiveDone() end   -- (a load takes nothing from this player: what the host is told is kept)
+    L("the host's game did not make " .. nHard .. " of the new animals: told again every 30 s")
+    pcall(MPZ.Lobby.Announce, nHard .. " de vos nouveaux animaux n'ont pas encore pu être placés chez l'hôte. Le jeu continue d'essayer ; les mettre dans un autre habitat peut aider.",
+      nHard .. " of your new animals could not be placed in the host's zoo yet. The mod keeps trying; moving them to another habitat can help.", true)
+  end
   M.tMine = nil
   return "OK|NEWB"
 end
@@ -431,7 +451,7 @@ M.Give = function(tNew, tPlaced, nCash, nCc)
   end
   for g in pairs(mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
   local n = 0
-  for g in pairs(tWant) do G.want[g] = true n = n + 1 end
+  for g in pairs(tWant) do G.want[g] = true n = n + 1 if (G.bad[g] or 0) < 3 then G.bSlow = nil end end
   if (nCash or 0) ~= 0 or (nCc or 0) ~= 0 then
     G.bills[#G.bills + 1] = { id = string.format("%.0f%s", api.time.GetTotalTimeUnscaled() * 1000, (next(tWant) or "x"):sub(1, 8)), c = nCash or 0, cc = nCc or 0 }
   end
@@ -446,29 +466,24 @@ M.GiveTick = function()
   if not G or not MPZ.sCoopPeer then return end
   local t = api.time.GetTotalTimeUnscaled()
   if t < (G.tNext or 0) then return end
-  local mine, r, nLeft, bHard = guids(), {}, 0, false
+  local mine, r, t0 = guids(), {}, {}
   local ex = MPZ.Exhibit and MPZ.Exhibit.List() or {}
   for g in pairs(G.want) do
-    if not G.rec[g] and mine[g] then G.rec[g] = describe(mine[g], g) elseif not G.rec[g] and ex[g] then G.rec[g] = MPZ.Exhibit.Describe(g) end
+    -- (one that was refused: as it is now, it may have been moved)
+    local bNew = not G.rec[g] or (G.bad[g] or 0) > 0
+    if bNew and mine[g] then G.rec[g] = describe(mine[g], g) or G.rec[g] elseif bNew and ex[g] then G.rec[g] = MPZ.Exhibit.Describe(g) or G.rec[g] end
     if not mine[g] and not ex[g] and not G.rec[g] then G.want[g] = nil   -- (sold, or gone with a load before it could be described)
-    else
-      nLeft = nLeft + 1
-      if (G.bad[g] or 0) >= 3 then bHard = true
-      elseif G.rec[g] and #r < 5 then r[#r + 1] = G.rec[g] end
-    end
+    elseif G.rec[g] then t0[#t0 + 1] = g end
   end
+  table.sort(t0, function(a, b) local x, y = G.bad[a] or 0, G.bad[b] or 0 if x ~= y then return x < y end return a < b end)   -- (the ones never refused first)
+  for i = 1, math.min(5, #t0) do r[i] = G.rec[t0[i]] end
   local b = G.bills[1]
   if #r > 0 or b then
     MPZ.Coop.N.send("NEWA|" .. (b and string.format("%s~%.0f~%.0f", b.id, b.c, b.cc) or "") .. "|" .. table.concat(r, ";"))
     G.tNext = t + 60   -- (told again if no answer comes)
-  elseif nLeft == 0 then
+  elseif next(G.want) == nil then
     K.tGive = nil
     if K.GiveDone then K.GiveDone() end
-  elseif bHard then
-    -- the host's game can't make these: the whole zoo, as before
-    L("the host's game did not make " .. nLeft .. " of the new animals: the whole zoo is shared")
-    K.tGive = nil
-    K.bHandoffPending = true
   else G.tNext = t + 5 end   -- (none can be described yet)
 end
 MPZ.Coop.H.DRIFTA = function(a)
@@ -483,7 +498,11 @@ MPZ.Coop.H.DRIFTA = function(a)
   -- An animal this player brought from the hub is never taken away for being unknown to the host: it did not get there with the zoo, which
   -- is shared again: at once, then a minute, three and ten minutes after the last time.
   local K, nMine = MPZ.Link, 0
-  for i = #tExtra, 1, -1 do if K and K.tNew and K.tNew[tExtra[i][1]] then nMine = nMine + 1 table.remove(tExtra, i) end end
+  for i = #tExtra, 1, -1 do 
+    local g = tExtra[i][1]
+    if K and K.tGive and K.tGive.want[g] then table.remove(tExtra, i)   -- (told again and again already)
+    elseif K and K.tNew and K.tNew[g] then nMine = nMine + 1 table.remove(tExtra, i) end
+  end
   if nMissing == 0 then M.tWaySince = nil end
   if nMine > 0 then
     L(nMine .. " animal(s) brought from the hub never reached the host")

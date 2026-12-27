@@ -22,7 +22,7 @@
   and what a player holds in hand is no longer compared as if it were laid. These were behind most loads of a first evening with three players.
 - **A load that never ends**: tools stay closed until the zoo is loaded, and a tool that waits for a preview nobody answers for is let go after 40 s.
 - **Nobody is paused while another player loads the zoo**, also with two players. What a guest did just before its load is kept.
-- **Animals from the hub are no longer lost**: a zoo is shared once every animal is out of its crate, one player at a time sends animals, a guest's zoo never
+- **Animals from the hub are no longer lost**: a zoo is shared once every animal is out of its crate, a guest's zoo never
   replaces the host's if it lacks one of its animals, and the host's zoo is copied to the disk first (`before_1` to `before_3.bin`).
 - **Back from the hub**: the session waits for the player to be in the zoo again. It used to start on the empty world behind the hub, and the game stopped.
 - **Who joins gets the zoo at once**, even while somebody's animals are on their way.
@@ -36,6 +36,11 @@
   clicks Resynchronise when it suits them.
 - **New animals appear in every game without a load**, whoever brings them, with their species, sex, name, colours, genes and age. The game cannot set the last two, so
   a small library, `mpzgene.dll`, writes them into the copy. **Exhibit animals** too; there the age, colours and genes come right with the next load.
+- **Everybody can buy and send animals at the same moment**: the host's game makes each new one itself, and each purchase is paid once. One it can't make yet is
+  kept and tried again every half minute. A change that still needs a whole zoo waits until nobody is in the hub or bringing animals.
+- **Credits**: animals a guest buys and leaves in storage are paid for by the shared zoo too, and the host's "unlimited credits" setting reaches the guests.
+- **The piece in hand flashes far less while others build**: what they build waits until it is put down or let go, six seconds at most, and is done in one go. The
+  order of the changes stays the same in every game. `MPZ.bNoHandWait = true` switches it off.
 - **An invisible group that holds a building together** was counted as an object: the zoos never matched and guests loaded again and again.
 - **The staff** is compared by name and put right, never a reason for a load. A new employee is told once it has a place.
 - **A load waits for the tool in hand** and says so, instead of never ending.

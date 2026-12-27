@@ -80,20 +80,22 @@ L.execute('NOGO = true HZ.panda = 1 for _ = 1, 12 do round() end'); check('one t
 # a guest's new animals are made at the host, one by one, and what they cost is paid there (HZ and GZ as above)
 L.execute('''NOGO, MPZ.bNoGuestLook, MPZ.tTwin, SAID, MADE, NEXT, LATE, ASKED = false, nil, {}, {}, {}, 10, false, 0
   HZ, GZ = { a = 1 }, { a = 1, fox = 1, owl = 1 } Z = GZ
-  CASH = 1000 W0.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, GetConservationCredits = function() return 5 end, SetConservationCredits = function(_, v) CC = v end }
+  CASH, CC = 1000, 5 W0.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, GetConservationCredits = function() return CC end, SetConservationCredits = function(_, v) CC = v end }
  
   MPZ.SetSync = { Key = function(h) return "key" .. h end, Find = function(k) return k == "key7" and 8 or nil end }
   local K = MPZ.Link K.tNew, K.tBefore, K.DONE = { fox = true }, { a = true }, 0 K.GiveDone = function() K.DONE = K.DONE + 1 end
   function turn() NOW = NOW + 61 QUEUE = {} MPZ.Drift.GiveTick() while #QUEUE > 0 do local r = call(HZ, table.remove(QUEUE, 1)) if LATE then return end if r:find("^NEWB|") then call(GZ, r) end end end''')
 check('a guest\'s new animals: told one by one, not with the whole zoo', L.eval('MPZ.Drift.Give(MPZ.Link.tNew, { a = true, fox = true, owl = true }, -400, -7)') is True)
 L.execute('LATE = true turn() LATE = false turn()'); check('... the host makes one like each, once, though its answer was lost', L.eval('#MADE') == 2, L.eval('#MADE'))
-check('... what they cost is paid once, making them costs nothing', L.eval('CASH') == 600 and L.eval('CC') == -2, (L.eval('CASH'), L.eval('CC')))
+check('... what they cost is paid once, making them costs nothing', L.eval('CASH') == 600 and L.eval('CC') == 0, (L.eval('CASH'), L.eval('CC')))
 L.execute('turn()'); check('... the guest keeps its own, under the GUID of the host\'s', zoo() == 'a fox owl' and sorted((L.eval('MPZ.tTwin.fox'), L.eval('MPZ.tTwin.owl'))) == ['local11', 'local12'] and L.eval('MPZ.Link.tGive == nil and MPZ.Link.DONE') == 1, zoo())
 L.execute('for _ = 1, 4 do round() end'); check('... and nothing is made, taken away or loaded after', zoo() == 'a fox owl' and L.eval('#MADE') == 2 and L.eval('ASKED') == 0 and L.eval('#SAID') == 0, zoo())
 L.execute('''GZ.elk = 1 Z = GZ MPZ.Link.tBefore = nil MPZ.Link.tNew = { elk = true } MPZ.Drift.Give(MPZ.Link.tNew, {}) LATE = true turn() LATE = false
   GZ = { a = 1, local11 = 1, local12 = 1, local13 = 1 } Z = GZ MPZ.tTwin = {} turn() turn()''')
 check('a load before the answer: the animal comes with the host\'s zoo, once', L.eval('#MADE') == 3 and L.eval('next(MPZ.tTwin)') is None and L.eval('MPZ.Link.tGive') is None, L.eval('#MADE'))
-L.execute('GZ.yak = 1 Z = GZ NOGO = true MPZ.Link.tNew = { yak = true } MPZ.Drift.Give(MPZ.Link.tNew, {}) for _ = 1, 4 do turn() end')
-check('one the host\'s game can\'t make: the whole zoo is shared, as before', L.eval('MPZ.Link.bHandoffPending') is True and L.eval('MPZ.Link.tGive') is None)
+L.execute('GZ.yak = 1 Z = GZ NOGO, SAID = true, {} MPZ.Lobby = { Announce = function(_, s) SAID[#SAID + 1] = s end } MPZ.Link.tNew = { yak = true } MPZ.Drift.Give(MPZ.Link.tNew, {}) for _ = 1, 8 do turn() end')
+check('one the host\'s game can\'t make: told again, said once, the whole zoo is not shared', not L.eval('MPZ.Link.bHandoffPending') and L.eval('MPZ.Link.tGive ~= nil') and L.eval('#SAID') == 1, L.eval('#SAID'))
+L.execute('MADE = {} HZ.newt = 1 NOGO = false LATE = false round()'); check('... the host\'s own new animals are made here meanwhile, and it stays', L.eval('#MADE') == 1 and 'yak' in zoo(), (L.eval('#MADE'), zoo()))
+L.execute('turn() turn()'); check('... and made as soon as the host\'s game can', L.eval('#MADE') == 2 and L.eval('MPZ.Link.tGive') is None, L.eval('#MADE'))
 L.execute('MPZ.Link.bHandoffPending = false MPZ.Link.tNew = {}'); check('an exhibit animal goes with the whole zoo', L.eval('MPZ.Drift.Give({ ["4711"] = true }, { ["4711"] = true })') is False)
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

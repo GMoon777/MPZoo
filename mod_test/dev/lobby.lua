@@ -345,8 +345,8 @@ B.OnFrame = function(a, k)
 end
 -- the guest opened the hub: what it does there stays on its side, the host's zoo comes back when it returns
 B.GuestInHub = function()
-  B.Chat("sys", "MPZoo", T("Vous êtes dans le hub : la partie continue pour les autres. Les animaux que vous envoyez au zoo (marché, stockage) seront partagés à votre retour : votre zoo deviendra le zoo commun, et les autres le chargeront une fois.",
-    "You are in the hub: the game goes on for the others. The animals you send to the zoo (market, storage) will be shared when you come back: your zoo becomes the shared one, and the others load it once."))
+  B.Chat("sys", "MPZoo", T("Vous êtes dans le hub : la partie continue pour les autres. Les animaux que vous envoyez au zoo (marché, stockage) apparaîtront chez les autres joueurs une fois dans leur enclos. Tout le monde peut acheter et envoyer en même temps.",
+    "You are in the hub: the game goes on for the others. The animals you send to the zoo (market, storage) appear for the other players once they are in their habitat. Everybody can buy and send at the same time."))
 end
 -- a message of the game for everyone (the host passes it to its guests); bLocal: this game only
 B.Announce = function(sFr, sEn, bLocal)

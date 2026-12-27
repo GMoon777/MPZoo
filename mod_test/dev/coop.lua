@@ -1780,6 +1780,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
     return nil, nil
   end
   HD.clLast = cl
+  if cl ~= nil then HD.nHandAt = MPZ.nTicks end
   local wt, pt = prevPreview(cl, ...)
   if cl ~= nil then HD.denied(pt ~= nil) end
   if pt ~= nil then
@@ -2046,8 +2047,61 @@ HD.giveBack = function(bFailed)
   end
   HD.ptRemote = nil
   if not bSusp then return end
-  if MPZ.bNoLazy or tLoc and tLoc.bCommit or MPZ.nTicks - (HD.tSusp or 0) >= 60 then release() return end
+  -- (it comes after the changes that waited for the piece in hand, for three seconds at most: others may keep building)
+  local bMine = tLoc and tLoc.bCommit
+  if MPZ.bNoLazy or bMine and not HD.bDrain or MPZ.nTicks - (HD.tSusp or 0) >= (bMine and 180 or 60) then release() return end
   tStats.nLazy = (tStats.nLazy or 0) + 1
+end
+-- The piece in hand: the game shows one preview at a time, so each action of another player takes it away for a tenth of a second, and with two
+-- people building it flashed at every piece the other one put down (26/12/2026, the host too). What the others build waits therefore while this
+-- player holds a piece still: until it is put down or let go, HD.nHandWait seconds at most, and what waited is then done in one go. To this game it is
+-- as if those messages had come a little later. The order of the changes stays the same for everybody: what is put down while some wait is done after
+-- them (see CommitPreview), as if it had been put down during them; so is a step taken back. Whatever does not touch the zoo (animals on the
+-- move, clock, chat) goes on meanwhile. MPZ.bNoHandWait = true: each action at once, as before.
+HD.nHandWait = 6
+HD.tHandPass = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, NARR = true, SPEED = true }
+HD.tHandNow = { KA = true, LOBBY = true, CHAT = true, REPORT = true }
+HD.needsHand = function(c) return HD.tBuild[c] or HD.tRideStep[c] or c == "UNDO" or c == "REDO" or c == "CKPT" or c == "LPRINT" end
+HD.inHand = function()   -- a tool shows a piece, or asked for it a moment ago (it asks again each time the piece moves)
+  if tLoc and (tLoc.bCommit or tLoc.bLost or tLoc.bDropped) then return false end
+  return tLoc ~= nil and tLoc.cl ~= nil and tLoc.ptReal ~= nil or MPZ.nTicks - (HD.nHandAt or -99) <= 10
+end
+-- may what the others build wait? K: link.lua's state; nInject: what this game has still to do itself
+HD.keeps = function(K, nInject)
+  local n = #(K.tAhead or {})
+  local t = api.time.GetTotalTimeUnscaled()
+  local b = not (MPZ.bNoHandWait or bSusp or HD.bDrain or HD.bPace or HD.bNewZoo or HD.tBat or MPZ.bFrozen) and nInject == 0 and HD.tUndoAsk[1] == nil
+    and K.sState == "idle" and not (K.bHold or K.bQuiet or K.bWantSync or K.tWait or K.bHandoffPending or K.sHandoff or K.bInHub) and next(K.tNeed or {}) == nil
+    and (n == 0 or HD.tWaitAt ~= nil) and n < 40 and not (HD.tWaitAt and t - HD.tWaitAt >= HD.nHandWait) and HD.inHand()
+  if not b and HD.tWaitAt then
+    HD.tWaitAt = nil
+    HD.bDrain = n > 0
+    if n > 0 then tStats.nDrain = (tStats.nDrain or 0) + 1 L(n .. " message(s) waited for the piece in hand: done now") end
+  end
+  return b
+end
+-- a message read while a piece is in hand -> true: it waits
+HD.waits = function(K, s, k)
+  local c = s:match("^[^|]*")
+  if HD.tHandPass[c] or HD.tHandNow[c] or (c == "OK" or c == "REFUSED") and HD.tHandPass[s:match("^%u+|([^|]*)") or ""] then return false end
+  if not HD.tWaitAt then
+    if not HD.needsHand(c) then return false end
+    HD.tWaitAt = api.time.GetTotalTimeUnscaled()
+  end
+  K.tAhead = K.tAhead or {}
+  K.tAhead[#K.tAhead + 1] = { s = s, k = k }
+  -- (the zoo itself is about to change hands, or that player leaves: in order, and now)
+  if c == "RESYNC" or c == "FILE" or c == "BYE" or c == "HANDOFF" or c == "HELLO" then HD.tWaitAt = HD.tWaitAt - HD.nHandWait end
+  return true
+end
+-- This player puts the piece down while changes of the others wait -> what its tool waits for; the piece is made after them, by release()
+HD.commitLater = function(sl)
+  if not (HD.tWaitAt or HD.bDrain) or not sl or not sl.ptReal or sl.bRedo or not sl.cl or sl.bOld or tLoc ~= sl then return nil end
+  sl.bCommit, sl.bGiven = true, true
+  HD.tSusp = MPZ.nTicks
+  bSusp = true   -- (the tool gets no other preview until then)
+  tStats.nAfter = (tStats.nAfter or 0) + 1
+  return { fnDone = function() return bStop or tLoc ~= sl end }
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 HD.uncovered = function(sWhy, k) return uncovered(sWhy, k) end
@@ -2210,6 +2264,7 @@ do
   local hb = api.world.GetWorldAPIs().habitatboundary
 end
 rawset(undo, "CommitPreview", function(pt, ...)
+  local wtLater
   if not bRemote then
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
@@ -2552,9 +2607,11 @@ rawset(undo, "CommitPreview", function(pt, ...)
     end)
     if not ok then L("commit error " .. tostring(err)) end
     MPZ.bInCommit = false
+    HD.nHandAt = nil
+    wtLater = not tPost[pt] and not fnAfterCommit and HD.commitLater(tAlias[pt]) or nil
     if not tPost[pt] and (HD.sStep or fnAfterCommit) then
       local sl = tAlias[pt]
-      if sl and not sl.ptReal then sl.sStep, sl.tSent = HD.sStep, HD.tSentNow   -- (made later, after the other player's action: see release)
+      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent = HD.sStep, HD.tSentNow   -- (made later, after the other player's action: see release)
       else HD.step(HD.sStep or "?") end
     end
     local rec = tOwner[pt]
@@ -2573,6 +2630,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
   local fn = fnAfterCommit
   fnAfterCommit = nil
   local sl = not bRemote and tAlias[pt]
+  if wtLater then tAlias[pt] = nil return wtLater end
   if sl then
     tAlias[pt] = nil
     if sl.ptReal and not sl.bRedo then pt = sl.ptReal sl.ptReal = nil if tLoc == sl then tLoc = nil end
@@ -2649,7 +2707,7 @@ local function undoRedo(sWhat, prev)
   return function(...)
     if bRemote then return prev(...) end
     -- (bBusy: an action of another player is under way, even while it waits for an object before it takes the undo system)
-    if not (bSusp or MPZ.Coop.bBusy or HD.tBat) then return go(...) end
+    if not (bSusp or MPZ.Coop.bBusy or HD.tBat or HD.tWaitAt or HD.bDrain) then return go(...) end
     local x = { nAsk = MPZ.nTicks }
     x.go = function() x.bGone = true x.wt = go() end
     HD.tUndoAsk[#HD.tUndoAsk + 1] = x
@@ -4947,22 +5005,25 @@ HD.atTools(function()
     -- per frame, a slow PC (15 frames a second), or a host with many guests, fell further and further behind the others
     for _ = 1, HD.bSettling and 0 or 60 do
       if HD.bPace and not co and MPZ.nTicks - HD.nPaceAt < 8 then break end
-      local bGot = co ~= nil
+      local bGot, bKeep, bPut = co ~= nil, false, false
       local bHoldNow = bLink and (MPZ.Link.bHold or MPZ.Link.bQuiet)   -- (bQuiet: the zoo is about to be saved)
       if not co and (HD.tBat or not bHoldNow) then
         local s, k = nil, 1
+        bKeep = bLink and not bHoldNow and not sHeld and HD.keeps(MPZ.Link, #tInject)
         if bHoldNow then   -- (edits still wait: made first, nothing more is read)
         elseif sHeld then s, k = sHeld, kHeld sHeld = nil
+        elseif bKeep then   -- (a piece is in hand: only what is still to read is looked at)
         else s = table.remove(tInject, 1) end
         if type(s) == "table" then k, s = s.k or 1, s.s end   -- kept while this player was in the hub, with its sender
         if not s and not bHoldNow then
-          local e, n = bLink and MPZ.Link.tAhead and table.remove(MPZ.Link.tAhead, 1), nil
+          local e, n = bLink and not bKeep and MPZ.Link.tAhead and table.remove(MPZ.Link.tAhead, 1), nil
           if e then s, k, n = e.s, e.k, #e.s
             if s:sub(1, 13) == "RESYNC|BEGIN|" then HD.tBat = nil end   -- (edits that waited: they are in the zoo that comes)
           else
             n = N.poll()
             if bLink then MPZ.Link.Seen(n) end
             if n >= 0 then s = readFrame(n) k = N.from() end
+            if bKeep and s and HD.waits(MPZ.Link, s, k) then s, bPut = nil, true end
           end
           if s and s:sub(1, 5) == "ANIM|" and not tLinkCmd.ANIM then sAnim, kAnim = s, k s = false   -- applied once nothing else waits
           elseif s and s:sub(1, 4) == "SIM|" and not bFresh and not MPZ.bSimInOrder and MPZ.SimSync then   -- (bSimInOrder: tests only, as before)
@@ -4970,7 +5031,7 @@ HD.atTools(function()
           elseif not s and sAnim then s, k = sAnim, kAnim sAnim = nil end
           if n < 0 then bFresh = true end
         end
-        bGot = s ~= nil
+        bGot = s ~= nil or bPut
         -- (a stroke that goes on: its first edit is made at once, the next ones gather for eight frames. Each made by itself, thirteen changes of the
         -- ground a second, for half a minute, came before a host's graphics driver failed, 26/12/2026)
         local bGather = HD.tBat and s == nil and not bHoldNow and MPZ.nTicks - (HD.nTerAt or -99) < 8 and #HD.tBat.tA < HD.nBatMax
@@ -5169,8 +5230,8 @@ HD.atTools(function()
         co = coroutine.create(release)
         break
       end
-      if not co and not bGot and not bHoldNow then HD.bPace = nil end
-      if not co and not bGot and not bHoldNow and not HD.tBat and not sHeld then HD.undoNow() end   -- (nothing waits any more)
+      if not co and not bGot and not bHoldNow then HD.bPace, HD.bDrain = nil, nil end
+      if not co and not bGot and not bHoldNow and not HD.tBat and not sHeld and not HD.tWaitAt then HD.undoNow() end   -- (nothing waits any more)
       if co or not bGot or bStop or MPZ.bCoopStop or MPZ.nPumpGen ~= nPumpGen then break end
     end
     if coroutine.yield() then break end
