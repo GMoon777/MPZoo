@@ -1439,7 +1439,7 @@ end
 -- centimetre: a burrow entrance that stood in its player's game was "obstructed" in the host's, twelve times out of twelve (26/12/2026). What
 -- stands in the game it comes from may stand here: once refused, it is tried with these checks off, and the player's own options come back.
 MPZ.tFreed = MPZ.tFreed or {}
-HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction" }
+HD.tChecks = { "SceneryObstruction", "TerrainObstruction", "CoasterObstruction", "AnimalNavigationTerrainObstruction", "RideObstruction" }
 HD.checks = function() local r = {} for i, s in ipairs(HD.tChecks) do local ok, b = pcall(function() return api.gamevolatileconfig["GetDisable" .. s]() end) r[i] = not ok and "?" or b and "off" or "on" end return table.concat(r, "/") end
 HD.free = function()
   local b = false
@@ -1471,7 +1471,7 @@ HD.again = function(h, a, r)
   if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
   local sChecks = HD.checks()
   local bLent, bFree = HD.lend(), HD.free()
-  if not (bLent or bFree) then return r end
+  if not (bLent or bFree or a[1] == "PATH") then return r end   -- (a path is tried another way, see H.PATH)
   local ok, r2 = pcall(h, a)
   HD.payBack()
   L("refused (" .. tostring(r):sub(1, 60) .. "), tried again" .. (bLent and " with the money it takes" or "") .. (bFree and " without collisions (here: " .. sChecks .. ")" or "") .. " -> " .. tostring(r2):sub(1, 60))
@@ -3412,7 +3412,12 @@ local function decList(s) local r, n = {}, 0 for part in (s .. "~"):gmatch("(.-)
 -- A player looks before the click: between a preview and the commit, and between two changes, the game's tools always leave the engine some
 -- frames. Without them the engine's own jobs on the fences and the ground crashed now and then (seen in the real game, a panel of another player).
 HD.rest = function(n) for _ = 1, n or MPZ.nRest or 15 do coroutine.yield() end end
-local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twenty frames at least, a ride is in it)
+-- (fnTool: as the path tool of the game does it. It sets the path once more while it is shown, and tells the change in each frame what the exact answer
+-- is, not the quick one. Tried when the first way was refused.)
+-- A refusal is not waited for longer than nVolNo frames: 300, twice, held up a host for ten seconds at each of 22 glass tunnels, 68 of 82 seconds once
+-- (27/12/2026). What is allowed was allowed within twenty.
+HD.nVolNo = 40
+local function commitVol(clh, tCheckpoint, bShown, fnTool)   -- (bShown: shown for twenty frames at least, a ride is in it)
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
   wait(function() return not api.undo.IsBusy() end)
@@ -3422,11 +3427,15 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
   wait(function() return api.undo.IsOperationComplete(wt) end)
   HD.rest()
   local bApprox
+  local nNo = 0
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
-    bApprox = api.undo.CanCommitPreviewApprox(pt)
+    if fnTool then fnTool() end
+    bApprox = api.undo[fnTool and "CanCommitPreview" or "CanCommitPreviewApprox"](pt)
     if bApprox ~= nil then clh:SetCanCommitResultModifyVolumes(bApprox) end
     if bApprox and (not bShown or i >= 20) then break end
+    nNo = bApprox == false and nNo + 1 or 0
+    if nNo >= HD.nVolNo then break end
     coroutine.yield()
   end
   -- (no block of volume changes around this, as the game's path tool: a block opened while a preview is shown crashed the game about once in
@@ -3435,6 +3444,7 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
+    L("the game does not allow it" .. (fnTool and ", as its own tool does it either" or "") .. ": " .. HD.whyNot(pt))
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false, "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
@@ -3485,7 +3495,14 @@ H.PATH = function(a)
   volTerrain(mo, a[9])
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vEnd)
-  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
+  a.nTry = (a.nTry or 0) + 1
+  local fnTool = a.nTry > 1 and function()   -- (VolumeSplineMode:_UpdatePreview)
+    if a[6] ~= "nil" then local o = decList(a[6]) tVolPrev.SetSplineBuildingOptions(vol, mo, o[1], o[2], o[3], o[4], o[5], o[6]) end
+    mo:SetTransform(TransformQ.FromOrPos(Quaternion.Identity, vEnd), {})
+    volTerrain(mo, a[9])
+  end or nil
+  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd }, nil, fnTool)
+  if ok and fnTool then L("path: laid as the game's own tool does it, the first way was refused") end
   return (ok and "OK" or "REFUSED") .. "|PATH|" .. tostring(why)
 end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
@@ -3650,7 +3667,7 @@ end
 H.DELVOL = function(a)
   local v = pv(a[2])
   local nVol = HD.volAt(v)
-  if not nVol then return "REFUSED|DELVOL|no path under " .. a[2] end
+  if not nVol then L("no path under " .. a[2] .. ": gone already") return "OK|DELVOL|already gone" end   -- (refused, it was told again and again)
   local clh = volHier()
   clh:RemoveVolume(nVol, false)
   clh:EndVolumeModificationsBlock()
@@ -5121,6 +5138,43 @@ for _, sWhat in ipairs({ "UNDO", "REDO" }) do
     return "OK|" .. sWhat
   end
 end
+-- A path this guest laid and the host's game refuses, both ways: it is taken back here at once. It stayed, in this zoo only: the next ones were joined to
+-- it, their player deleted what nobody else had, and the paths jumped about at the next load (a glass tunnel, 22 times in an evening, 27/12/2026).
+HD.tNoPath = {}   -- { s = name of the step, sAll = the message, t }
+HD.pathNo = function(a, s)
+  if not MPZ.sCoopPeer or a[2] ~= "PATH" or not s or MPZ.bAutoLoad then return false end
+  HD.tTold["1" .. s] = nil
+  for _, x in ipairs(HD.tNoPath) do x.t = api.time.GetTotalTimeUnscaled() end   -- (they may be joined to this one)
+  HD.tNoPath[#HD.tNoPath + 1] = { s = HD.stepName(s), sAll = s, t = api.time.GetTotalTimeUnscaled() }
+  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNPATH"
+  if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse le chemin que vous venez de poser : il est retiré.", "The host's game does not accept the path you just laid: it is taken away.", true) end
+  return true
+end
+H.UNPATH = function()   -- (never sent)
+  if #HD.tNoPath == 0 then return "OK|UNPATH" end
+  acquire() wait(idle) wait(HD.cut)
+  local bAgain = true
+  while bAgain do   -- (one laid on after a refused one goes first, if it is refused too)
+    bAgain = false
+    for i = #HD.tNoPath, 1, -1 do
+      local n = HD.count(0, HD.tNoPath[i].s, false)
+      if n and HD.backBy(n, false) then
+        L("the host's game refuses this path: taken back here too, " .. HD.tNoPath[i].s)
+        table.remove(HD.tNoPath, i)
+        bAgain = true
+        break
+      end
+    end
+  end
+  return "OK|UNPATH"
+end
+HD.noPathTick = function()   -- (something else was built since: the host looks at the place and takes away what is too many)
+  local t = api.time.GetTotalTimeUnscaled()
+  for i = #HD.tNoPath, 1, -1 do
+    local x = HD.tNoPath[i]
+    if t - x.t > 12 then table.remove(HD.tNoPath, i) uncovered("a path the host's game refuses, with something else built after it", 1, false, x.sAll) end
+  end
+end
 -- UNDOOWN|UNDO or REDO: this player's own Ctrl+Z, when the last step here is not that player's, or is a stroke in several pieces. (never sent)
 H.UNDOOWN = function(a)
   if not table.remove(HD.tOwn) then return "OK|UNDOOWN" end
@@ -5369,7 +5423,7 @@ HD.atTools(function()
     end
     HD.ticketWatch()
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
-    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() end
+    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() if HD.noPathTick then HD.noPathTick() end end
     if co ~= coSeen then coSeen = co MPZ.Coop.tAct = co and api.time.GetTotalTimeUnscaled() or nil end   -- (since when: link.lua)
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
     HD.bSettling = not co and HD.settle()
@@ -5472,7 +5526,7 @@ HD.atTools(function()
             if a[1] == "REFUSED" and a[2] == "PARTS" and tostring(a[3]):sub(1, 6) == "a ride" then uncovered("a selection with a ride the other game could not move", k, true) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" then HD.failed(k, a, sWas, "a water pipe the other game could not join: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then L("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) if a[2] == "LPRINT" and MPZ.Heal then MPZ.Heal.Lakes(k, a) else HD.lakesAsk(k) end end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS" or (a[2] == "PATH" or a[2] == "DELVOL" or a[2] == "DELCHUNK" or a[2] == "OUTLINE") and a[1] == "REFUSED" and a[3] ~= "synchronising") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 HD.failed(k, a, sWas, "a path the other game did not change the same way: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS" or (a[2] == "PATH" or a[2] == "DELVOL" or a[2] == "DELCHUNK" or a[2] == "OUTLINE") and a[1] == "REFUSED" and a[3] ~= "synchronising") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 if not HD.pathNo(a, sWas) then HD.failed(k, a, sWas, "a path the other game did not change the same way: " .. s:sub(1, 80)) end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" then HD.failed(k, a, sWas, "a fence the other game could not build: " .. s:sub(1, 80)) end
             -- a move, or anything built, that failed there: nothing else compares where things stand, and it stayed different for ever
             if a[1] == "ERROR" and HD.tBuild[a[2]] and a[2] ~= "BARRIER" and a[2] ~= "TERRAIN" and a[2] ~= "STAMP" and a[2] ~= "BLUEPRINT" or a[1] == "REFUSED" and a[2] == "MOVE" and not a[4] then uncovered("a change the other game could not make: " .. s:sub(1, 80), k, false) end
