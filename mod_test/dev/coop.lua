@@ -5870,6 +5870,8 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   local tAtPos = HD.fencesAt(a[4] or "")
   for _, l in ipairs({ tAtPos.posts, tAtPos.panels }) do for _, x in ipairs(l) do tAll.add(x.o) if x.d.oAttachedProp then tAll.add(x.d.oAttachedProp) end end end
   local function postAt(v) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) then return x end end end
+  -- (two posts can stand in one place: it is as it should be when one of them is)
+  local function samePost(v, d) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) and HD.fenceSame(dec(HD.fenceData(x.o, x.d.nEntityID)), d) then return true end end end
   local tGone = {}
   local function panelAt(vA, vB) for _, x in ipairs(tAll) do local p, q = x.d.vBasePosStart, x.d.vBasePosEnd if p and not tGone[x.d.nEntityID] and (fenceAt(p, vA) and fenceAt(q, vB) or fenceAt(p, vB) and fenceAt(q, vA)) then return x end end end
   local tP, tQ, tG, tRemP, tRemQ, tRemG, tChP, tChQ, tSeen, tEnds, tKeep, tLoose = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
@@ -5903,7 +5905,7 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
       if not tSeen[v3(v)] and (b[i] or "") ~= "" then
         tSeen[v3(v)] = true
         if not p then tP[#tP + 1] = b[i]
-        elseif x and not HD.fenceSame(dec(HD.fenceData(p.o, p.d.nEntityID)), dec(b[i])) then tChP[#tChP + 1] = enc("P" .. v3(p.d.vPos)) .. "~" .. b[i] end
+        elseif x and not samePost(v, dec(b[i])) then tChP[#tChP + 1] = enc("P" .. v3(p.d.vPos)) .. "~" .. b[i] end
       end
     end
     if not x then
