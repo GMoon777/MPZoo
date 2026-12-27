@@ -26,11 +26,7 @@ told('nothing at the host', '', SQUARE)
 told('a post alone at the host', 'lone(0, 0)', '', '0,0,0'); told('a post alone here', '', 'lone(0, 0)', '0,0,0')
 told('a panel here that lost its post', SQUARE, SQUARE + ' unpost(4, 0)')
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE + ' put(20, 20, 24, 20, "Wood")'); g.take(h.truth('0,0,0;4,0,0')); check('a fence elsewhere is left alone', '20,0,20>24,0,20' in g.state(), g.state())
-# the comparison in the background: panels by their two ends
-H.execute('clear() ' + SQUARE); m = h.give('4,0,0>4,0,4;4,0,4>0,0,4', ''); check('the host writes two panels', m and m.count('\x1e') == 1, m)
-G.execute('clear() put(0, 0, 4, 0, "Wood") put(4, 4, 0, 4, "Wood")'); r = g.take(m); check('the one that is there is left alone, the other is built', r.startswith('OK|') and g.state().count('Q') == 3 and g.state().count('P') == 4 and not list(g.BAD.values()), (r, g.state()))
-G.execute('clear() ' + SQUARE + ' put(4, 4, 9, 4, "Wood")'); g.take('FENCEFIX||4,0,4>9,0,4'); check('a panel too many goes, with the post nobody else uses', g.state() == h.state(), g.state())
-r = g.take('FENCEFIX||0,0,4>0,0,0'); check('... never one with a gate', r == 'OK|FENCEFIX|0' and g.state() == h.state(), r)
+H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE)
 for bad in ('FENCEFIX|x\x1dy\x1dz|', 'FENCEFIX|x|a>b', 'FENCEFIX', 'FENCEFIX|||x,y', 'FENCEFIX|||1,2,3|tvPos=sx'):
     r = g.take(bad); check('damaged message: ' + repr(bad[:24]), g.state() == h.state(), r)
 print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

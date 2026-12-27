@@ -145,7 +145,6 @@ function high(x1, z1, n) for _, q in ipairs(panels()) do if q.d.vBasePosStart.x 
 function unpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil for _, q in ipairs(panels()) do if q.d.vBasePosStart.x == x and q.d.vBasePosStart.z == z then q.d.oStartControlPost = nil end if q.d.vBasePosEnd.x == x and q.d.vBasePosEnd.z == z then q.d.oEndControlPost = nil end end end
 function clear() ALL, SENT, LOG, BAD, ERR = {}, {}, {}, {}, {} MPZ.Coop.tFences = {} end
 function truth(sPos) SENT, WAS = {}, { {}, {}, {} } HD.fenceAsk(nil, sPos) recv(1, "OK|X") for _, x in ipairs(SENT) do if x[2]:sub(1, 8) == "FENCEFIX" then return x[2] end end end
-function give(sList, sGone) SENT = {} local t = {} for x in sList:gmatch("[^;]+") do t[#t + 1] = x end HD.fenceGive(1, t, sGone) return SENT[1] and SENT[1][2] end
 function take(s) SENT = {} recv(1, s) return SENT[1] and SENT[1][2] end
 function state() local r = {} for _, o in pairs(ALL) do local d = o.d
   if d.vBasePosStart then local a, b, x, y = v3(d.vBasePosStart), v3(d.vBasePosEnd), d.nWorldHeightStart, d.nWorldHeightEnd if a > b then a, b, x, y = b, a, y, x end r[#r + 1] = "Q" .. a .. ">" .. b .. " " .. d.sBoundaryType .. " " .. f9(x) .. " " .. f9(y) .. (d.oAttachedProp and " gate" or "")

@@ -5433,24 +5433,13 @@ H.FENCETRUTH = function(a)
   end
   return "OK|FENCETRUTH"
 end
--- FENCEFIX|panels|panels here only|places|posts alone      the host puts the fences of a guest right (driftsync.lua, HD.fenceAsk). A panel: its two
--- posts, itself and its gate as data() writes them, "\30" between two panels and "\29" inside one; the ones too many by their two ends,
--- "x,y,z>x,y,z;...". With places: whatever else stands there goes, the panels, gates and posts there are these.
+-- FENCEFIX|panels||places|posts alone      the host puts the fences of a guest right at these places (HD.fenceAsk). A panel: its two posts, itself
+-- and its gate as data() writes them, "\30" between two panels and "\29" inside one. Whatever else stands there goes, the panels, gates and
+-- posts there are these.
 HD.fenceText = function(o, d)
   local p, q, g = d.oStartControlPost, d.oEndControlPost, d.oAttachedProp
   return table.concat({ p and HD.fenceData(p, p:GetAllData().nEntityID) or "", q and HD.fenceData(q, q:GetAllData().nEntityID) or "",
     HD.fenceData(o, d.nEntityID), g and HD.fenceData(g, g:GetAllData().nEntityID) or "" }, "\29")
-end
-HD.fenceGive = function(k, tGive, sGone)
-  local t = {}
-  for _, sEnds in ipairs(tGive) do
-    local o
-    for _, x in ipairs(allFences()) do if x.d.vBasePosStart and v3(x.d.vBasePosStart) .. ">" .. v3(x.d.vBasePosEnd) == sEnds then o = x break end end
-    if o then t[#t + 1] = HD.fenceText(o.o, o.d) end
-  end
-  if #t == 0 and (sGone or "") == "" then return 0 end
-  HD.toPeer(k or nFrom, "FENCEFIX|" .. table.concat(t, "\30") .. "|" .. (sGone or ""))
-  return #t
 end
 -- is it the same panel, or post: how high, which kind, how curved, its colours (nothing of what differs from game to game: numbers, wear, habitats)
 HD.fenceSame = function(x, y)
@@ -5484,12 +5473,6 @@ H.FENCEFIX = function(a)
     if bGate then tRemG[#tRemG + 1] = enc("A" .. v3(x.d.oAttachedProp:GetAllData().vPos)) end
     tLoose[#tLoose + 1], tLoose[#tLoose + 2] = x.d.vBasePosStart, x.d.vBasePosEnd
     for _, p in pairs({ x.d.oStartControlPost, x.d.oEndControlPost }) do tAll.add(p) for _, q in ipairs(hb:GetPanelsConnectedToControlPost(p) or {}) do tAll.add(q) end end
-  end
-  -- (the ones too many first: a panel of another kind stands where the right one goes)
-  for sA, sB in (a[3] or ""):gmatch("([^>;]+)>([^>;]+)") do
-    local vA, vB = pv(sA), pv(sB)
-    local x = vA and vB and panelAt(vA, vB)
-    if x and not x.d.oAttachedProp then away(x) end
   end
   local tItems = {}
   for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
