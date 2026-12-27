@@ -31,7 +31,7 @@ local function started(rec, p, obj)   -- a part's edit object, for its place and
   local PS = MPZ.PartSet
   if PS then PS.Hook(obj) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
 end
-local function onCall(rec, name, a1, r1)
+local function onCall(rec, name, a1, r1, r2)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
   elseif name == "GetTerrainEditOperation" then if r1 ~= nil then tOpOf[r1] = rec end
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
@@ -54,11 +54,22 @@ local function onCall(rec, name, a1, r1)
     for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
   elseif name == "CloneExistingParts" then
     for _, c in pairs(type(r1) == "table" and r1 or {}) do
-      rec.tPending[c] = { sKind = "PLACE", bClone = true }   -- the game does not say which part it copies: read on the copy, at the commit
+      rec.tPending[c] = { sKind = "PLACE", bClone = true, tFrom = type(r2) == "table" and r2 or nil }   -- (r2: copy -> the part it is a copy of)
     end
   elseif name == "StartEditingParts_Scenery" then
     for i, c in pairs(type(a1) == "table" and a1 or {}) do
       local p, o = rec.tPending[c], type(r1) == "table" and r1[i] or nil
+      -- What a copy looks like is read on its original, as for a single part. It was read on the copy, when it was placed: a part that is not in the zoo
+      -- yet, and the game most likely stopped there when the host copied four (27/12/2026, a table looked up with the number -1).
+      if p and p.tFrom and o ~= nil then
+        local ok, id = pcall(function() return o:GetPlacementPartID() end)
+        local nFrom = ok and p.tFrom[id] or p.tFrom[c]
+        if type(nFrom) == "number" and nFrom ~= id then
+          local sName = PL:GetPartPresentedResourceName(nFrom)
+          if type(sName) == "string" then p.nFrom, p.sName = nFrom, sName end
+        end
+        p.tFrom = nil
+      end
       if p and o ~= nil then started(rec, p, o) end
     end
   elseif name == "StartEditingPart_Group" then rec.bGroup = true   -- the name or the list of a group: nothing anybody sees
@@ -134,9 +145,9 @@ C.remVol = function(self, id)
     else L("NOT SENT: removal of volume " .. tostring(id) .. ", no cursor hit known for it") end
   end
 end
-C.after = function(self, name, a1, r1)
+C.after = function(self, name, a1, r1, r2)
   local rec = tHier[self]
-  if rec then local ok, err = pcall(onCall, rec, name, a1, r1) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
+  if rec then local ok, err = pcall(onCall, rec, name, a1, r1, r2) if not ok then L("record error " .. name .. " " .. tostring(err)) end end
 end
 C.volMode = function(self, k, v) local rec = tHier[self] if rec and not bRemote then rec[k] = v end end
 C.bcl = function(self, b) local rec = tHier[self] if rec then rec.bcl = b end if C.roofs then C.roofs(b) end end
@@ -196,7 +207,7 @@ local function patch(h)
     local fn = rawget(mt, name)
     if type(fn) == "function" then
       local function after(self, a1, ...)
-        if C.after then C.after(self, name, a1, (...)) end
+        if C.after then C.after(self, name, a1, (...), (select(2, ...))) end
         return ...
       end
       rawset(mt, name, function(self, a1, ...) return after(self, a1, fn(self, a1, ...)) end)
@@ -1258,7 +1269,7 @@ HD.lastField = function(nT, id, tNew)
   local s = nT ~= nil and tostring(nT) or ""
   local ok, sG = pcall(function()
     local g = HD.SG:TryGetBuildingGroupForPart(id)
-    if not g then return "" end
+    if type(g) ~= "number" or g <= 0 or g >= 0xffffffff then return "" end   -- (no group; never ask the game about number -1)
     if not PL:HasCommittedData(g) then return "G" .. g .. "N" end
     local x = tNew.tMemo[g]
     if not x then   -- (read once for the whole message: a building can have hundreds of parts)
@@ -2672,10 +2683,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
       end
       for i = #rec.tObjs, 1, -1 do
         local p = rec.tObjs[i]
-        if p.bClone then
-          local id = p.obj:GetPlacementPartID()
-          p.sName = (PL:GetPartPresentedResourceName(id)) or nil
-          if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, id) end
+        if p.bClone and not p.nFrom then
+          L("a copy whose original is not known: sent without its colours")
+          p.sName = (PL:GetPartPresentedResourceName(p.obj:GetPlacementPartID())) or nil
         end
         if p.sKind == "PLACE" and type(p.sName) ~= "string" then
           tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a new part without a name") table.remove(rec.tObjs, i)
@@ -2715,6 +2725,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
       end
       if bMixed then   -- (sent above)
       elseif #rec.tObjs > 1 or sRideItem and #rec.tObjs > 0 then   -- together, so that one undo takes them all back there as here
+        L("describes " .. #rec.tObjs .. " parts, the first one " .. (rec.tObjs[1].bClone and "a copy" or rec.tObjs[1].sKind))   -- (before the game is asked about them)
         local t, tNew = {}, HD.newIds(rec)
         for _, p in ipairs(rec.tObjs) do
           local id = p.obj:GetPlacementPartID()

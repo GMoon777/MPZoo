@@ -11,6 +11,8 @@
 - **New animals are sent one by one**, as soon as each is in its habitat.
 - **A path the host's game refuses** is taken back at the guest who laid it, at once, and the chat says so. It stayed in that zoo only, and the next ones were joined to it.
   A refusal no longer holds the host up for ten seconds, and the game's reason is logged.
+- **Several objects copied at once**: what they look like is read on the originals. It was read on the copies before they were in the zoo, the most likely cause of a crash of
+  the host's game.
 - **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
   removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
   what was placed is taken away by itself; anything else stays, and the chat says so.
