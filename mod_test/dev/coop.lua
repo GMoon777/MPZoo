@@ -5407,8 +5407,9 @@ local function applyBarrier(a, bLocal)
         tHabNew[n] = bLeft and d.nLeftHabitatID or not bLeft and d.nRightHabitatID or nil
         -- (the one a new gate makes: it has a number there already, none here)
         if not tHabNew[n] then
-          if not a[6] or a[6] == "" then error("no habitat behind the panel " .. sKey) end
-          tHabNew[n] = HD.freeHabitat(n, tHabNew)
+          if a[6] and a[6] ~= "" then tHabNew[n] = HD.freeHabitat(n, tHabNew)
+          elseif a.bPlan then tHabGone[n] = true
+          else error("no habitat behind the panel " .. sKey) end
         end
         end
       else
@@ -5616,8 +5617,7 @@ local function applyBarrier(a, bLocal)
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
-    local okR, tR = pcall(api.undo.GetCommitFailReasons, pt)
-    local sR = okR and MPZ.dump(tR):sub(1, 600) or tostring(tR)
+    local sR = HD.whyNot and HD.whyNot(pt) or "?"
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return "REFUSED|BARRIER|" .. tostring(b) .. " " .. sR
@@ -5678,7 +5678,27 @@ HD.fenceTruth = function(sPos, tMore, tNot)
     for _, v in ipairs(tHeld) do if fenceAt(v, p.d.vPos) then b = true break end end
     if not b then tLone[#tLone + 1] = HD.fenceData(p.o, p.d.nEntityID) end
   end end
-  return "FENCEFIX|" .. table.concat(t, "\30") .. "||" .. sPos .. "|" .. table.concat(tLone, "~")
+  return "FENCEFIX|" .. table.concat(t, "\30") .. "||" .. sPos .. "|" .. table.concat(tLone, "~") .. "|" .. HD.habitatsIn(t, x.panels)
+end
+-- Which habitats do the numbers in these texts of panels and gates name? A number is not the same habitat in every game, and a gate made again for a
+-- habitat that is there got a new number: refused (an aquarium with its gate beside the post that was moved, 27/12/2026). As the 14th field of BARRIER:
+-- "number=side and a panel of it that is not in tTouched", or its place. Only the habitats that are there now.
+HD.habitatsIn = function(tText, tTouched)
+  local tNum, tR, tHab, tBad = {}, {}, HD.habitatNames(), {}
+  for _, s in ipairs(tText) do for _, sKey in ipairs({ "nHabitatID", "nLeftHabitatID", "nRightHabitatID" }) do for n in s:gmatch("%f[%a]" .. sKey .. "=[in](%d+)") do tNum[math.tointeger(tonumber(n)) or 0] = true end end end
+  local function key(d) local sA, sB = v3(d.vBasePosStart), v3(d.vBasePosEnd) return sA < sB and sA .. sB or sB .. sA end
+  for _, p in ipairs(tTouched) do tBad[key(p.d)] = true end
+  for n in pairs(tNum) do if n > 0 and tHab[n] then
+    local sName
+    local ok, t = pcall(hb.GetBoundaryObjectsForHabitat, hb, n)
+    for o in pairs(ok and type(t) == "table" and t.tPanels or {}) do
+      local d = o:GetAllData()
+      if not sName and (d.nLeftHabitatID == n) ~= (d.nRightHabitatID == n) and not tBad[key(d)] then sName = (d.nLeftHabitatID == n and "L" or "R") .. "Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd) end
+    end
+    tR[#tR + 1] = enc(string.format("%d", n) .. "=" .. (sName or tHab[n]))
+  end end
+  table.sort(tR)
+  return table.concat(tR, "~")
 end
 -- This player's own change of a fence: how its places look before it, and after it. An undo with others' steps on top goes from one to the other (HD.goTo).
 HD.fenceBefore = function(tP, tQ, tA, b)
@@ -5884,7 +5904,11 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   if #tQ + #tRemQ + #tChQ + #tP + #tRemP + #tRemG + #tG + #tChP == 0 then return nil end
   L("fence put right: " .. #tP .. "/" .. #tQ .. "/" .. #tG .. " posts, panels, gates made, " .. #tRemP .. "/" .. #tRemQ .. "/" .. #tRemG .. " taken away, " .. #tChP .. "/" .. #tChQ .. " changed")
   local t = { "BARRIER", table.concat(tP, "~"), table.concat(tQ, "~"), table.concat(tRemP, "~"), table.concat(tRemQ, "~"), table.concat(tG, "~"), table.concat(tRemG, "~") }
-  if #tChP + #tChQ > 0 then for i = 8, 11 do t[i] = "" end t[12], t[13], t[14] = table.concat(tChP, "~"), table.concat(tChQ, "~"), "" end
+  -- (the habitats: as the other game named them, or this player's own numbers of before, by where they are now)
+  local tText = {} for _, l in ipairs({ tQ, tG, tChQ }) do for _, x in ipairs(l) do tText[#tText + 1] = x end end
+  local sHab = a.bOwn and HD.habitatsIn(tText, tAtPos.panels) or not a.bOwn and a[6] or ""
+  if #tChP + #tChQ > 0 or #tText > 0 and sHab ~= "" then for i = 8, 11 do t[i] = "" end t[12], t[13], t[14] = table.concat(tChP, "~"), table.concat(tChQ, "~"), sHab end
+  t.bPlan = true
   return t
 end
 H.FENCEFIX = function(a)
@@ -6397,7 +6421,9 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
     out("DELETE|" .. table.concat(tThere, ","))
   end
   for _, F in ipairs(tF) do
-    local t = HD.fencePlan(HD.split(F[sTo]))
+    local aTo = HD.split(F[sTo])
+    aTo.bOwn = true
+    local t = HD.fencePlan(aTo)
     if t then
       local ok, r = run(HD.applyBarrier, t)
       if not ok then return false, "the game does not allow it: " .. r:sub(1, 120) end
