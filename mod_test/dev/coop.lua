@@ -4668,6 +4668,37 @@ HD.joined = function(o, add, tSeen)
   end
   return bAny
 end
+-- ... and in place of that function of the game: "select everything joined to it" of the fence tool calls it for a panel that belongs to no habitat,
+-- or to two, and the whole game stopped when it was called for such a fence (seen 27/12/2026). One object, or a selection; what comes back is a selection.
+HD.joinedTo = function(o)
+  local tSel, tFrom, tSeen, tHab = { tPanels = {}, tControlPosts = {}, tAttachableProps = {}, tRoofPillars = {}, tRoofs = {} }, { o }, {}, {}
+  if type(o) == "table" then
+    tFrom = {}
+    for _, k in ipairs({ "tPanels", "tControlPosts", "tAttachableProps" }) do for x in pairs(o[k] or {}) do tFrom[#tFrom + 1] = x end end
+    for _, k in ipairs({ "tRoofPillars", "tRoofs" }) do for x, v in pairs(o[k] or {}) do tSel[k][x] = v end end
+  end
+  local function add(x)
+    local d = x:GetAllData()
+    local t = d.vBasePosStart and tSel.tPanels or d.sPropName and tSel.tAttachableProps or d.vPos and tSel.tControlPosts
+    if not t or t[x] then return false end
+    t[x] = true
+    for _, n in ipairs({ d.nLeftHabitatID or 0, d.nRightHabitatID or 0 }) do if n > 0 then tHab[n] = true end end
+    return true
+  end
+  for _, x in ipairs(tFrom) do
+    local d = x:GetAllData()
+    HD.joined(d.sPropName and hb:GetPanelForAttachableProp(x) or x, add, tSeen)
+  end
+  for n in pairs(tHab) do   -- (the roof over it, and what holds it)
+    local okH, t = pcall(hb.GetBoundaryObjectsForHabitat, hb, n)
+    for _, k in ipairs({ "tRoofPillars", "tRoofs" }) do for x, v in pairs(okH and type(t) == "table" and t[k] or {}) do tSel[k][x] = v end end
+  end
+  return tSel
+end
+if type(hb.GetAllConnectedBoundaryObjects) == "function" then
+  tVolPrev["hb:GetAllConnectedBoundaryObjects"] = hb.GetAllConnectedBoundaryObjects
+  rawset(hb, "GetAllConnectedBoundaryObjects", function(_, o) return HD.joinedTo(o) end)
+end
 HD.fencesNear = function(v, add)
   local bAny, tWalked = false, {}
   for _, e in ipairs(SPA:CylinderQuery(v:PlusY(-1.5), v:PlusY(3), 0.6, SPA.Flag_HabitatBoundary, 0, 512) or {}) do
