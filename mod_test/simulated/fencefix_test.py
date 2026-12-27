@@ -27,6 +27,14 @@ told('a post alone at the host', 'lone(0, 0)', '', '0,0,0'); told('a post alone 
 told('a panel here that lost its post', SQUARE, SQUARE + ' unpost(4, 0)')
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE + ' put(20, 20, 24, 20, "Wood")'); g.take(h.truth('0,0,0;4,0,0')); check('a fence elsewhere is left alone', '20,0,20>24,0,20' in g.state(), g.state())
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE)
+# a zoo saved with panels that have lost a post
+def mend(name, zoo, posts):
+    H.execute('clear() ' + zoo); before = h.state(); r = h.mend(); m = h.SENT[1][2] if h.SENT[1] else None
+    check(name, r.startswith('OK|FENCEMEND') and h.broken() == 0 and h.state().count('P') == posts and not list(h.BAD.values()), (r, h.state(), list(h.BAD.values())))
+    if m: G.execute('clear() ' + zoo); x = g.take(m); check('... at a guest that has the same: too', x.startswith('OK|') and g.state() == h.state() and g.broken() == 0, (x, g.state()))
+mend('two panels that shared the post that is gone', 'put(0, 0, 4, 0, "Wood") put(4, 0, 8, 0, "Wood") put(8, 0, 12, 0, "Wood") unpost(4, 0)', 4)
+mend('one that lost both', 'put(0, 0, 4, 0, "Wood") unpost(4, 0) unpost(0, 0)', 2); mend('nothing broken: nothing done', SQUARE, 4)
+H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE)
 for bad in ('FENCEFIX|x\x1dy\x1dz|', 'FENCEFIX|x|a>b', 'FENCEFIX', 'FENCEFIX|||x,y', 'FENCEFIX|||1,2,3|tvPos=sx'):
     r = g.take(bad); check('damaged message: ' + repr(bad[:24]), g.state() == h.state(), r)
 print('%d / %d' % (ok, n)); sys.exit(0 if ok == n else 1)

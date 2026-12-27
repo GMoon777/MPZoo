@@ -80,12 +80,12 @@ local function acquire() end
 local function uncovered(s) LOG[#LOG + 1] = "UNCOVERED " .. s end
 PEERS = {}
 local function peers() return PEERS end
-HD.toPeer = function(k, s) SENT[#SENT + 1] = { k, s } end
+local out HD.step = function() end HD.toPeer = function(k, s) SENT[#SENT + 1] = { k, s } end
 ''' + cut('local function enc(v)', 'local function encList') + cut('local function v3(v)', '\n') + '\nlocal function pkgFor() end\n' + cut('local function decList(s)', '\n') + '\nHD.decList = decList\n' + cut('HD.fenceData = ', '\n-- ') + '\n' + cut('local function pv(s)', '\nend\n') + '\nend\n' + 'local hb = api.world.GetWorldAPIs().habitatboundary\n' + "MPZ.Coop.tBoundaryMap = {}\n" + cut('MPZ.Coop.tFences = {}', '-- PNAME|part|G or P|name') + r'''
 HD.freeHabitat = function(n) return n end
 HD.fenceKind = function() end
 local fnAfterCommit, sUncovered
-local function out(s) if not PEER then HD.fenceEdit(0, HD.fencePos(s)) end for _, k in ipairs(PEERS) do SENT[#SENT + 1] = { k, s } end end
+out = function(s) if not PEER then HD.fenceEdit(0, HD.fencePos(s)) end for _, k in ipairs(PEERS) do SENT[#SENT + 1] = { k, s } end end
 local function record(rec)
 ''' + cut("        local ok, err = pcall(function()\n          local b = rec.bcl\n", '      L("commit objs="').rstrip().rsplit('end', 1)[0] + r'''
 end
@@ -145,6 +145,8 @@ function high(x1, z1, n) for _, q in ipairs(panels()) do if q.d.vBasePosStart.x 
 function unpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil for _, q in ipairs(panels()) do if q.d.vBasePosStart.x == x and q.d.vBasePosStart.z == z then q.d.oStartControlPost = nil end if q.d.vBasePosEnd.x == x and q.d.vBasePosEnd.z == z then q.d.oEndControlPost = nil end end end
 function clear() ALL, SENT, LOG, BAD, ERR = {}, {}, {}, {}, {} MPZ.Coop.tFences = {} end
 function truth(sPos) SENT, WAS = {}, { {}, {}, {} } HD.fenceAsk(nil, sPos) recv(1, "OK|X") for _, x in ipairs(SENT) do if x[2]:sub(1, 8) == "FENCEFIX" then return x[2] end end end
+function mend() SENT = {} return run(H.FENCEMEND, { "FENCEMEND" }) end
+function broken() return #HD.brokenFences() end
 function take(s) SENT = {} recv(1, s) return SENT[1] and SENT[1][2] end
 function state() local r = {} for _, o in pairs(ALL) do local d = o.d
   if d.vBasePosStart then local a, b, x, y = v3(d.vBasePosStart), v3(d.vBasePosEnd), d.nWorldHeightStart, d.nWorldHeightEnd if a > b then a, b, x, y = b, a, y, x end r[#r + 1] = "Q" .. a .. ">" .. b .. " " .. d.sBoundaryType .. " " .. f9(x) .. " " .. f9(y) .. (d.oAttachedProp and " gate" or "")

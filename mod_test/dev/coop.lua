@@ -5468,6 +5468,73 @@ HD.fenceSame = function(x, y)
   end
   return true
 end
+-- PANELS THAT HAVE LOST A POST, saved in a zoo played with an older version: whoever changed a fence joined to one of them stopped the game, the
+-- game's own fence tool too (27/12/2026). The host makes them again with a post at each end, once, when nothing else is going on. A message like any
+-- other fence, passed on to the guests: every other way tried in the game (the panel changed, deleted by the game's own function, or the posts next
+-- to it worked out again) stopped it.
+HD.brokenFences = function()
+  local V, r, tSeen = require("Vector3"), {}, {}
+  for _, e in ipairs(SPA:CylinderQuery(V:new(0, -200, 0), V:new(0, 500, 0), 3000, SPA.Flag_HabitatBoundary, 0, 65536) or {}) do
+    local ok, bHit, o = pcall(hb.GetBoundaryObjectFromEntity, hb, e)
+    if ok and bHit and o then
+      local d = o:GetAllData()
+      if d.vBasePosStart and d.nEntityID and not tSeen[d.nEntityID] then
+        tSeen[d.nEntityID] = true
+        if not d.oStartControlPost or not d.oEndControlPost then r[#r + 1] = { o = o, d = d } end
+      end
+    end
+  end
+  return r
+end
+HD.mendTick = function()
+  if HD.bMended or MPZ.sCoopPeer or HD.bSettling or api.undo.IsPreviewingChangeList() or api.undo.IsBusy() then return end
+  local K = MPZ.Link
+  if K and K.sRole and (K.sState ~= "idle" or K.bHold or K.bQuiet) or MPZ.bFrozen then return end
+  HD.bMended = true
+  if #HD.brokenFences() > 0 then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "FENCEMEND" end
+end
+H.FENCEMEND = function()
+  if MPZ.sCoopPeer then return "REFUSED|FENCEMEND" end
+  local t = HD.brokenFences()
+  local tPosts, tPanels, tOld, tAt, nNew = {}, {}, {}, {}, 0
+  local function postAt(v)
+    for _, x in ipairs(HD.fencesAt(v3(v)).posts) do if fenceAt(x.d.vPos, v) then return x.d.nEntityID end end
+  end
+  for _, x in ipairs(t) do
+    local d = x.d
+    if d.oAttachedProp then L("a panel without its post holds a gate, left as it is: " .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
+    else
+      local s = HD.fenceData(x.o, nil)
+      for _, k in ipairs({ "Start", "End" }) do
+        if not d["o" .. k .. "ControlPost"] then
+          local v = d["vBasePos" .. k]
+          local sAt = v3(v)
+          if not tAt[sAt] then
+            tAt[sAt] = postAt(v)
+            if not tAt[sAt] then
+              nNew = nNew + 1
+              tAt[sAt] = -900000 - nNew   -- (a number no fence of the game has: the panels name their new post by it)
+              tPosts[#tPosts + 1] = enc({ nEntityID = tAt[sAt], vPos = v, vDir = d["vDir" .. k], nWorldHeight = d["nWorldHeight" .. k], sBoundaryType = d.sBoundaryType })
+            end
+          end
+          s = s .. ";ido" .. k .. "ControlPost=i" .. string.format("%d", tAt[sAt])
+        end
+      end
+      tPanels[#tPanels + 1] = s
+      tOld[#tOld + 1] = enc("Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
+    end
+  end
+  if #tPanels == 0 then return "OK|FENCEMEND|0" end
+  local sMsg = "BARRIER|" .. table.concat(tPosts, "~") .. "|" .. table.concat(tPanels, "~") .. "||" .. table.concat(tOld, "~") .. "||"
+  L("fences: " .. #tPanels .. " panel(s) without a post are made again: " .. sMsg)
+  local a = {} for x in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
+  HD.nWho = -1   -- (a change of its own, which no undo takes back)
+  local ok, r = pcall(applyBarrier, a, false)
+  HD.nWho = nil
+  if not ok then error(r, 0) end
+  if tostring(r):sub(1, 3) == "OK|" then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
+  return (tostring(r):gsub("|BARRIER", "|FENCEMEND", 1))
+end
 H.FENCEFIX = function(a)
   local tAll = allFences()
   local tAtPos = HD.fencesAt(a[4] or "")
@@ -6105,7 +6172,7 @@ HD.pump = function()
     HD.ticketWatch()
     if HD.nHandCheck then if MPZ.nTicks > HD.nHandCheck then HD.nHandCheck = nil else pcall(HD.fenceHand) end end
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
-    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() if HD.noPathTick then HD.noPathTick() end end
+    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() pcall(HD.mendTick) if HD.noPathTick then HD.noPathTick() end end
     if co ~= coSeen then coSeen = co MPZ.Coop.tAct = co and api.time.GetTotalTimeUnscaled() or nil end   -- (since when: link.lua)
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
     HD.bSettling = not co and HD.settle()
