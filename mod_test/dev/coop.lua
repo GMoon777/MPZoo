@@ -3246,7 +3246,12 @@ local function setXform(obj, a, i, tCtx)
     if math.abs(v:GetX() - n(0)) + math.abs(v:GetY() - n(1)) + math.abs(v:GetZ() - n(2)) > 0.5 then error("put on the ground, it stands elsewhere", 0) end
   else obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {}) end
   local s = n(9)
-  if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
+  -- (size 1 too: a part made larger and then set back, or its undo, stayed large in the other games, seen 27/12/2026)
+  if s then
+    local okS, nIs = pcall(function() return obj:GetScale() end)
+    if not okS or type(nIs) ~= "number" then nIs = 1 end
+    if math.abs(nIs - s) > 1e-4 then pcall(function() obj:SetScale(s, {}) end) end
+  end
   -- (once more, should the game refuse it: see commit)
   local bSurface, vUp = HD.bSurface, Vector3:new(n(6), n(7), n(8))
   HD.tDown = HD.tDown or {}
@@ -6337,6 +6342,17 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
       if not exists(q.id) or PL:GetPartResourceName(q.id) ~= q.s then return false, "part " .. q.id .. " is not there any more" end
       if not known(q.id) then return false, "the others do not know part " .. q.id end
       if not HD.asLeft(q.id, q[sFrom]) then return false, "part " .. q.id .. " was changed since" end
+    end
+  end
+  -- (its size can only be read from an edit, which is left undone)
+  local tS = {}
+  for _, q in ipairs(tQ) do if q[sFrom] and q[sTo] then tS[#tS + 1] = { id = q.id, s = q[sFrom] } end end
+  if #tS > 0 then
+    local okD, errD = pcall(HD.describe, tS)
+    local function size(s) return tonumber(select(10, table.unpack(HD.split(tostring(s))))) or 1 end
+    for _, x in ipairs(tS) do
+      if not okD then return false, "its parts can't be read: " .. tostring(errD) end
+      if math.abs(size(x.a) - size(x.s)) > 1e-3 then return false, "part " .. x.id .. " has another size since" end
     end
   end
   for i, F in ipairs(tF) do

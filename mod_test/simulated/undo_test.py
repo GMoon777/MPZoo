@@ -25,7 +25,7 @@ def drill(G, frames, loads):
     local W, u = api.world.GetWorldAPIs(), api.undo
     local h = W.editors:CreateUndoOperationsHierarchy()
     local V3 = require("Vector3")
-    if sKind == "D" then h:StartEditingParts_Scenery({ h:DestroyExistingPart(id) }) else   -- (as every tool of the game: SceneryEditHelper)
+    if sKind == "D" then h:StartEditingParts_Scenery({ h:DestroyExistingPart(id) }) elseif sKind == "S" then h:StartEditingPart_Scenery(h:EditExistingPart(id, 0, 0)):SetScale(z, {}) else   -- (as every tool of the game: SceneryEditHelper)
 
       local c = sKind == "P" and h:CreateNewPart(sName, 0) or h:EditExistingPart(id, 0, 0)
       h:StartEditingPart_Scenery(c):SetTransform({ q = { GetF = function() return V3:new(0, 0, 1) end, GetU = function() return V3:new(0, 1, 0) end }, v = V3:new(x, 0, z) })
@@ -115,6 +115,13 @@ end''')
         put(o, 'M', None, x + 100, 1, part(o, x)); check('... the piece put back is the same one for everybody: another player moves it', has(x + 100) == [True] * 3 and has(x) == [False] * 3 and same(), (has(x), has(x + 100)))
         press(k, 1, 'Redo'); check('... redo does not delete what somebody has moved since', has(x + 100) == [True] * 3 and same())
         press(o, 1); check('... who takes its move back, and nothing else', has(x) == [True] * 3 and has(541) == [True] * 3 and same(), (has(x), has(x + 100)))
+    size = lambda x: [float(G[k].eval('SCALE and SCALE[%d] or 1' % part(k, x))) for k in (0, 1, 2)]
+    for k in (0, 1):
+        put(k, 'P', 'plant', 570 + k, 1); put(k, 'S', None, 0, 1.5, part(k, 570 + k)); put(2, 'P', 'lamp', 574 + k, 1); w = [size(570 + k)]
+        press(k, 1); w.append(size(570 + k)); press(k, 1, 'Redo'); w.append(size(570 + k)); press(k, 1); w.append(size(570 + k))
+        check('player %d: a part made larger, undo, redo, undo with another one\'s piece on top: the same size for everybody' % k, w == [[1.5] * 3, [1] * 3, [1.5] * 3, [1] * 3] and has(574 + k) == [True] * 3 and same(), w)
+        press(k, 1, 'Redo'); put(2, 'S', None, 0, 2.0, part(2, 570 + k)); press(k, 1)
+        check('... another player made it larger still: it stays', size(570 + k) == [2.0] * 3, size(570 + k))
     put(1, 'P', 'rock', 560, 1); i1 = part(1, 560); put(1, 'M', None, 561, 1, i1); put(1, 'M', None, 562, 1, i1); put(1, 'D', None, 0, 0, i1); put(0, 'P', 'lamp', 563, 1)
     w = []
     for x in (562, 561, 560, None): press(1, 1); w.append([has(q) for q in (560, 561, 562)] == [[q == x] * 3 for q in (560, 561, 562)] and same())
