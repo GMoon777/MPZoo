@@ -5105,6 +5105,43 @@ HD.applyRoofs = function(a, hb, bcl)
   local t = list(a[11])
   for i = 1, #t - 1, 2 do bcl:ChangeRoofPillar(old(t[i]), data(t[i + 1])) end
 end
+-- A panel that is to be replaced (a post put in its middle, another kind) and that somebody has moved or taken away meanwhile: what was to stand in
+-- its place is not made. The panel taken away came back as two halves, or the halves stood beside the one that was moved, 27/12/2026.
+-- tLost: the panels that are gone, "Qx,y,z>x,y,z", and by that name what each was to be changed into. The new panels that lead from one end of it to the other go, and the new posts only they use.
+HD.notInstead = function(a, tLost)
+  if (a[3] or "") == "" then return false end
+  local tQ, bAny = {}, false
+  for s in a[3]:gmatch("[^~]+") do local t = dec(s) if type(t) ~= "table" or not t.vBasePosStart or not t.vBasePosEnd then return false end tQ[#tQ + 1] = { s = s, p = t.vBasePosStart, q = t.vBasePosEnd } end
+  for _, id in ipairs(tLost) do local t = tLost[id] if type(t) == "table" and t.vBasePosStart and t.vBasePosEnd then tQ[#tQ + 1] = { p = t.vBasePosStart, q = t.vBasePosEnd, bOut = true } end end
+  for _, id in ipairs(tLost) do
+    local sA, sB = tostring(id):match("^Q([^>]+)>(.+)$")
+    local vA, vB = sA and pv(sA), sB and pv(sB)
+    -- (each step along a panel not used yet, the way back kept with it)
+    local tTo, tSeen, i = { vA and { v = vA } }, {}, 1
+    while tTo[i] do
+      local x = tTo[i]
+      i = i + 1
+      if fenceAt(x.v, vB) then
+        while x.x do x.x.bOut, bAny = true, true x = x.from end
+        break
+      end
+      for n, y in ipairs(tQ) do
+        local w = not tSeen[n] and (fenceAt(y.p, x.v) and y.q or fenceAt(y.q, x.v) and y.p)
+        if w then tSeen[n] = true tTo[#tTo + 1] = { v = w, x = y, from = x } end
+      end
+    end
+  end
+  if not bAny then return false end
+  local tKeep, tP = {}, {}
+  for _, y in ipairs(tQ) do if not y.bOut and y.s then tKeep[#tKeep + 1] = y.s end end
+  for s in (a[2] or ""):gmatch("[^~]+") do
+    local t, bOut, bIn = dec(s), false, false
+    for _, y in ipairs(type(t) == "table" and t.vPos and tQ or {}) do if fenceAt(y.p, t.vPos) or fenceAt(y.q, t.vPos) then if y.bOut then bOut = true else bIn = true end end end
+    if bIn or not bOut then tP[#tP + 1] = s end
+  end
+  a[2], a[3] = table.concat(tP, "~"), table.concat(tKeep, "~")
+  return true
+end
 local function applyBarrier(a, bLocal)
   -- (a copy: the host passes the message it received on to the other guests, whole)
   local tMsg = a
@@ -5147,12 +5184,14 @@ local function applyBarrier(a, bLocal)
   -- panel. tOdd says so: the host then tells everybody how it looks (HD.fenceAfter).
   local tOdd, tDelP, tDelQ, tDelG, tIsGone, tNot = {}, {}, {}, {}, {}, {}
   local function there(id) local ok, o = pcall(existing, id) if ok and o then return o end tOdd[#tOdd + 1] = "gone already: " .. tostring(id) end
-  if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do local o = there(id) if o then tDelQ[#tDelQ + 1] = o tIsGone[o] = true end end end
+  local tLost = {}
+  if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do local o = there(id) if o then tDelQ[#tDelQ + 1] = o tIsGone[o] = true else tLost[#tLost + 1] = id end end end
   if a[7] and a[7] ~= "" then for _, id in ipairs((decList(a[7]))) do local o = there(id) if o then tDelG[#tDelG + 1] = o tIsGone[o] = true end end end
   if a[13] and a[13] ~= "" then
     local t = decList(a[13])
-    for i = 1, #t - 1, 2 do if type(t[i]) == "string" then local o = there(t[i]) if o then tIsGone[o] = true else tNot[t[i]] = true end end end
+    for i = 1, #t - 1, 2 do if type(t[i]) == "string" then local o = there(t[i]) if o then tIsGone[o] = true else tNot[t[i]] = true tLost[#tLost + 1] = t[i] tLost[t[i]] = t[i + 1] end end end
   end
+  if #tLost > 0 and HD.notInstead(a, tLost) then tOdd[#tOdd + 1] = "what was to stand in its place is not made" end
   if a[4] and a[4] ~= "" then
     for _, id in ipairs((decList(a[4]))) do
       local o = there(id)

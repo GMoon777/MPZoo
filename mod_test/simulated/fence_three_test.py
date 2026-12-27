@@ -149,6 +149,7 @@ function truth(sPos) SENT, WAS = {}, { {}, {}, {} } HD.fenceAsk(nil, sPos) recv(
 function mend() SENT = {} return run(H.FENCEMEND, { "FENCEMEND" }) end
 function broken() return #HD.brokenFences() end
 function take(s) SENT = {} recv(1, s) return SENT[1] and SENT[1][2] end
+function one(s) SENT = {} act(s, function() return 0 end) end   -- a change of the first piece
 function state() local r = {} for _, o in pairs(ALL) do local d = o.d
   if d.vBasePosStart then local a, b, x, y = v3(d.vBasePosStart), v3(d.vBasePosEnd), d.nWorldHeightStart, d.nWorldHeightEnd if a > b then a, b, x, y = b, a, y, x end r[#r + 1] = "Q" .. a .. ">" .. b .. " " .. d.sBoundaryType .. " " .. f9(x) .. " " .. f9(y) .. (d.oAttachedProp and " gate" or "")
   elseif not d.sPropName then r[#r + 1] = "P" .. v3(d.vPos) end end table.sort(r) return table.concat(r, "\n") end

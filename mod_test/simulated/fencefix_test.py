@@ -27,6 +27,18 @@ told('a post alone at the host', 'lone(0, 0)', '', '0,0,0'); told('a post alone 
 told('a panel here that lost its post', SQUARE, SQUARE + ' unpost(4, 0)')
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE + ' put(20, 20, 24, 20, "Wood")'); g.take(h.truth('0,0,0;4,0,0')); check('a fence elsewhere is left alone', '20,0,20>24,0,20' in g.state(), g.state())
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE)
+# a piece is replaced that somebody else has moved or taken away meanwhile (the guest's message, made in a zoo where it still stood)
+def late(name, before, by_host, change, more=''):
+    G.execute('clear() ' + before + ' WAS = { {}, {}, {} }'); G.execute('one("%s")' % change); m = [x[2] for x in g.SENT.values()][0]
+    H.execute('clear() ' + before + ' ' + by_host); want = h.state(); H.execute('SENT = {}'); h.recv(1, m); r = h.SENT[1][2]
+    check(name, h.state() == want and r.endswith('|odd') and not list(h.BAD.values()), (r, h.state(), want))
+    for x in list(h.SENT.values()):
+        if x[2].startswith('FENCEFIX') and x[1] == 1: g.recv(1, x[2])
+    check('... the same at the guest', g.state() == h.state(), (g.state(), h.state()))
+ONE = 'put(0, 0, 8, 0, "Wood")'
+late('split, and taken away meanwhile: it does not come back in halves', ONE, 'one("panel")', 'split')
+late('split, and its post moved meanwhile: only the moved one stands', ONE, 'one("move")', 'split')
+late('split, and taken away meanwhile, joined to others', SQUARE.replace(', "Gate"', ''), 'one("panel")', 'split')
 # a zoo saved with panels that have lost a post
 def mend(name, zoo, posts):
     H.execute('clear() ' + zoo); before = h.state(); r = h.mend(); m = h.SENT[1][2] if h.SENT[1] else None
