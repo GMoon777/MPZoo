@@ -289,7 +289,7 @@ M.Lakes = function(k, a)
   L("guest " .. k .. ": lakes: " .. #tMissing .. " missing, " .. #tExtra .. " too many, " .. nLevel .. " of another level, try " .. x.n)
   local n = 0
   if x.n <= 3 then
-    if #tExtra > 0 then local t = {} for i, p in ipairs(tExtra) do t[i] = p.s end give(k, "LAKE|del|" .. table.concat(t, ";")) n = n + 1 end
+    if #tExtra > 0 then local t = {} for i, p in ipairs(tExtra) do t[i] = p.s end give(k, "LAKE|del|" .. table.concat(t, ";") .. "||fix") n = n + 1 end
     for _, p in ipairs(tMissing) do
       local best, nBest = nil, 15
       -- (as it is here; the water of a tank comes with its building, no message ever told it)
