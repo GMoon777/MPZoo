@@ -4553,13 +4553,27 @@ HD.terCommit = function(h, nEdits)
   tStats.nTerChanges = (tStats.nTerChanges or 0) + 1
   return "OK|TERRAIN"
 end
+-- The lake a brush minds is not there in this game (the water of an aquarium that could not be placed here: 338 changes of the ground around it were
+-- refused in two minutes, then paths on that ground, 27/12/2026). The ground is changed all the same, as the game's tool does where there is no lake: it
+-- gives none. The lake itself is put right by the comparison of the lakes. Not for the brushes that change the lake alone.
+HD.tLakeBrush = { AddExpandLakeBrushToChangeList = true, AddShrinkLakeBrushToChangeList = true, AddSmoothLakeBrushToChangeList = true }
+HD.noLake = function(a)
+  if HD.tLakeBrush[a[3]] or a[3]:find("PinchPoint", 1, true) or a[3]:find("LakeJoin", 1, true) or a[3]:find("LakeRemove", 1, true) then return false end
+  local sAt = a[6] and a[6]:match("^%d:([^:]*)") or nil
+  if not (sAt or a[7] and a[7] ~= "") or (not sAt or lakeNear(sAt)) and (not a[7] or a[7] == "" or lakeNear(a[7])) then return false end
+  tStats.nNoLake = (tStats.nNoLake or 0) + 1
+  if tStats.nNoLake % 50 == 1 then L("terrain: no lake here at " .. tostring(sAt or a[7]) .. ", the ground is changed without it (" .. tStats.nNoLake .. ")") end
+  return true
+end
 -- one brush put in the change being prepared; what stops it is returned
 HD.terAdd = function(a, h, bNew)
   local cl, op = h:GetFullUndoChangeList(), h:GetTerrainEditOperation()
+  local bNoLake = HD.noLake(a)
   if bNew then
     gt:SetTerrainEditOpGridRenderingEnabled(op, false)
     if a[2] ~= "" then
       local f, n = decList(a[2])
+      if bNoLake and f[7] == true then f[7] = false end   -- (the tool says there whether it minds a lake)
       tGtPrev.SetTerrainEditOpCollisionFlags(gt, op, table.unpack(f, 1, n))
     end
   end
@@ -4573,13 +4587,14 @@ HD.terAdd = function(a, h, bNew)
       end
     end
   end
-  if bNew and a[7] and a[7] ~= "" then
+  if bNew and a[7] and a[7] ~= "" and not bNoLake then
     local id = lakeNear(a[7])
     if not id then return "REFUSED|TERRAIN|no lake at " .. a[7] end
     tGtPrev.SetTerrainEditOpAssociatedLake(gt, op, id)
   end
   if a[6] and a[6] ~= "" then
     local sI, sAt, sT = a[6]:match("^(%d):([^:]*):?(.*)$")
+    if bNoLake then for i = 1, tonumber(sI) do p[i] = nil end goto made end   -- (the tracker of its narrow places, and the lake)
     local id = lakeNear(sAt)
     if not id then return "REFUSED|TERRAIN|no lake at " .. tostring(sAt) end
     p[tonumber(sI)] = id
@@ -4588,6 +4603,7 @@ HD.terAdd = function(a, h, bNew)
       p[1] = tTrk[id]
     end
   end
+  ::made::
   tGtPrev[a[3]](gt, a[5] == "h" and h or a[5] == "o" and op or cl, table.unpack(p, 1, np))
 end
 H.TERRAIN = function(a)
