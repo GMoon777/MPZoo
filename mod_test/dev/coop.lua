@@ -1441,8 +1441,10 @@ end
 HD.tRetry = { PIPE = true, TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, TRAINS = true, LAKE = true, PATH = true, OUTLINE = true, SET = true, RPRINT = true }
 HD.tNoSee = { PIPE = true, TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, TRAINS = true, RPRINT = true, SET = true, PARTS = true }   -- (nothing compares these)
 HD.tSent, HD.tTold, HD.tLater, HD.tRetryAt = {}, {}, {}, { 4, 12, 40 }
+HD.tOutN, HD.tInN = {}, {}   -- (a guest: how many of each kind were sent to the host, and how many it answered; see HD.ownFirst)
 HD.keepSent = function(k, s)
   local c = s:match("^%u+")
+  if c then HD.tOutN[c] = (HD.tOutN[c] or 0) + 1 end
   if not HD.tRetry[c] or c == "SET" and not HD.tRideSet[s:match("^SET|([^|]*)") or ""] then return end
   local t = HD.tSent[k] or {} HD.tSent[k] = t
   t[c] = t[c] or {}
@@ -2547,6 +2549,19 @@ HD.waits = function(K, s, k)
   if c == "RESYNC" or c == "FILE" or c == "BYE" or c == "HANDOFF" or c == "HELLO" then HD.tWaitAt = HD.tWaitAt - HD.nHandWait end
   return true
 end
+-- What this player put down while the others' changes were being made is told at once and made here once the tool gets its preview back. The host's answer
+-- to it says: whatever comes from now on was done after it. So it is made here before that. (A tree the guest had moved, and somebody else a moment
+-- later, went back to the guest's place in the guest's game alone.)
+HD.ownFirst = function(c)
+  HD.tInN[c] = (HD.tInN[c] or 0) + 1
+  local m = MPZ.sCoopPeer and bSusp and tLoc and tLoc.bCommit and tLoc.tMark
+  return m and m[c] ~= nil and HD.tInN[c] >= m[c] or false
+end
+HD.told1 = function(t)   -- how many of each kind the host had been sent once these were
+  local m = {}
+  for _, x in ipairs(t or {}) do local c = x:match("^%u+") if c then m[c] = HD.tOutN[c] end end
+  return m
+end
 -- This player puts the piece down while changes of the others wait -> what its tool waits for; the piece is made after them, by release()
 HD.bStop = function() return bStop end
 HD.commitLater = function(sl)
@@ -2886,6 +2901,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
           for _, o in pairs(b:GetAddedControlPosts() or {}) do tP[#tP + 1] = o end
           for _, o in pairs(b:GetAddedPanels() or {}) do tQ[#tQ + 1] = o end
           if #tP + #tQ + #tA > 0 or sRemPosts .. sRemPanels .. sRemProps ~= "" or bRoof then
+            if HD.tFenceLate then pcall(HD.fenceSettled, HD.tFenceLate) HD.tFenceLate = nil end
+            HD.nFenceSeq = HD.nFenceSeq + 1
             local okF, tF = pcall(HD.fenceBefore, tP, tQ, tA, b)
             if okF and #tRoofs + #tPn + #tPc == 0 and sPr == "" then rec.tFence = tF
             else rec.bNoFence = true if not okF then L("how the fences were before is not known: " .. tostring(tF)) end end
@@ -3087,7 +3104,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     wtLater = not tPost[pt] and not fnAfterCommit and HD.commitLater(tAlias[pt]) or nil
     if not tPost[pt] and (HD.sStep or fnAfterCommit) then
       local sl = tAlias[pt]
-      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent, sl.ids, sl.tItems = HD.sStep, HD.tSentNow, HD.tNewIds, HD.tItems   -- (made later, after the other player's action: see release)
+      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent, sl.ids, sl.tItems, sl.tMark = HD.sStep, HD.tSentNow, HD.tNewIds, HD.tItems, HD.told1(HD.tSentNow)   -- (made later, after the other player's action: see release)
       else HD.step(HD.sStep or "?", true) HD.accOf(0).ids = HD.tNewIds HD.keepItems(HD.accOf(0), HD.tItems, HD.tSentNow) end
     end
     local rec = tOwner[pt]
@@ -5345,6 +5362,8 @@ local function applyBarrier(a, bLocal)
   HD.stage("fence: undo busy")
   wait(function() return not api.undo.IsBusy() end)
   HD.rest(8)
+  if HD.tFenceLate then pcall(HD.fenceSettled, HD.tFenceLate) HD.tFenceLate = nil end
+  HD.nFenceSeq = HD.nFenceSeq + 1
   HD.stage("fence: what it counts on")
   -- Everything the message speaks of is looked for before anything is begun: an error stopped the action between the beginning and the end of a
   -- change of the paths and fences, which was then left open in the game. What another player changed meanwhile is no error: what is to be
@@ -5728,7 +5747,17 @@ HD.fenceNow = function(F, sMsg)
       end
     end
   end
-  F.a = HD.fenceTruth(F.pos)
+  F.a, F.nSeq, F.t = HD.fenceTruth(F.pos), HD.nFenceSeq, api.time.GetTotalTimeUnscaled()
+  HD.tFenceLate = F
+end
+-- The game settles the posts next to it a moment later: looked at once more, unless a fence was changed since (counted by applyBarrier and by each own change)
+HD.nFenceSeq = 0
+HD.fenceSettled = function(F) if F.a and F.nSeq == HD.nFenceSeq then F.a = HD.fenceTruth(F.pos) end end
+HD.fenceTick = function()
+  local F = HD.tFenceLate
+  if not F or api.time.GetTotalTimeUnscaled() - F.t < 1.5 then return end
+  HD.tFenceLate = nil
+  if not api.undo.IsPreviewingChangeList() and not api.undo.IsBusy() then pcall(HD.fenceSettled, F) end   -- (else when it is taken back)
 end
 HD.split = function(s) local a = {} for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end return a end
 -- FENCEFIX|panels||places|posts alone      the host puts the fences of a guest right at these places (HD.fenceAsk). A panel: its two posts, itself
@@ -6381,6 +6410,7 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
   end
   for i, F in ipairs(tF) do
     if not F.a then return false, "how the fence was is not known" end
+    if i == 1 and sFrom == "a" then HD.fenceSettled(F) end
     if i == 1 and HD.fencePlan(HD.split(F[sFrom])) ~= nil then return false, "the fence was changed since" end
   end
   if e.bShort and sTo == "b" then HD.describe(tQ) end
@@ -6423,13 +6453,17 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
   for _, F in ipairs(tF) do
     local aTo = HD.split(F[sTo])
     aTo.bOwn = true
-    local t = HD.fencePlan(aTo)
-    if t then
+    -- (twice when need be: a gate moves the posts beside it a little, and they go back once its panel stands)
+    for i = 1, 3 do
+      local t = HD.fencePlan(aTo)
+      if not t then break end
       local ok, r = run(HD.applyBarrier, t)
-      if not ok then return false, "the game does not allow it: " .. r:sub(1, 120) end
+      if not ok and i > 1 then L("undo: the fence is not quite as it was: " .. r:sub(1, 200)) break end
+      if not ok then return false, "the game does not allow it: " .. r:sub(1, 300) end
       HD.nHist0 = 0 HD.step("?BARRIER")
       out(table.concat(t, "|"))
     end
+    F.nSeq = sTo == "a" and HD.nFenceSeq or nil
   end
   if e.bShort and sTo == "b" then   -- (now it is known in full)
     e.bShort = nil
@@ -6723,7 +6757,7 @@ HD.pump = function()
     HD.ticketWatch()
     if HD.nHandCheck then if MPZ.nTicks > HD.nHandCheck then HD.nHandCheck = nil else pcall(HD.fenceHand) end end
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
-    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() pcall(HD.mendTick) if HD.noPathTick then HD.noPathTick() end end
+    if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() pcall(HD.mendTick) pcall(HD.fenceTick) if HD.noPathTick then HD.noPathTick() end end
     if co ~= coSeen then coSeen = co MPZ.Coop.tAct = co and api.time.GetTotalTimeUnscaled() or nil end   -- (since when: link.lua)
     if co then bFresh = false end   -- (an action of several frames is running: what is read after it has waited)
     HD.bSettling = not co and HD.settle()
@@ -6803,6 +6837,7 @@ HD.pump = function()
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
             local sWas, bNo = HD.answer(k, a), a[1] == "ERROR" or a[1] == "REFUSED"
+            if a[2] and HD.ownFirst(a[2]) and a[1] == "OK" then HD.bOwnFirst = true end
             if a[2] == "BLUEPRINT" and bNo and tMapped[k] then
               local mine = HD.bpNo(k)
               -- (a guest's building that the host does not take is taken away here, as an object is: it stood in this zoo only)
@@ -6974,11 +7009,12 @@ HD.pump = function()
           if tAgain then for _, s in ipairs(tAgain) do if s:sub(1, 5) == "MOVE|" then out(s) end end end
         end
       end
-      if not co and not bGot and not HD.tBat and bSusp then   -- (nothing waits any more: the open tool gets its preview back)
+      if not co and (not bGot or HD.bOwnFirst) and not HD.tBat and bSusp then   -- (nothing waits any more: the open tool gets its preview back)
         coFrom, coA, coBat = coFrom or 1, { "TOOL" }, { k = coFrom or 1, tA = {}, bRel = true }
         HD.tDoing = { k = coFrom, a = coA, bRelease = true }
         HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
         MPZ.Coop.bBusy = true
+        HD.bOwnFirst = nil
         co = coroutine.create(release)
         break
       end
@@ -7005,7 +7041,7 @@ MPZ.Coop.Rejoin = function(k)
   end
   L("guest " .. k .. " loads the zoo again: " .. #HD.tPartsFor[k] .. " parts in it")
 end
-MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
+MPZ.Coop.Forget = function(k) HD.tOutN, HD.tInN = {}, {} HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)
