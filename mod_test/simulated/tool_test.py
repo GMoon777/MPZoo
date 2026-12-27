@@ -79,7 +79,7 @@ function player()
 end
 -- the session: the part of coop.lua that minds the previews
 local tLake = {}
-local HD = { tLakeMsg = {}, fenceGone = function() return false end, fenceHand = function() end, who = function() return 0 end, accOf = function() return {} end, step = function() end, stepBack = function() return "?" end, can = function() return true end }
+local HD = { tLakeMsg = {}, fenceGone = function() return false end, fenceHand = function() end, who = function() return 0 end, accOf = function() return {} end, keepItems = function() end, step = function() end, stepBack = function() return "?" end, can = function() return true end }
 local weakK, tStats, tOwner, PL = { __mode = "k" }, {}, setmetatable({}, { __mode = "k" }), { GetPartResourceName = function() return "x" end }
 local bRemote, bStop, fnAfterCommit = false, false, nil
 HD.tBuild, HD.tRideStep, HD.tUndoAsk = { PLACE = true }, {}, {}

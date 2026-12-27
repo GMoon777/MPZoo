@@ -30,6 +30,7 @@ local function started(rec, p, obj)   -- a part's edit object, for its place and
   p.obj = obj rec.tObjs[#rec.tObjs + 1] = p
   local PS = MPZ.PartSet
   if PS then PS.Hook(obj) PS.Started(p) if p.nFrom then PS.FromCopy(p, p.nFrom) end end
+  if p.sKind == "MOVE" and MPZ.tCoopCb.was then pcall(MPZ.tCoopCb.was, rec, p, obj) end
 end
 local function onCall(rec, name, a1, r1, r2)
   if name == "GetFullUndoChangeList" then if r1 ~= nil then tOwner[r1] = rec end
@@ -38,10 +39,13 @@ local function onCall(rec, name, a1, r1, r2)
   elseif name == "CloneExistingPart" then
     rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1), nFrom = a1 }
   elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" } rec.tIds[a1] = true
-  elseif name == "DestroyExistingPart" then rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
+  elseif name == "DestroyExistingPart" then
+    rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
+    rec.tGoing = rec.tGoing or {} if r1 ~= nil then rec.tGoing[r1] = true end
   elseif name == "DestroyExistingParts" then
     local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
     if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) end
+      rec.tGoing = rec.tGoing or {} for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tGoing[c] = true end
     else rec.tDel[#rec.tDel + 1] = "?" .. tostring(ids) end
   elseif name == "AddBlueprintToCompositeObject" then
     rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
@@ -49,7 +53,8 @@ local function onCall(rec, name, a1, r1, r2)
     if MPZ.tCoopCb.chunkBase then local ok, err = pcall(function() MPZ.tCoopCb.chunkBase(a1, getmetatable(a1)) end) if not ok then L("blueprint: movement not followed: " .. tostring(err)) end end
   elseif name == "StartEditingPart_Scenery" then
     local p = rec.tPending[a1]
-    if p and r1 ~= nil then started(rec, p, r1) end
+    if p and r1 ~= nil then started(rec, p, r1)
+    elseif r1 ~= nil and rec.tGoing and rec.tGoing[a1] and MPZ.tCoopCb.was then pcall(MPZ.tCoopCb.was, rec, nil, r1) end
   -- a selection of several parts, the brush: lists of objects, in the same order
   elseif name == "EditExistingParts" then
     local okI, ids = pcall(function() return a1:GetPartIDCollection() end)
@@ -73,7 +78,8 @@ local function onCall(rec, name, a1, r1, r2)
         end
         p.tFrom = nil
       end
-      if p and o ~= nil then started(rec, p, o) end
+      if p and o ~= nil then started(rec, p, o)
+      elseif o ~= nil and rec.tGoing and rec.tGoing[c] and MPZ.tCoopCb.was then pcall(MPZ.tCoopCb.was, rec, nil, o) end
     end
   elseif name == "StartEditingPart_Group" then rec.bGroup = true   -- the name or the list of a group: nothing anybody sees
   elseif name == "GetOngoingPartEdit_Scenery" then
@@ -1622,6 +1628,7 @@ HD.loose = function(e) return e.bEmpty or e.bFix and #e.t == 0 end
 HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
 HD.step = function(s, bMine)   -- (bMine: made by this player)
   HD.tUndone = {}
+  if bMine then HD.tAlone = {} end
   local t = HD.tSteps
   t[#t + 1] = s:sub(1, 1) == "?" and "?" or s
   if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end
@@ -1764,7 +1771,7 @@ HD.sayUndo = function(bRedo)
   if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Annuler : un autre joueur a construit depuis votre dernière action, elle ne peut plus être annulée. Rien n'a changé.",
     "Undo: somebody else has built since your last change, so it can't be undone any more. Nothing was changed.", true) end
 end
-HD.can = function(k) local f = api.undo[k] return type(f) ~= "function" or f() ~= false end   -- (nothing to take back here: nothing to say)
+HD.can = function(k) local f = k == "CanRedo" and HD.fnCanRedo or api.undo[k] return type(f) ~= "function" or f() ~= false end   -- (nothing to take back here: nothing to say)
 HD.lastName = function(bRedo) local e = HD.top(bRedo) return e and (e.who == 0 and "mine " or "") .. (#e.t > 0 and e.t[#e.t] or "?") or "?" end
 HD.tMoved = {}   -- host: part -> who moved it last, and when (see forward)
 local undo = api.undo
@@ -2080,7 +2087,7 @@ HD.ticketWatch = function()
     local pt = sl.ptReal
     sl.ptReal = nil
     tLoc = nil
-    if b then HD.nWho = 0 pcall(prevCommit, pt) HD.nWho = nil HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks end
+    if b then HD.nWho = 0 pcall(prevCommit, pt) HD.nWho = nil HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks HD.keepItems(e, sl.tItems, sl.tSent) end
     else HD.cancel(pt) uncovered("what this player placed, and the others were told of, could not be placed any more", nil, false) end
     if sl.sLake then pcall(HD.tGtPrev.ResetPreviewLakeAddition, HD.gt) if not b then HD.lakesAsk() end end
     return
@@ -2422,7 +2429,7 @@ local function release()
         while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
         if b then
           wt = mine(prevCommit, pt)
-          HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks end
+          HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks HD.keepItems(e, sl.tItems, sl.tSent) end
           HD.tAgain = sl.tSent
           n = 0
           while wt and not api.undo.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
@@ -2707,7 +2714,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
     MPZ.bInCommit = true
-    HD.sStep, HD.tSentNow, HD.clLast, HD.tNewIds = nil, {}, nil, {}
+    HD.sStep, HD.tSentNow, HD.clLast, HD.tNewIds, HD.tItems = nil, {}, nil, {}, nil
     HD.nCommits = HD.nCommits + 1
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
@@ -2917,6 +2924,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
           tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a new part without a name") table.remove(rec.tObjs, i)
         end
       end
+      local okW, tW = pcall(HD.itemsOf, rec)
+      HD.tItems = okW and tW or nil
+      if not okW then L("what this change was before is not known: " .. tostring(tW)) end
       -- The chunks and the parts of one selection go in one message: the other games make one change of both, which
       -- is refused whole or made whole, and one undo takes back both there as here.
       local bMixed = false
@@ -3020,6 +3030,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
         HD.sStep = (HD.sStep and HD.sStep .. "\30" or "") .. sStep
         HD.nBpLate = MPZ.nTicks
         local before, prevAfter = snapshot(), fnAfterCommit
+        local okB, bOnly = pcall(function() local o = rec.tBlueprint.obj return not o:ContainsHabitatBoundary() and #rec.tObjs == 0 and #rec.tDel == 0 end)
+        bOnly = okB and bOnly and HD.pathsNear(tBpSent)
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
           -- (looked at now: a guest that is late answers after this player has changed the ground there again)
@@ -3027,6 +3039,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
           new = HD.atPlaces(new)
           HD.nBpLate = nil
+          pcall(HD.keepBuilding, sStep, new, bOnly, tBp)
           local sWas = HD.sStep
           out(sBp .. "|" .. HD.bpRefs(new) .. "|" .. (okM and sMove or ""))
           HD.sStep = sWas   -- (a change being made at this very moment keeps its own name)
@@ -3048,8 +3061,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
     wtLater = not tPost[pt] and not fnAfterCommit and HD.commitLater(tAlias[pt]) or nil
     if not tPost[pt] and (HD.sStep or fnAfterCommit) then
       local sl = tAlias[pt]
-      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent, sl.ids = HD.sStep, HD.tSentNow, HD.tNewIds   -- (made later, after the other player's action: see release)
-      else HD.step(HD.sStep or "?", true) HD.accOf(0).ids = HD.tNewIds end
+      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent, sl.ids, sl.tItems = HD.sStep, HD.tSentNow, HD.tNewIds, HD.tItems   -- (made later, after the other player's action: see release)
+      else HD.step(HD.sStep or "?", true) HD.accOf(0).ids = HD.tNewIds HD.keepItems(HD.accOf(0), HD.tItems, HD.tSentNow) end
     end
     local rec = tOwner[pt]
     if rec then for _, p in ipairs(rec.tObjs) do if p.sKind == "MOVE" then
@@ -3143,6 +3156,10 @@ local function undoRedo(sWhat, prev)
   local function go(...)
     if HD.saving() or HD.nBpLate and MPZ.nTicks - HD.nBpLate < 300 then return nil end   -- (nBpLate: a building just placed, not told yet)
     local bRedo = sWhat == "REDO"
+    if bRedo and #HD.tAlone > 0 then   -- (taken back by itself: done again by the task that receives)
+      if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|REDO" end
+      return nil
+    end
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return prev(...) end
     if not bRedo and bTerOpen then bTerOpen = false out("CKPT") end
     if bRedo or not (HD.tAcc and HD.tAcc.who == 0) then
@@ -3188,6 +3205,9 @@ local function undoRedo(sWhat, prev)
 end
 rawset(undo, "Undo", undoRedo("UNDO", prevUndo))
 rawset(undo, "Redo", undoRedo("REDO", prevRedo))
+-- (the button of the game: there is something to do again as well when it was taken back by itself, see HD.goTo)
+HD.fnCanRedo = undo.CanRedo
+if type(HD.fnCanRedo) == "function" then rawset(undo, "CanRedo", function(...) return HD.fnCanRedo(...) or not bRemote and #HD.tAlone > 0 end) end
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i, tCtx)
@@ -3481,7 +3501,7 @@ H.PARTS = function(a)
   if next(tG) ~= nil then HD.groupsEnd(clh) end
   local bRide = HD.ridesIn(clh, tR)
   local bOk, r = commit(clh, vPos, bRide and MPZ.TrackMsg.Shown or nil), {}
-  for i, m in ipairs(tMap) do if bOk and m[1] then HD.theirs(nFrom, m[2], m[1]) end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
+  for i, m in ipairs(tMap) do if bOk and m[1] and not HD.bGoing then HD.theirs(nFrom, m[2], m[1]) end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
   if nSkip > 0 then L("PARTS: " .. nSkip .. " unknown here") end
   if not bOk and bRide then return "REFUSED|PARTS|a ride of the selection|" .. table.concat(r, ",") end
   return (bOk and "OK" or "REFUSED") .. "|PARTS|" .. table.concat(r, ",")
@@ -3864,6 +3884,7 @@ H.PATH = function(a)
 end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
 local SPA, PIH = api.world.GetWorldAPIs().spatial, api.world.GetWorldAPIs().PlayerInteractionHandler
+HD.SPA = SPA
 local function chunkAt(v)
   local best, bestD, next2
   for _, id in ipairs(SPA:CylinderQuery(v:PlusY(-1), v:PlusY(2), 0.6, SPA.Flag_Path, 0, 32) or {}) do
@@ -6104,6 +6125,189 @@ HD.noPathTick = function()   -- (something else was built since: the host looks 
     if t - x.t > 12 then table.remove(HD.tNoPath, i) uncovered("a path the host's game refuses, with something else built after it", 1, false, x.sAll) end
   end
 end
+-- TAKEN BACK BY ITSELF. The game can only take back the last step of all, and with three players building somebody else has nearly always done something
+-- since: counted in the real game on 27/12/2026, one step of another player was enough and nothing but a placed piece could be undone any more. So this
+-- player's change is reversed by a change of its own, told to the others as any other: what was moved goes back, what was deleted is put there again, what
+-- was placed is taken away. Only if everything is still as this player left it: nobody else's work is touched.
+-- e.tItems: { id, s = name, b = what it was before, a = what it is after }, as in the messages (nil: not there).
+HD.tAlone = {}   -- what was taken back like that and can be done again
+HD.groupText = function(rec, id, bGoing)   -- the group a part is in, for the day it is put back
+  local g = HD.groupOf(id)
+  if not g then return "" end
+  rec.tWasG = rec.tWasG or {}
+  local l = rec.tWasG[g] if not l then l = {} for _, m in ipairs(HD.SG:GetGroupMembers(g) or {}) do l[#l + 1] = m end rec.tWasG[g] = l end
+  return { g = g, l = l }
+end
+MPZ.tCoopCb.was = function(rec, p, obj)   -- (an edit begins: the part still is as it was)
+  if bRemote then return end
+  local id = obj:GetPlacementPartID()
+  if type(id) ~= "number" or not PL:GetPartResourceName(id) then return end
+  if p then p.sWas = xform(obj) p.nWas = id return end
+  rec.tWas = rec.tWas or {}
+  rec.nWas = (rec.nWas or 0) + 1
+  if rec.nWas > 400 then return end
+  local q = { obj = { GetPlacementPartID = function() return id end } }
+  if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, q, id) end
+  rec.tWas[id] = { s = PL:GetPartResourceName(id), sAt = xform(obj) .. partText(q), g = HD.groupText(rec, id) }
+end
+HD.itemsOf = function(rec)
+  if rec.bRide or rec.tBlueprint or #rec.tChunks + #rec.tSplines + #rec.tOutlines + #rec.tVolDel + #rec.tTerOps > 0 then return nil end
+  if #rec.tObjs + #rec.tDel > 400 then return nil end
+  local r, tNew, tDel = {}, HD.newIds(rec), {}
+  for _, id in ipairs(rec.tDel) do tDel[id] = true end
+  for _, p in ipairs(rec.tObjs) do
+    local id = p.obj:GetPlacementPartID()
+    if not tDel[id] then
+      local nT = tTerAct[p.obj]
+      if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
+      local x = { id = id, s = p.sKind == "PLACE" and p.sName or PL:GetPartResourceName(id), a = xform(p.obj) .. partText(p) .. HD.lastField(nT, id, tNew) }
+      if p.sKind ~= "PLACE" then
+        if not p.sWas or p.nWas ~= id then return nil end
+        local sSets = ""
+        if p.tSets and #p.tSets > 0 then
+          sSets = MPZ.PartSet.Before(p, id, function(n) return "\3" .. tostring(n) .. "\4" end)
+          if not sSets then return nil end   -- (a setting whose former value is not known)
+        end
+        x.b = p.sWas .. sSets
+      end
+      r[#r + 1] = x
+    end
+  end
+  for _, id in ipairs(rec.tDel) do
+    local w = type(id) == "number" and rec.tWas and rec.tWas[id]
+    if not w then return nil end
+    local sG = ""
+    if type(w.g) == "table" then
+      local t = {}
+      for _, m in ipairs(w.g.l) do if not tDel[m] and #t < 3 then t[#t + 1] = "\5" .. m .. "\6" end end
+      sG = "|TG" .. w.g.g .. (#t > 0 and ":" .. table.concat(t, ",") or "N")
+    end
+    r[#r + 1] = { id = id, s = w.s, b = w.sAt .. sG }
+  end
+  return r
+end
+HD.keepItems = function(e, tItems, tSent)
+  local ok = type(tItems) == "table" and e.tItems ~= false
+  for _, s in ipairs(tSent or {}) do if not (s:sub(1, 6) == "PLACE|" or s:sub(1, 5) == "MOVE|" or s:sub(1, 6) == "PARTS|" or s:sub(1, 7) == "DELETE|") then ok = false end end
+  if not ok then e.tItems = false return end
+  e.tItems = e.tItems or {}
+  for _, x in ipairs(tItems) do e.tItems[#e.tItems + 1] = x end
+end
+HD.pathsNear = function(p)   -- how many pieces of path are around a place
+  if not p then return nil end
+  local n = 0
+  for _ in pairs(HD.SPA:CylinderQuery(Vector3:new(p.x, -500, p.z), Vector3:new(p.x, 1000, p.z), 60, HD.SPA.Flag_Path, 0, 4000) or {}) do n = n + 1 end
+  return n
+end
+-- a ready-made building, once it stands: its parts, if it brought nothing else (a habitat, paths, water stay a matter of the game's own undo)
+HD.keepBuilding = function(sStep, new, nPaths, tBp)
+  local e
+  for i = #HD.tHist, 1, -1 do local x = HD.tHist[i] if x.who == 0 and x.t[#x.t] == sStep then e = x break end end
+  if not e or e.nMade then return end
+  e.nMade, e.tItems = 1, false
+  if not nPaths or HD.pathsNear(tBp) ~= nPaths or (tonumber(tBp and tBp.nLakes) or 1) ~= 0 then return end
+  local r = {}
+  for id, p in pairs(new) do if p.x and exists(id) then r[#r + 1] = { id = id, s = p.s, a = f9(p.x) .. "|" .. f9(p.y) .. "|" .. f9(p.z) } end end
+  if #r == 0 or #r > 400 then return end
+  table.sort(r, function(p, q) return p.id < q.id end)
+  e.tItems, e.bShort = r, true   -- (described in full when it is taken back)
+end
+HD.asLeft = function(id, s)   -- the part stands as that text says
+  local t = {} for x in (s .. "|"):gmatch("(.-)|") do t[#t + 1] = tonumber(x) if #t == 9 then break end end
+  local e = api.world.GetWorldAPIs().scenery_puppets:PlacementIDToEntityID(id)
+  if not e or not t[3] then return false end
+  local v = TRF:CalculateWorldPosition(e)
+  if math.abs(v:GetX() - t[1]) + math.abs(v:GetY() - t[2]) + math.abs(v:GetZ() - t[3]) > 0.06 then return false end
+  if not t[9] or type(TRF.CalculateWorldTransform) ~= "function" then return true end
+  local ok, d = pcall(function()
+    local m = TRF:CalculateWorldTransform(e)
+    local f, u = m:GetF(), m:GetU()
+    return math.abs(f:GetX() - t[4]) + math.abs(f:GetY() - t[5]) + math.abs(f:GetZ() - t[6]) + math.abs(u:GetX() - t[7]) + math.abs(u:GetY() - t[8]) + math.abs(u:GetZ() - t[9])
+  end)
+  return not ok or d < 0.1
+end
+HD.describe = function(tQ)   -- what these parts look like now: { id, s } gets a (read from an edit that is left undone)
+  local clh, tok, tC, rec = newHier(), api.entity.CreateRequestCompletionToken(), {}, {}
+  for i, q in ipairs(tQ) do tC[i] = clh:EditExistingPart(q.id, 0, tok) end
+  wait(function() return api.entity.HaveRequestsCompleted(tok) end)
+  for i, q in ipairs(tQ) do
+    local p = { obj = { GetPlacementPartID = function() return q.id end } }
+    local sAt = xform(clh:StartEditingPart_Scenery(tC[i]))
+    if MPZ.PartSet then pcall(MPZ.PartSet.FromCopy, p, q.id) end
+    local g = HD.groupText(rec, q.id)
+    q.a = sAt .. partText(p) .. (type(g) == "table" and "|TG" .. g.g .. "N" or "")
+  end
+end
+HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
+  local sFrom = sTo == "b" and "a" or "b"
+  local m, tQ = {}, {}
+  for _, x in ipairs(e.tItems) do
+    local q = m[x.id]
+    if not q then q = { id = x.id, s = x.s, b = x.b, a = x.a } m[x.id] = q tQ[#tQ + 1] = q else q.a = x.a end
+  end
+  local tP, tD = {}, {}
+  for _, q in ipairs(tQ) do
+    if q[sFrom] then
+      if not exists(q.id) or PL:GetPartResourceName(q.id) ~= q.s then return false, "part " .. q.id .. " is not there any more" end
+      if not known(q.id) then return false, "the others do not know part " .. q.id end
+      if not HD.asLeft(q.id, q[sFrom]) then return false, "part " .. q.id .. " was changed since" end
+    end
+  end
+  if e.bShort and sTo == "b" then HD.describe(tQ) end
+  for _, q in ipairs(tQ) do
+    if q[sFrom] and q[sTo] then if q[sFrom] ~= q[sTo] then tP[#tP + 1] = { q = q, s = "MOVE|\3" .. q.id .. "\4|" .. q[sTo] } end
+    elseif q[sFrom] then tD[#tD + 1] = q
+    elseif q[sTo] then tP[#tP + 1] = { q = q, bNew = true, s = "PLACE|" .. q.id .. "|" .. q.s .. "|" .. q[sTo] } end
+  end
+  if #tP + #tD == 0 then return true end
+  local function run(f, a)
+    HD.nWho, HD.bGoing = -1, true   -- (a change of its own, which no undo of the game takes back)
+    local ok, r = pcall(f, a)
+    HD.nWho, HD.bGoing = nil, nil
+    if not ok then error(r, 0) end
+    return tostring(r):sub(1, 3) == "OK|", tostring(r)
+  end
+  if #tP > 0 then
+    local t = {} for i, x in ipairs(tP) do t[i] = x.s:gsub("[\1-\6]", ""):gsub("|", "\29") end
+    local ok, r = run(H.PARTS, { "PARTS", table.concat(t, "\30") })
+    if not ok then return false, "the game does not allow it: " .. r:sub(1, 120) end
+    local tNum = {} for sO, sN in r:gmatch("(%d+):(%d+)") do tNum[tonumber(sO)] = tonumber(sN) end
+    t = {}
+    for i, x in ipairs(tP) do
+      local s = x.s
+      if x.bNew then local n = tNum[x.q.id] if not n then return false, "no number for a part put back" end s = "PLACE|" .. n .. s:sub(#("PLACE|" .. x.q.id) + 1) end
+      t[i] = s:gsub("|", "\29")
+    end
+    HD.nHist0 = 0 HD.step("?PARTS")
+    if next(tNum) ~= nil then HD.renumber(e, tNum) end
+    out("PARTS|" .. table.concat(t, "\30"))
+  end
+  if #tD > 0 then
+    local tHere, tThere = {}, {}
+    for i, q in ipairs(tD) do tHere[i], tThere[i] = q.id .. "~" .. q.s, pid(q.id) .. "~" .. q.s end
+    local ok, r = run(H.DELETE, { "DELETE", table.concat(tHere, ",") })
+    if not ok then return false, "the game does not allow it: " .. r:sub(1, 120) end
+    HD.nHist0 = 0 HD.step("?DELETE")
+    out("DELETE|" .. table.concat(tThere, ","))
+  end
+  if e.bShort and sTo == "b" then   -- (now it is known in full)
+    e.bShort = nil
+    for _, x in ipairs(e.tItems) do x.a = m[x.id].a end
+  end
+  return true
+end
+HD.renumber = function(e, tNum)   -- parts put back have new numbers: this step, those before it and those taken back name them
+  local function one(x)
+    for _, i in ipairs(x.tItems or {}) do
+      i.id = tNum[i.id] or i.id
+      for _, k in ipairs({ "a", "b" }) do if i[k] then i[k] = i[k]:gsub("([\3\5])(%d+)([\4\6])", function(p, n, q) return p .. (tNum[tonumber(n)] or n) .. q end) end end
+    end
+  end
+  local tSeen = {}
+  for _, x in ipairs(HD.tAlone) do tSeen[x] = true one(x) end
+  if not tSeen[e] then tSeen[e] = true one(e) end
+  for _, x in ipairs(HD.tHist) do if x == e then break end if not tSeen[x] then tSeen[x] = true one(x) end end
+end
 -- UNDOOWN|UNDO or REDO: this player's own Ctrl+Z, when the last step here is not that player's, or is a stroke in several pieces. (never sent)
 H.UNDOOWN = function(a)
   if not table.remove(HD.tOwn) then return "OK|UNDOOWN" end
@@ -6115,8 +6319,21 @@ H.UNDOOWN = function(a)
     if s then out(a[2] .. "|" .. s) HD.afterUndo(not bRedo and s or nil) end
     return "OK|UNDOOWN"
   end
-  if bRedo then return "OK|UNDOOWN" end
+  if bRedo then
+    local e = HD.tAlone[#HD.tAlone]
+    if not e then return "OK|UNDOOWN" end
+    local ok, sWhy = HD.goTo(e, "a")
+    if ok then HD.tAlone[#HD.tAlone] = nil e.bOver = nil L("redo: what was taken back by itself is there again")
+    else HD.tAlone = {} L("redo: not possible, " .. tostring(sWhy)) end
+    return "OK|UNDOOWN"
+  end
   local e for i = #HD.tHist, 1, -1 do if HD.tHist[i].who == 0 and not HD.tHist[i].bOver and not HD.tHist[i].bEmpty then e = HD.tHist[i] break end end
+  if e and e.tItems and #e.tItems > 0 then
+    local ok, sWhy = HD.goTo(e, "b")
+    if ok then e.bOver = true HD.tAlone[#HD.tAlone + 1] = e L("undo: this player's change is taken back by itself, others have built since")
+    else L("undo: not possible by itself, " .. tostring(sWhy)) HD.sayUndo() end
+    return "OK|UNDOOWN"
+  end
   local tHere, tThere = {}, {}
   for _, x in ipairs(e and #e.t == 1 and e.ids or {}) do
     if PL:GetPartResourceName(x.id) == x.sName and exists(x.id) and known(x.id) then tHere[#tHere + 1] = x.id .. "~" .. x.sName tThere[#tThere + 1] = pid(x.id) .. "~" .. x.sName end

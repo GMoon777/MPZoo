@@ -27,6 +27,11 @@ local tApi = {
     SetVistaPointFocusEntityID = { sKind = "e" }, SetVistaPointFocusSceneryPart = { sKind = "p" }, RemoveVistaPointFocusSceneryPart = {} },
 }
 local function remember(p, sKey, v, bList)
+  if p.sKind == "MOVE" and not p.tSets0 and M.FromCopy then
+    p.tSets0 = {}
+    local q = {} pcall(function() M.FromCopy(q, p.obj:GetPlacementPartID()) end)
+    p.tSets0 = q.tSets or {}
+  end
   p.tSets = p.tSets or {}
   if not bList then for i, x in ipairs(p.tSets) do if x.sKey == sKey then table.remove(p.tSets, i) break end end end
   p.tSets[#p.tSets + 1] = { sKey = sKey, v = v }
@@ -108,7 +113,7 @@ local function flexi(nPart)
 end
 local tById = {}   -- the last settings of each part changed in this session, whoever changed it
 M.Keep = function(id, tSets)
-  if type(id) ~= "number" or not tSets then return end
+  if type(id) ~= "number" or id < 0 or not tSets then return end
   local q = { tSets = tById[id] or {} }
   for _, x in ipairs(tSets) do remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil) end
   tById[id] = q.tSets
@@ -148,6 +153,19 @@ M.Text = function(p, pid)
   end
   M.nSent = M.nSent + 1
   return "|" .. table.concat(tIds, ",") .. "|" .. ser(t)
+end
+-- The settings a changed part had before, as text (nil: one of them is not known). Read when the first one is changed, and only those that are changed.
+M.Before = function(p, id, pid)
+  local tOld = {}
+  for _, x in ipairs(p.tSets0 or {}) do tOld[x.sKey] = x.v end
+  local q = { tSets = {}, obj = { GetPlacementPartID = function() return -1 end } }
+  for _, x in ipairs(p.tSets) do
+    local v = tOld[x.sKey]
+    if not v and x.sKey:sub(1, 7) == "colour:" then v = { "ResetCustomisation", x.v[2] } end
+    if not v then return nil end
+    remember(q, x.sKey, v)
+  end
+  return M.Text(q, pid)
 end
 -- the same settings, made on this game's edit object before the change is committed. Only what the lists above name is ever called.
 local tKind = { scenery_lights = "IsLightPart", scenery_signage = "IsSignPart" }

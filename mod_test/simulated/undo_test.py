@@ -11,6 +11,8 @@ W.gameterrain = any()
 rawset(W.gameterrain, "AddAttractBrushToChangeList", function(_, h, x, z)
   h.t[#h.t + 1] = { kind = "P", s = "dab", id = newId(), v = V:new(x, 0, z) }
 end)
+local des0 = HM.DestroyExistingPart
+HM.DestroyExistingPart = function(h, id) local c = des0(h, id) c.v, c.q = W.transform:CalculateWorldPosition(id), { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end } return c end
 rawset(W.editors, "CreateTerrainUndoOperationsHierarchy", W.editors.CreateUndoOperationsHierarchy)
 '''
 def drill(G, frames, loads):
@@ -23,7 +25,8 @@ def drill(G, frames, loads):
     local W, u = api.world.GetWorldAPIs(), api.undo
     local h = W.editors:CreateUndoOperationsHierarchy()
     local V3 = require("Vector3")
-    if sKind == "D" then h:DestroyExistingPart(id) else
+    if sKind == "D" then h:StartEditingParts_Scenery({ h:DestroyExistingPart(id) }) else   -- (as every tool of the game: SceneryEditHelper)
+
       local c = sKind == "P" and h:CreateNewPart(sName, 0) or h:EditExistingPart(id, 0, 0)
       h:StartEditingPart_Scenery(c):SetTransform({ q = { GetF = function() return V3:new(0, 0, 1) end, GetU = function() return V3:new(0, 1, 0) end }, v = V3:new(x, 0, z) })
     end
@@ -90,18 +93,40 @@ end''')
     check('the host does the same: only the six lamps go', all(has(x) == [False] * 3 for x in range(510, 516)) and all(has(x) == [True] * 3 for x in range(520, 526)) and same())
     press(1, 2); check('the last one who built takes back two', [has(x)[0] for x in range(520, 526)] == [True] * 4 + [False] * 2 and same())
     R4 = [True] * 4 + [False] * 2; rocks = lambda: [has(x)[0] for x in range(520, 526)]
-    press(1, 1, 'Redo'); check('... which redo does not bring back (each was taken away by itself), and nothing else happens', rocks() == R4 and same())
+    press(1, 1, 'Redo'); check('... redo brings one back, and nothing else happens', rocks() == [True] * 5 + [False] and same(), rocks())
+    press(1, 1, 'Redo'); press(1, 1); press(1, 1); check('... the other one too, and undo takes them away again', rocks() == R4 and same(), rocks())
     put(1, 'P', 'rock', 530, 1); press(1, 1); a = has(530); press(1, 1, 'Redo'); check('undo and redo of the last change work as ever', a == [False] * 3 and has(530) == [True] * 3 and same())
     seen = []
     for w in ('Undo', 'Redo') * 4: press(1, 1, w); seen.append(has(530)[0] == has(530)[1] == has(530)[2] == (w == 'Redo') and same())
     check('... eight times in turn, one press each', all(seen), seen)
     press(1, 1); press(0, 5, 'Redo'); check('redo of another player does not bring it back', has(530) == [False] * 3 and same())
-    # a move under a piece of somebody else: it can't be taken back, and nothing else goes instead
-    i0 = G[2].eval('(function() for id, s in pairs(PARK.parts) do if s:find("bench") then return id end end end)()')
+    # steps with somebody else's on top: reversed by themselves
+    part = lambda k, x: next((id for id, t in G[k].eval('PARK.parts').items() if ';%d.0000;' % x in t), None)
+    at = lambda k, id: str(G[k].eval('PARK.parts')[id])
+    i0 = G[2].eval('(function() for id, s in pairs(PARK.parts) do if s:find("bench") then return id end end end)()'); a0 = at(2, i0)
     n0 = len(zoo(0)); put(2, 'M', None, 540, 1, i0); put(0, 'P', 'lamp', 541, 1); press(2, 6)
-    check('a move with somebody\'s piece on top of it stays, and so does the piece', has(540) == [True] * 3 and has(541) == [True] * 3 and same())
+    check('a move with somebody\'s piece on top of it is taken back, and the piece stays', has(540) == [False] * 3 and at(2, i0) == a0 and has(541) == [True] * 3 and same(), (at(2, i0), a0))
+    press(2, 1, 'Redo'); check('... redo moves it again', has(540) == [True] * 3 and same())
+    press(2, 1); check('... and undo back', has(540) == [False] * 3 and at(2, i0) == a0 and same())
+    for k in (0, 1, 2):   # deleted: the host, a guest, the other one
+        o = (k + 1) % 3; x = 555 + k
+        put(o, 'P', 'tree', x, 1); put(k, 'D', None, 0, 0, part(k, x)); put(o, 'P', 'lamp', 551 + k, 1); gone = has(x)
+        press(k, 1); check('player %d: a deletion with another one\'s piece on top is taken back' % k, gone == [False] * 3 and has(x) == [True] * 3 and has(551 + k) == [True] * 3 and same(), (gone, has(x)))
+        put(o, 'M', None, x + 100, 1, part(o, x)); check('... the piece put back is the same one for everybody: another player moves it', has(x + 100) == [True] * 3 and has(x) == [False] * 3 and same(), (has(x), has(x + 100)))
+        press(k, 1, 'Redo'); check('... redo does not delete what somebody has moved since', has(x + 100) == [True] * 3 and same())
+        press(o, 1); check('... who takes its move back, and nothing else', has(x) == [True] * 3 and has(541) == [True] * 3 and same(), (has(x), has(x + 100)))
+    put(1, 'P', 'rock', 560, 1); i1 = part(1, 560); put(1, 'M', None, 561, 1, i1); put(1, 'M', None, 562, 1, i1); put(1, 'D', None, 0, 0, i1); put(0, 'P', 'lamp', 563, 1)
+    w = []
+    for x in (562, 561, 560, None): press(1, 1); w.append([has(q) for q in (560, 561, 562)] == [[q == x] * 3 for q in (560, 561, 562)] and same())
+    check('placed, moved twice, deleted, then somebody builds: four undos, one step each', all(w), w)
+    w = []
+    for x in (560, 561, 562, None): press(1, 1, 'Redo'); w.append([has(q) for q in (560, 561, 562)] == [[q == x] * 3 for q in (560, 561, 562)] and same())
+    check('... and four redos', all(w), w)
+    put(1, 'P', 'rock', 564, 1); put(0, 'M', None, 565, 1, part(0, 564)); press(1, 1)
+    check('placed by one, moved by another since: it stays where that one put it', has(565) == [True] * 3 and same(), has(565))
+    check('... and its player is told', any('Undo' in s for s in said(1)))
     put(2, 'P', 'tree', 542, 1); press(2, 1); check('... the next change of that player is taken back as usual', has(542) == [False] * 3 and has(541) == [True] * 3 and same())
-    put(2, 'M', None, 543, 1, i0); press(2, 1); check('a move is taken back when nothing came after it', has(543) == [False] * 3 and has(540) == [True] * 3 and same())
+    put(2, 'M', None, 543, 1, i0); press(2, 1); check('a move is taken back when nothing came after it', has(543) == [False] * 3 and at(2, i0) == a0 and same())
     # the brush
     dabs = lambda a, b: [sum(has(x)[k] for x in range(a, b)) for k in (0, 1, 2)]
     G[2].globals().stroke(700, 12); frames(400); check('a stroke of twelve dabs arrives', dabs(700, 712) == [12] * 3 and same(), dabs(700, 712))

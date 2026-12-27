@@ -33,7 +33,7 @@ RAW = {
 }
 undo = {}
 WORLD = "zoo 1"
-HD = { tLakeMsg = {}, fenceGone = function() return false end, fenceHand = function() end, who = function() return 0 end, accOf = function() return {} end, top = function() return nil, true end, tOwn = {}, fnPreview = nil, stepBack = function() return "?" end, step = function() end, can = function() return true end, echoUndone = function() end }
+HD = { tLakeMsg = {}, fenceGone = function() return false end, fenceHand = function() end, who = function() return 0 end, accOf = function() return {} end, keepItems = function() end, top = function() return nil, true end, tOwn = {}, fnPreview = nil, stepBack = function() return "?" end, step = function() end, can = function() return true end, echoUndone = function() end }
 PUP = { PlacementIDToAllEntityIDs = function(self, id) if OPEN then return { id } end return nil end }
 api = {  time = { GetTotalTimeUnscaled = function() return (MPZ and MPZ.nTicks or 0) / 30 end, GetTotalTime = function() return 0 end },world = { GetWorldAPIs = function() return { scenery_puppets = PUP, ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo }
 -- a session of coop.lua: the part of the file that minds the tool's preview, as it is

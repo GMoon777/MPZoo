@@ -732,6 +732,24 @@ M.AskFix = function(i, sSum, tMissing, tExtra)
   local x = tHeapBad[i]
   if not x or x.s ~= sSum .. " " .. sums(tWhere)[i] or HD and HD.unanswered and HD.unanswered() then return true end
   if MPZ.bNoPartFix or #tMissing + #tExtra == 0 then return false end
+  -- (the picture can be older than what was built since: a piece that stands here by now was given a second time, two in one place)
+  local function near(p, id) local ok, b = pcall(function() local e = W.scenery_puppets:PlacementIDToEntityID(id) local v = e and W.transform:CalculateWorldPosition(e) return v and math.max(math.abs(v:GetX() - p[2]), math.abs(v:GetY() - p[3]), math.abs(v:GetZ() - p[4])) < 0.3 end) return ok and b end
+  local tWant, bWant = {}, false
+  for _, p in ipairs(tMissing) do if p[1]:sub(1, 5) ~= "fence" then tWant[p[1]] = tWant[p[1]] or {} table.insert(tWant[p[1]], p) bWant = true end end
+  for _, p in ipairs(tExtra) do if type(p[5]) == "number" and (P:GetPartResourceName(p[5]) ~= p[1] or not near(p, p[5])) then return true end end
+  if bWant then
+    local tKnown = {} for _, p in ipairs(tWhere[i - 1]) do if type(p[5]) == "number" then tKnown[p[5]] = p end end
+    local id, last = 1, 0
+    while id <= M.nMaxPart and id <= last + 8000 do
+      local sName = P:GetPartResourceName(id)
+      if sName then
+        last = id
+        local q = tKnown[id]   -- (as in the picture: it was weighed already)
+        if tWant[sName] and not (q and q[1] == sName and near(q, id)) then for _, p in ipairs(tWant[sName]) do if near(p, id) then return true end end end
+      end
+      id = id + 1
+    end
+  end
   local tN, tE, tF, tKind, tAt, n = {}, {}, {}, {}, {}, 0
   for _, t in ipairs({ tMissing, tExtra }) do for k = #t, 1, -1 do if (MPZ.tWhereOdd[t[k][1]] or 0) >= 2 then table.remove(t, k) end end end
   -- (what stands here only first: a thing that stands elsewhere is taken away before it is given again)
