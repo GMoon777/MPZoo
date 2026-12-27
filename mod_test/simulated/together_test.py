@@ -55,10 +55,13 @@ check('... each bill paid once, to the shared balance', money() == (1000 - 600, 
 hub(1); send(1, 'a'); arrive(1, 'fox1'); back(1); frames(200); hub(2); send(2, 'b'); arrive(2, 'gnu1'); back(2); frames(100); home(2, 'gnu1'); frames(1500)
 check('one player\'s crate does not hold up another\'s animals', count(0) == 7, zoos())
 home(1, 'fox1'); frames(2500); check('... and its own follow', same(8) and loads() + [host('LOADS')] == n0, (zoos(), loads()))
+hub(1); send(1, 'a'); send(1, 'b'); arrive(1, 'ram1', 'ram2'); back(1); frames(200); home(1, 'ram1'); frames(600)
+check('of two animals sent together, the first is at the host before the second is out of its crate', count(0) == 9 and zoo(1).count('*') == 1, zoos())
+home(1, 'ram2'); frames(2500); check('... then the second, none of them twice', same(10) and loads() + [host('LOADS')] == n0, zoos())
 # a guest's connection lost and made again while both bring some
 hub(1); hub(2); send(1, 'a'); send(2, 'b'); arrive(1, 'owl1'); arrive(2, 'yak1'); back(1); back(2); frames(100); home(2, 'yak1')
 G[2].execute('EV[1] = -1'); G[0].execute('EV[#EV + 1] = -2'); UP.discard(2); frames(100)
-home(1, 'owl1'); frames(1500); check('a lost guest does not hold up the other one', 'owl1' in zoo(1) and count(0) == 9, zoos())
+home(1, 'owl1'); frames(1500); check('a lost guest does not hold up the other one', 'owl1' in zoo(1) and count(0) == 11, zoos())
 check('... nor stops the game', state()[:2] == [IDLE] * 2, state())
 # what the host's game can't make for a while: kept, through a load too, and made later
 newgame(); G[0].execute('NOGO = true')

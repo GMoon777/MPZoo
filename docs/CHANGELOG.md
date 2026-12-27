@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.9-gm35 - differences are put right in the background (fork)
+
+- **The message about Resynchronise is the last resort.** It came as soon as one action was refused, before the zoos had been compared. Now the difference is looked for
+  and put right first, without a load, and a player is only told when that has failed.
+- **Paths and ground** (`heal.lua`): where they differ, the host gives that guest the path as it was built, takes away pieces that should not be there and levels the ground
+  to its own height, looks again, and follows a path beyond the place it looked at. Ten looks at most, then the message. `MPZ.bNoHeal = true` switches it off.
+- **Lakes**: a missing one is filled, one too many is emptied. **Fences**: missing panels come with their posts and gate, extra ones go (`FENCEFIX`).
+- **A refused ride, pipe, fence, path or lake is told again** after 4, 12 and 40 seconds: what it needed is often there by then.
+- **Undo by place.** An undo no longer fails because somebody else built in between: what was placed is found by its place and taken away, and what a player's undo brought
+  back is given to the others.
+- **New animals are sent one by one**, as soon as each is in its habitat. Two tortoises waited twelve minutes for others that were still on their way.
+- Two repairs asked for in a row: when the host was busy, only one of them was counted as not done, and the other was given up too early.
+- More than 40 different things are put right 40 at a time instead of not at all.
+
 ## 0.5.9-gm34 - the piece in hand stays while others paint the ground (fork)
 
 - **The piece in hand no longer flashes while somebody paints or shapes the ground.** A brush sends ten changes a second. Each took the piece away, and once a second it
