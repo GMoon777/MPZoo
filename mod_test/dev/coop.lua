@@ -1608,7 +1608,7 @@ HD.stepName = function(s)
   end
   -- (these name nothing by number: the same text everywhere)
   if c == "BARRIER" then local t = {} for x in HD.fencePos(s):gmatch("[^;]+") do t[#t + 1] = x if #t == 12 then break end end return c .. #s .. " " .. table.concat(t, " ") end
-  if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
+  if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" or c == "LAKE" and a[5] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
   if c == "PATH" or c == "DELVOL" or c == "DELCHUNK" or c == "OUTLINE" then return c .. #s .. " " .. (s:sub(#c + 2, 60):gsub("[|%c]", " ")) end
   -- (with their place: an undo of one that a game had not been able to build took away the one built before it there, found 27/12/2026)
   if c == "BLUEPRINT" then return "?" .. c .. " " .. table.concat(a, " ", 3, math.min(5, #a)) end
@@ -4123,6 +4123,18 @@ HD.lakeRemOk = function(sOp, sRem)
   table.sort(t)
   return sRem == t[1] .. ";" .. t[2]
 end
+-- one of the lakes here as the message that makes it: what the game itself keeps to fill it again (TerrainEditMode.AsyncRespawnLakes)
+HD.lakeAsMsg = function(sAt)
+  local id = HD.lakeNear(sAt)
+  if not id or type(gt.GetLakeRespawnProperties) ~= "function" then return nil end
+  local p = gt:GetLakeRespawnProperties(id)
+  if type(p) ~= "table" or not p.sPrefabName or not p.sSurfaceMaterialName then return nil end
+  local vFill = p.vPointToFillFrom
+  if type(gt.FindLakeRefillPoint) == "function" then vFill = gt:FindLakeRefillPoint(id) or vFill end
+  vFill = vFill or gt:GetLakeFillPoint(id)
+  local s = encList(8, vFill, p.sPrefabName, p.sSurfaceMaterialName, p.sUndersideMaterialName, p.nCleanliness, p.nTemperature, p.tColourData, p.tParticleData)
+  return not s:find("[|\30]") and "LAKE|add|" .. s .. "|0|fix" or nil
+end
 HD.lakesLater = function()
   return function()
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -4333,6 +4345,7 @@ local function lakeNear(s)
   local ok, t = pcall(gt.FindLakesWithSphereCheck, gt, v, 1)
   return ok and t and t[1] or nil
 end
+HD.lakeNear = lakeNear   -- (used further up, where the name above is not known: a tool that emptied a lake during another player's action met nil there)
 -- packages of the terrain tool, made here as the sender made its own; kept until the stroke ends
 local tPkgMade, tTrk, bAutoPaint = {}, {}, false
 local tPkgFn = { CreateCompoundAutoPaintPackage = true, CreateTriPlanarBrushPackage = true, CreateHeightStampPackage = true }

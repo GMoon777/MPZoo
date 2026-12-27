@@ -292,6 +292,9 @@ M.Lakes = function(k, a)
     if #tExtra > 0 then local t = {} for i, p in ipairs(tExtra) do t[i] = p.s end give(k, "LAKE|del|" .. table.concat(t, ";")) n = n + 1 end
     for _, p in ipairs(tMissing) do
       local best, nBest = nil, 15
+      -- (as it is here; the water of a tank comes with its building, no message ever told it)
+      local okP, sP = pcall(HD.lakeAsMsg or function() end, p.s)
+      if okP and sP then best, nBest = sP, -1 elseif not okP then L("a lake here could not be described: " .. tostring(sP)) end
       for _, s in ipairs(M.tLakeMsg) do for sV in s:gmatch("v(%-?[%d%.e%-]+,%-?[%d%.e%-]+,%-?[%d%.e%-]+)") do
         local q = xyz(sV)
         local d = q and math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2) or 1e9
