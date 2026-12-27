@@ -17,6 +17,9 @@
   than 45 seconds for anything now. Water the host's game refuses is taken away at its player, and a repair of the lakes stops after three tries.
 - **Blueprints stand the same way round for everybody.** The game chooses the frame of a blueprint among several directions, so the movement of the whole is sent, as for
   rides. Each game compares some parts once it is placed and turns the building if needed.
+- **Editing a barrier joined to another one no longer stops the session or the game.** Panels that were saved without the post at one end are repaired by the host, with their gate; a post somebody has built on is never taken away; and "select everything joined" does not call the game's function on such a panel.
+- **Two players on the same piece of fence at once end up with the same fence**: the host tells everybody how the place looks. The comparison in the background knows every fence, also free ones, with their height and gate.
+- If the game leaves the session's task in the middle, another one goes on at once.
 - **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
   removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
   what was placed is taken away by itself; anything else stays, and the chat says so.

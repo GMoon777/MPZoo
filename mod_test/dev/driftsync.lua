@@ -587,6 +587,7 @@ end
 -- loop below keeps the time every frame.)
 local function wasStill() return api.time.GetTotalTimeUnscaled() - tHand end
 -- every part and every panel of a habitat's fence, in heaps: { [heap] = { { name, x, y, z }, ... } }
+M.nMapTiles = 6   -- (how far from the middle of the map the free fences are looked for, in steps of 200 m)
 local function places(Y)
   local t = {}
   for i = 0, HEAPS - 1 do t[i] = {} end
@@ -605,29 +606,59 @@ local function places(Y)
     if Y() then return nil end
   end
   if MPZ.FenceSync and MPZ.FenceSync.Still and not MPZ.FenceSync.Still() then return nil end   -- (a fence may be half replaced: another time)
+  local tSeen = {}
+  local function fence(o)
+    local d = o:GetAllData()
+    if not d.nEntityID or tSeen[d.nEntityID] then return end
+    tSeen[d.nEntityID] = true
+    if d.vBasePosStart and d.vBasePosEnd then
+      -- (its two ends in an order of their own: the same panel may be drawn the other way in another game)
+      local sA, sB, nA, nB = f3(d.vBasePosStart), f3(d.vBasePosEnd), d.nWorldHeightStart, d.nWorldHeightEnd
+      if sA > sB then nA, nB = nB, nA end
+      local function q(n) return type(n) == "number" and string.format("%d", math.floor(n * 4 + 0.25)) or "-" end
+      add("fence " .. tostring(d.sBoundaryType) .. (d.oAttachedProp and " with a gate" or "") .. " high " .. q(nA) .. " to " .. q(nB), (d.vBasePosStart + d.vBasePosEnd) / 2, sA .. ">" .. sB)
+    elseif d.vPos and not d.sPropName then
+      -- (a post that holds nothing: the posts of a panel are told by it)
+      local okP, tOn = pcall(W.habitatboundary.GetPanelsConnectedToControlPost, W.habitatboundary, o)
+      if okP and type(tOn) == "table" and next(tOn) == nil then add("fence post", d.vPos, f3(d.vPos) .. ">" .. f3(d.vPos)) end
+    end
+  end
   pcall(function()
-    local tSeen = {}
     for _, e in ipairs(W.habitat:GetHabitats() or {}) do
       if W.habitat:IsHabitatBoundaryComplete(e) then
         for _, x in pairs(W.habitatboundary:GetBoundaryObjectsForHabitat(W.habitat:GetHabitatIDFromEntityID(e)) or {}) do
-          if type(x) == "table" then for o in pairs(x) do if type(o) ~= "number" and type(o) ~= "string" then
-            local d = o:GetAllData()
-            if d.vBasePosStart and not tSeen[d.nEntityID] then
-              tSeen[d.nEntityID] = true
-              add("fence " .. tostring(d.sBoundaryType) .. (d.oAttachedProp and " with a gate" or ""), (d.vBasePosStart + d.vBasePosEnd) / 2, f3(d.vBasePosStart) .. ">" .. f3(d.vBasePosEnd))
-            end
-          end end end
+          if type(x) == "table" then for o in pairs(x) do if type(o) ~= "number" and type(o) ~= "string" then fence(o) end end end
         end
       end
     end
   end)
+  -- ... and the ones that close no habitat, which are in no list of the game: looked for all over the map
+  if W.spatial and W.spatial.CylinderQuery then
+    local V = require("Vector3")
+    for i = -M.nMapTiles, M.nMapTiles do
+      for j = -M.nMapTiles, M.nMapTiles do
+        pcall(function()
+          for _, e in ipairs(W.spatial:CylinderQuery(V:new(i * 200, -1000, j * 200), V:new(i * 200, 3000, j * 200), 150, W.spatial.Flag_HabitatBoundary, 0, 16384) or {}) do
+            local bHit, oPanel, oPost = W.habitatboundary:GetBoundaryObjectFromEntity(e)
+            local o = bHit and (oPost or oPanel)
+            if o then fence(o) end
+          end
+        end)
+      end
+      if Y() then return nil end
+      if MPZ.FenceSync and MPZ.FenceSync.Still and not MPZ.FenceSync.Still() then return nil end
+    end
+  end
   return t
 end
 local function sums(t)
   local r = {}
   for i = 0, HEAPS - 1 do
     local n = 0
-    for _, x in ipairs(t[i]) do n = (n + hash(string.format("%s@%d,%d,%d", x[1], math.floor(x[2] * 2 + 0.25), math.floor(x[3] * 2 + 0.25), math.floor(x[4] * 2 + 0.25)))) % 1000000007 end
+    for _, x in ipairs(t[i]) do
+      local f = x[1]:sub(1, 5) == "fence" and 10 or 2   -- (two fences must meet: a hand's breadth is a gap)
+      n = (n + hash(string.format("%s@%d,%d,%d", x[1], math.floor(x[2] * f + 0.25), math.floor(x[3] * f + 0.25), math.floor(x[4] * f + 0.25)))) % 1000000007
+    end
     r[i + 1] = #t[i] .. "/" .. n
   end
   return r
@@ -654,7 +685,7 @@ MPZ.Coop.H.WHEREQ = function(a)
   local r, tNo, tNames = {}, {}, {}
   for k, x in ipairs(t) do
     if not tNo[x[1]] then tNames[#tNames + 1] = x[1] tNo[x[1]] = #tNames end
-    r[k] = string.format("%d,%.2f,%.2f,%.2f", tNo[x[1]], x[2], x[3], x[4])
+    r[k] = string.format("%d,%.3f,%.3f,%.3f", tNo[x[1]], x[2], x[3], x[4])
   end
   return "WHEREA|" .. i .. "|" .. table.concat(tNames, ";") .. "|" .. table.concat(r, ";") .. "|" .. sums(tWhere)[i]
 end
@@ -670,7 +701,7 @@ M.Unpaired = function(t1, t2)
       local l = tAt[key(p[1], math.floor(p[2]) + i, math.floor(p[4]) + j)]
       for n, q in ipairs(l or {}) do
         local d = math.max(math.abs(q[1] - p[2]), math.abs(q[2] - p[3]), math.abs(q[3] - p[4]))
-        if d < 0.3 and (not nBest or d < nBest) then best, nBest, tIn = n, d, l end
+        if d < (p[1]:sub(1, 5) == "fence" and 0.06 or 0.3) and (not nBest or d < nBest) then best, nBest, tIn = n, d, l end
       end
     end end
     if best then table.remove(tIn, best)
@@ -736,8 +767,12 @@ MPZ.Coop.H.WHEREF = function(a)
   end
   if (a[5] or "") ~= "" then HD.fixPart(nil, a[5]) end
   if #tF > 0 or (a[6] or "") ~= "" then
-    local ok, r = pcall(HD.fenceGive, nil, tF, (a[6] or ""):gsub("[^%d%.,;>e%+%-]", ""))
-    if ok then n = n + r else L("fences can't be given again: " .. tostring(r)) end
+    -- (how it looks at all these places, for everybody: there and as it should be, nothing is done)
+    local tAt = {}
+    for _, s in ipairs(tF) do for x in s:gmatch("[^>]+") do tAt[#tAt + 1] = x end end
+    for x in (a[6] or ""):gmatch("[^>;]+") do if x:find("^%-?%d[%d%.e%+%-]*,%-?%d[%d%.e%+%-]*,%-?%d[%d%.e%+%-]*$") and #tAt < 400 then tAt[#tAt + 1] = x end end
+    local ok, r = pcall(HD.fenceAsk, nil, table.concat(tAt, ";"))
+    if ok then n = n + #tF else L("fences can't be given again: " .. tostring(r)) end
   end
   for _, p in ipairs(tP) do
     local ok, err = pcall(HD.fixPart, p)

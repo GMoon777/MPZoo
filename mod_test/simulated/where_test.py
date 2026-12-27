@@ -4,15 +4,24 @@ import os, sys
 from lupa.lua53 import LuaRuntime
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SRC = open(os.path.join(HERE, 'dev', 'driftsync.lua'), encoding='utf8').read()
 MOCK = r"""NOW, SENT, ASKED, DIFF, PARTS, PICT = 0, {}, 0, {}, {}, "p"
-local function V(x, y, z) return { GetX = function() return x end, GetY = function() return y end, GetZ = function() return z end } end
+local mt = {} mt.__index = mt
+local function V(x, y, z) return setmetatable({ x = x, y = y, z = z }, mt) end
+mt.new = function(_, x, y, z) return V(x, y, z) end mt.GetX = function(v) return v.x end mt.GetY = function(v) return v.y end mt.GetZ = function(v) return v.z end
+mt.__add = function(a, b) return V(a.x + b.x, a.y + b.y, a.z + b.z) end mt.__div = function(a, n) return V(a.x / n, a.y / n, a.z / n) end
+require = function() return mt end
+FENCES = {}   -- entity id -> its data: in no list of the game, only found by place
+function fence(id, x1, z1, x2, z2, s, h) FENCES[id] = { nEntityID = id, vBasePosStart = V(x1, 0, z1), vBasePosEnd = V(x2, 0, z2), sBoundaryType = s, nWorldHeightStart = h, nWorldHeightEnd = 2 } end
+function post(id, x, z) FENCES[id] = { nEntityID = id, vPos = V(x, 0, z) } end
 local any any = function() return setmetatable({}, { __index = function(_, k) return function() return {} end end }) end
-local W = setmetatable({ placement = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id][1] end, HasCommittedData = function(_, id) return PARTS[id][5] ~= "hand" end },
+local function obj(id) return { GetAllData = function() return FENCES[id] end } end
+local W = setmetatable({ spatial = { Flag_HabitatBoundary = 1, CylinderQuery = function(_, a, b, r) local t = {} for id, d in pairs(FENCES) do local p = d.vPos or d.vBasePosStart if (p.x - a.x) ^ 2 + (p.z - a.z) ^ 2 < r * r then t[#t + 1] = id end end return t end },
+  habitat = { GetHabitats = function() return {} end }, habitatboundary = { GetPanelsConnectedToControlPost = function() return {} end, GetBoundaryObjectFromEntity = function(_, id) if FENCES[id].vPos then return true, nil, obj(id) end return true, obj(id) end }, placement = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id][1] end, HasCommittedData = function(_, id) return PARTS[id][5] ~= "hand" end },
   scenery_puppets = { PlacementIDToEntityID = function(_, id) return id end },
   transform = { CalculateWorldPosition = function(_, id) local p = PARTS[id] return p[2] and V(p[2], p[3], p[4]) end } }, { __index = function() return any() end })
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end, GetTotalTime = function() return NOW end },
   undo = { IsBusy = function() return false end }, task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) return 1 end, YieldFrame = function() coroutine.yield() return false end } }
 TASKS = {}
-MPZ = { log = function() end, sCoopPeer = PEER, tTasks = {}, Coop = { H = {}, tStats = { nSent = 0, nRecv = 0 }, HD = { volPrint = function(s) return PICT end }, N = { send = function(s) SENT[#SENT + 1] = s end } },
+MPZ = { log = function() end, sCoopPeer = PEER, tTasks = {}, Coop = { H = {}, tStats = { nSent = 0, nRecv = 0 }, HD = { fixPart = function() end, fenceAsk = function(k, s) TOLD = s end, volPrint = function(s) return PICT end }, N = { send = function(s) SENT[#SENT + 1] = s end } },
   Link = { sRole = PEER and "guest" or "host", Resync = function() ASKED = ASKED + 1 end, Auto = function(s) ASKED = ASKED + 1 if s:find("^parts") then FORPARTS = (FORPARTS or 0) + 1 end end, Differs = function(k, s) DIFF[#DIFF + 1] = k .. " " .. s end } }
 function frame() NOW = NOW + 0.1 for _, c in ipairs(TASKS) do if coroutine.status(c) ~= "dead" then local ok, e = coroutine.resume(c) if not ok then error(e) end end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end local h = MPZ.Coop.H[a[1]] return h and h(a) end
@@ -54,6 +63,18 @@ check('a part in hand, a group without a place: no difference', p.G.globals().AS
 p = Pair(Z, Z[:-1]); p.G.execute('MPZ.bNoPartFix = true'); p.play(28); told = p.G.globals().MPZ['Drift']['sPartsOdd']; check('a part that is missing: named', told == 'ball missing here 1', told)
 p.play(60); n1 = p.G.globals().FORPARTS; T = p.G.globals().MPZ['sPartsTold']; p.G.execute('MPZ.Drift.Uninstall() TASKS = {} NOW = NOW + 1000'); p.G.execute(SRC); p.play(300)
 check('... still missing after a load: not asked for again', n1 == 1 and T == told and p.G.globals().FORPARTS == 1, (n1, T, p.G.globals().FORPARTS))
+# fences, also those that close no habitat
+F = 'fence(501, 500, 300, 504, 300, "Wood", 2) fence(502, 504, 300, 504, 304, "Wood", 3) post(503, -700, 20)'
+def fences(name, host, guest, places):
+    q = Pair(Z, Z); q.H.execute(F + host); q.G.execute(F + guest); q.play(120); t = q.H.globals().TOLD
+    check(name, (t is None and places is None) or t and places and all(x in t.split(';') for x in places), t); return q
+fences('the same fences, one drawn the other way round: nothing told', '', ' fence(502, 504, 304, 504, 300, "Wood", 2) FENCES[502].nWorldHeightEnd = 3', None)
+fences('a free fence missing at the guest: the host tells how it looks there', '', ' FENCES[501] = nil', ['500,0,300', '504,0,300'])
+fences('... one too many', '', ' fence(504, 504, 304, 509, 304, "Wood", 2)', ['504,0,304', '509,0,304'])
+fences('... of another kind', '', ' FENCES[501].sBoundaryType = "Glass"', ['500,0,300', '504,0,300'])
+fences('... higher', '', ' FENCES[502].nWorldHeightStart = 5', ['504,0,300', '504,0,304'])
+fences('... ends a hand further on', '', ' fence(502, 504, 300, 504, 304.15, "Wood", 3)', ['504,0,304', '504,0,304.15'])
+fences('a post alone', '', ' FENCES[503] = nil', ['-700,0,20'])
 H = Pair(Z, Z); g = H.H
 g.execute("MPZ.Coop.HD.touched('PATH|85.4,2.1,-442.5|85.0,2.2,-477.8|b1')"); H.all.clear(); H.play(20)
 m = [x for x in H.all if x.startswith('SAMEQ|')]; check('a path laid: looked at once, when nobody builds', len(m) == 1 and '85.400,2.100,-442.500' in m[0] and '85.000,2.200,-477.800' in m[0], m)

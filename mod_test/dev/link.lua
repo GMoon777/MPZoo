@@ -1683,6 +1683,8 @@ M.Tick = function()
     if not M.tPumpDead then M.tPumpDead, M.nPumpTask = t, nTask end
     if t - M.tPumpDead > 10 and nTask - M.nPumpTask > 100 then
       M.tPumpDead = nil
+      local okS, sS = pcall(function() return MPZ.Coop.Stuck() end)
+      MPZ.log("LINK the session does not answer: " .. tostring(sS):sub(1, 1500))
       M.StopSession("the session did not answer for 10 s")
       M.bAsked = false
       if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "MPZoo ne répondait plus dans votre jeu : le zoo est resynchronisé.", "MPZoo had stopped answering in your game: the zoo is synchronised again.", true) end
