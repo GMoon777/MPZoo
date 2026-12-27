@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.9-gm40 - water placed by two players at once (fork)
+
+- **The water tool stayed on "place" for ever when two players placed water at the same time**, and no window opened any more, not even Multiplayer. The other player's water
+  used the game's only lake preview; this player's was dropped, though the others already had it, and the tool waited for it. It is now worked out again and placed after it.
+- If its place is taken by then, the chat says so and the lakes are compared.
+- **No tool waits for ever any more**: 20 seconds at most for something placed, 45 for a preview. The game can then close the tool and open its windows.
+- **The water repair went round in circles** (61 tries in a few minutes, 48 refusals), and each round put the tools of both players aside. Three tries for a difference now.
+- Water the host's game refuses is taken away at its player, who is told. It isn't told again and again.
+- Two players who empty the same lake: the second preview is dropped instead of given back for a lake that is gone.
+- New test: `simulated/water_test.py`.
+
 ## 0.5.9-gm39 - copying several objects at once (fork)
 
 - **The host's game crashed right after a change of four objects at once.** Most likely they were copies: the mod asked the game about the colours, texts and lights of the

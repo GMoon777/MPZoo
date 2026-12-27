@@ -1,1 +1,1 @@
-return "0.5.9-gm39"
+return "0.5.9-gm40"

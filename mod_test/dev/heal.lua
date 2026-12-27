@@ -263,7 +263,12 @@ H.HEALA = function(a)
 end
 -- the lakes of guest k are not the host's (a: its answer to LPRINT, with its own list), or a guest saw it
 M.Lakes = function(k, a)
-  if MPZ.sCoopPeer then N.send("HEALQ|lakes") return end
+  if MPZ.sCoopPeer then
+    if M.tLakeAsked and now() - M.tLakeAsked < 5 then return end   -- (the host's next look comes by itself)
+    M.tLakeAsked = now()
+    N.send("HEALQ|lakes")
+    return
+  end
   local function list(s) local t = {} for x in tostring(s or ""):gmatch("[^;]+") do local p = xyz(x) if p then p.l, p.s = tonumber(x:match(",([^,]+)$")), x:match("^[^,]+,[^,]+,[^,]+") t[#t + 1] = p end end return t end
   local mine, theirs = list(HD.lakes()), list(a[4])
   local function near(p, t, n) for _, q in ipairs(t) do if math.abs(p.x - q.x) < n and math.abs(p.y - q.y) < n and math.abs(p.z - q.z) < n then return q end end end
@@ -271,8 +276,15 @@ M.Lakes = function(k, a)
   for _, p in ipairs(mine) do local q = near(p, theirs, 1) if not q then tMissing[#tMissing + 1] = p elseif math.abs((p.l or 0) - (q.l or 0)) > 0.25 then nLevel = nLevel + 1 end end
   for _, p in ipairs(theirs) do if not near(p, mine, 1) then tExtra[#tExtra + 1] = p end end
   if #tMissing + #tExtra + nLevel == 0 then M.tLakeTry[k] = nil return end   -- (the last figure of a place)
+  -- (Three tries for the same difference, one at a time, then silence. Every answer used to count as a try and to call for the next one: 61 in a
+  -- few minutes on 27/12/2026, and each put the tools of both players aside.)
+  local tK = {} for _, p in ipairs(tMissing) do tK[#tK + 1] = "-" .. p.s end for _, p in ipairs(tExtra) do tK[#tK + 1] = "+" .. p.s end
+  local sKey = table.concat(tK, ";") .. "|" .. nLevel
   local x = M.tLakeTry[k]
-  if not x or now() - x.t > 600 then x = { n = 0 } M.tLakeTry[k] = x end
+  if not x or now() - x.t > 600 or x.sKey ~= sKey and x.nAll < 12 then x = { n = 0, t = now(), nAll = x and now() - x.t <= 600 and x.nAll or 0, tAgain = x and x.tAgain } M.tLakeTry[k] = x end
+  x.sKey = sKey
+  if x.tAgain or x.n > 3 then return end
+  x.nAll = x.nAll + 1
   x.n, x.t = x.n + 1, now()
   L("guest " .. k .. ": lakes: " .. #tMissing .. " missing, " .. #tExtra .. " too many, " .. nLevel .. " of another level, try " .. x.n)
   local n = 0
