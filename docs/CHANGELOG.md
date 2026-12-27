@@ -15,6 +15,8 @@
   the host's game.
 - **Water placed by two players at once**: both are placed. The second was dropped, and its tool waited for it for ever, with no window opening any more. No tool waits longer
   than 45 seconds for anything now. Water the host's game refuses is taken away at its player, and a repair of the lakes stops after three tries.
+- **Blueprints stand the same way round for everybody.** The game chooses the frame of a blueprint among several directions, so the movement of the whole is sent, as for
+  rides. Each game compares some parts once it is placed and turns the building if needed.
 - **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
   removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
   what was placed is taken away by itself; anything else stays, and the chat says so.
