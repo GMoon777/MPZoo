@@ -4643,16 +4643,40 @@ local tBMap = MPZ.Coop.tBoundaryMap
 local function fenceAt(v, w) return v and w and math.abs(v:GetX() - w:GetX()) < 0.05 and math.abs(v:GetY() - w:GetY()) < 0.05 and math.abs(v:GetZ() - w:GetZ()) < 0.05 end
 -- the fences at a place, with all that is joined to them: a fence that closes no habitat (its gate taken away, or loaded with the zoo
 -- as it was) is in no list of the game, and nothing done to it was made in the other games
+-- What is joined to a fence, from post to panel to post. The game has a function for it (GetAllConnectedBoundaryObjects, a double click with the
+-- fence tool): for the panel that joined a free fence to a glass wall it raised an error that no pcall catches and that leaves the coroutine for
+-- ever. The session was gone without a word, ten seconds later the host sent its zoo to everybody, eight times in nine minutes (27/12/2026).
+-- tSeen: what was walked through already, by entity id. add is given everything found, and nothing is walked twice.
+HD.joined = function(o, add, tSeen)
+  local bAny, tTo, i = false, { o }, 1
+  tSeen = tSeen or {}
+  while tTo[i] and i <= 20000 do
+    local x = tTo[i]
+    i = i + 1
+    local okD, d = pcall(function() return x:GetAllData() end)
+    if okD and type(d) == "table" and d.nEntityID and not tSeen[d.nEntityID] then
+      tSeen[d.nEntityID] = true
+      if add(x) then bAny = true end
+      if d.vBasePosStart then
+        tTo[#tTo + 1], tTo[#tTo + 2] = d.oStartControlPost, d.oEndControlPost
+        if d.oAttachedProp and add(d.oAttachedProp) then bAny = true end
+      elseif d.vPos and not d.sPropName then
+        local okP, t = pcall(hb.GetPanelsConnectedToControlPost, hb, x)
+        for _, q in ipairs(okP and type(t) == "table" and t or {}) do tTo[#tTo + 1] = q end
+      end
+    end
+  end
+  return bAny
+end
 HD.fencesNear = function(v, add)
-  local bAny = false
+  local bAny, tWalked = false, {}
   for _, e in ipairs(SPA:CylinderQuery(v:PlusY(-1.5), v:PlusY(3), 0.6, SPA.Flag_HabitatBoundary, 0, 512) or {}) do
     local ok, bHit, oPanel, oPost, oProp, oPillar = pcall(hb.GetBoundaryObjectFromEntity, hb, e)
     local o = ok and bHit and (oPost or oPanel or oProp or oPillar)
     if o then
       if add(o) then bAny = true end
       if oPost or oPanel then
-        local okA, t = pcall(hb.GetAllConnectedBoundaryObjects, hb, o)
-        for _, x in pairs(okA and type(t) == "table" and t or {}) do if type(x) == "table" then for q in pairs(x) do if type(q) == "userdata" and add(q) then bAny = true end end end end
+        if HD.joined(o, add, tWalked) then bAny = true end
       end
     end
   end
@@ -4667,9 +4691,10 @@ local function allFences()
   local function addSelection(t) for _, x in pairs(type(t) == "table" and t or {}) do if type(x) == "table" then for o in pairs(x) do if type(o) ~= "number" and type(o) ~= "string" then add(o) end end end end end
   local WA = api.world.GetWorldAPIs()
   for _, h in ipairs(WA.habitat:GetHabitats() or {}) do pcall(function() addSelection(hb:GetBoundaryObjectsForHabitat(WA.habitat:GetHabitatIDFromEntityID(h))) end) end
+  local tWalked = {}
   for _, e in pairs(MPZ.Coop.tFences) do
     local okE, bHit, oPanel, oPost = pcall(hb.GetBoundaryObjectFromEntity, hb, e)
-    if okE and bHit and add(oPost or oPanel) then pcall(function() addSelection(hb:GetAllConnectedBoundaryObjects(oPost or oPanel)) end) end
+    if okE and bHit and (oPost or oPanel) then HD.joined(oPost or oPanel, add, tWalked) end
   end
   tAll.add = add
   return tAll
@@ -4911,12 +4936,12 @@ local function applyBarrier(a, bLocal)
     return oPost or oPanel
   end
   -- (what was taken back or built a moment ago is finished first, and nothing of it is still being shown when the fences are read)
-  HD.mark("fence: the tool")
+  HD.stage("fence: the tool")
   if bLocal then wait(function() return not api.undo.IsPreviewingChangeList() end) else acquire() end
-  HD.mark("fence: undo busy")
+  HD.stage("fence: undo busy")
   wait(function() return not api.undo.IsBusy() end)
   HD.rest(8)
-  HD.mark("fence: what it counts on")
+  HD.stage("fence: what it counts on")
   -- Every fence the message counts on is looked for before anything is begun: one that was missing stopped the action between the beginning
   -- and the end of a change of the paths and fences, which was then left open in the game.
   do
@@ -4930,7 +4955,7 @@ local function applyBarrier(a, bLocal)
     end end
     for i = 4, 5 do if a[i] and a[i] ~= "" then for _, id in ipairs((decList(a[i]))) do existing(id) end end end
   end
-  HD.mark("fence: hierarchy")
+  HD.stage("fence: hierarchy")
   local h = bLocal and ed:CreateUndoOperationsHierarchy() or prevCreate(ed)
   -- as the game's fence tool sets its hierarchy up (HabitatBoundaryEditMode._CreateChangeListHierarchy, _HandleLakesInLimbo)
   pcall(function() h:SetBoundaryEditPreviewModeModifyVolumes(true) end)
@@ -4940,7 +4965,7 @@ local function applyBarrier(a, bLocal)
   gt:SetTerrainEditOpGridRenderingEnabled(top, false)
   local bcl = h:GetHabitatBoundaryChangeList()
   -- the water a fence cuts off or joins is kept aside by the game while the fence is edited, as with the tool
-  HD.mark("fence: water")
+  HD.stage("fence: water")
   local okLL, errLL = pcall(function()
     if hb:IsLakesInLimboEnabled() and not bcl:IsLakesInLimboEnabled() then
       bcl:SetLakesInLimboEnabled(true)
@@ -4948,7 +4973,7 @@ local function applyBarrier(a, bLocal)
     end
   end)
   if not okLL then L("fence: water kept aside -> " .. tostring(errLL)) end
-  HD.mark("fence: block")
+  HD.stage("fence: block")
   h:BeginVolumeModificationsBlock()
   local tNew, tNewPanels, tNewProps, tHabNew, nChg = {}, {}, {}, {}, 0
   -- a habitat that is there already keeps the number it has in this game (a gate moved, a visitor's way in put beside the first one)
@@ -4998,7 +5023,7 @@ local function applyBarrier(a, bLocal)
     end
   end
   -- posts changed where they stand: the panels are still given the post itself, not what it becomes
-  HD.mark("fence: posts changed")
+  HD.stage("fence: posts changed")
   local tChg = {}
   local function pairsOf(sList, fn) if sList and sList ~= "" then local t = decList(sList) for i = 1, #t - 1, 2 do if type(t[i]) ~= "string" or type(t[i + 1]) ~= "table" then error("changed fence not understood") end fn(t[i], t[i + 1]) end end end
   pairsOf(a[12], function(sOld, t)
@@ -5014,7 +5039,7 @@ local function applyBarrier(a, bLocal)
     HD.colours(t) local n = hb:CreateNewControlPost() n:FillData(t) bcl:ChangeControlPost(o, n)
   end)
   local function post(id, v) for _, p in ipairs(tNew) do if p.id == id then return p.o end end return tChg[id] or existing(id, v) end
-  HD.mark("fence: panels")
+  HD.stage("fence: panels")
   local tGone = {}
   pairsOf(a[13], function(sOld, t)
     local o = existing(sOld)
@@ -5056,7 +5081,7 @@ local function applyBarrier(a, bLocal)
     end
   end
   for _, p in ipairs(tNewProps) do bcl:AddAttachableProp(p.o) end   -- (after the panel that holds it)
-  HD.mark("fence: what goes")
+  HD.stage("fence: what goes")
   local function gone(o) local n = o:GetAllData().nEntityID if n then MPZ.Coop.tFences[n] = nil end return o end
   if a[5] and a[5] ~= "" then for _, id in ipairs((decList(a[5]))) do local o = gone(existing(id)) tGone[#tGone + 1] = o bcl:RemovePanel(o) end end
   if a[4] and a[4] ~= "" then for _, id in ipairs((decList(a[4]))) do bcl:RemoveControlPost(gone(existing(id))) end end
@@ -5065,18 +5090,18 @@ local function applyBarrier(a, bLocal)
   -- (as the tool of the game does before it shows its change)
   if (a.fnEdit or bMoved or #tNewProps > 0) and bcl.RefreshAdjacentPosts then bcl:RefreshAdjacentPosts() end
   if a[8] and #a[8] + #(a[9] or "") + #(a[10] or "") + #(a[11] or "") > 0 then HD.applyRoofs(a, hb, bcl) end
-  HD.mark("fence: end of block")
+  HD.stage("fence: end of block")
   h:EndVolumeModificationsBlock()
   local fPreview, fCommit = bLocal and undo.PreviewChangeList or prevPreview, bLocal and undo.CommitPreview or prevCommit
   if bLocal then wait(function() return not api.undo.IsPreviewingChangeList() end) else acquire() end
-  HD.mark("fence: preview")
+  HD.stage("fence: preview")
   local cl = h:GetFullUndoChangeList()
   local wt, pt = fPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = fPreview(cl) end
-  HD.mark("fence: preview being made")
+  HD.stage("fence: preview being made")
   wait(function() return api.undo.IsOperationComplete(wt) end)
   HD.rest()
-  HD.mark("fence: may it be made")
+  HD.stage("fence: may it be made")
   hb:AddCashDeltaOperation(bcl, false)
   h:SetPerformTerrainModificationsModifyVolumes(true)
   local b, n = api.undo.CanCommitPreview(pt), 0
@@ -5088,20 +5113,20 @@ local function applyBarrier(a, bLocal)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return "REFUSED|BARRIER|" .. tostring(b) .. " " .. sR
   end
-  HD.mark("fence: commit")
+  HD.stage("fence: commit")
   wt = fCommit(pt)
-  HD.mark("fence: being made")
+  HD.stage("fence: being made")
   wait(function() return api.undo.IsOperationComplete(wt) end)
-  HD.mark("fence: checkpoint")
+  HD.stage("fence: checkpoint")
   api.undo.Checkpoint({})
   coroutine.yield()
-  HD.mark("fence: numbers")
+  HD.stage("fence: numbers")
   for _, l in ipairs({ tNew, tNewPanels }) do for _, p in ipairs(l) do
     local n = p.o:GetAllData().nEntityID
     if n then MPZ.Coop.tFences[n] = n end
     if p.id then tBMap[p.id] = n end   -- (the tests name them)
   end end
-  HD.mark("fence: done")
+  HD.stage("fence: done")
   return "OK|BARRIER|posts=" .. #tNew .. " panels=" .. #tNewPanels .. " gates=" .. #tNewProps .. " changed=" .. nChg
 end
 H.BARRIER = function(a) return applyBarrier(a, false) end
@@ -5218,7 +5243,7 @@ end
 -- here goes on just after them. When that object is not run (no zoo yet, or a game that changed), the task does it, as before.
 HD.tAt, HD.nToolBeat = {}, nil
 -- What a change of a fence is doing: the session once stopped in the middle of one without a word (27/12/2026), and nothing told where.
-HD.mark = function(sStep) HD.sMark, HD.nMark = sStep, MPZ.nTicks if MPZ.bMarkAll then L("mark " .. sStep) end end
+HD.stage = function(sStep) HD.sMark, HD.nMark = sStep, MPZ.nTicks if MPZ.bMarkAll then L("mark " .. sStep) end end
 MPZ.Coop.Stuck = function()
   local t = {}
   for i, o in ipairs(HD.tAt) do
@@ -5227,7 +5252,20 @@ MPZ.Coop.Stuck = function()
   end
   return "tick " .. tostring(MPZ.nTicks) .. ", tools " .. tostring(HD.nToolBeat) .. ", at " .. tostring(HD.sMark) .. " since " .. tostring(HD.nMark) .. "; " .. table.concat(t, "; ")
 end
+-- An error inside the game can leave our coroutine without coming back to it: it stays "normal", is never gone on with, and nothing is received
+-- any more. The session goes on with a new one: the action is answered as failed, and what it was to do is compared with the host (HD.uncovered).
+HD.lost = function(o)
+  o.bLost = true
+  for i = #HD.tAt, 1, -1 do if HD.tAt[i] == o then table.remove(HD.tAt, i) end end
+  L("the game left a task of the session in the middle, at " .. tostring(HD.sMark) .. (o == HD.oPump and ": the session goes on with a new one" or ""))
+  if o ~= HD.oPump or bStop then return end
+  bRemote = false
+  HD.bAgainPump = true
+  local _, q = HD.atTools(HD.pump)
+  HD.oPump = q
+end
 HD.toolStep = function(o)
+  if coroutine.status(o.co) == "normal" and o.nLast and MPZ.nTicks - o.nLast > 30 and not o.bLost then HD.lost(o) return end
   if HD.bLeaving and not bStop or o.nLast == MPZ.nTicks or coroutine.status(o.co) ~= "suspended" then return end
   o.nLast = MPZ.nTicks
   local ok, err = coroutine.resume(o.co)
@@ -5261,7 +5299,7 @@ HD.atTools = function(fn)
   local o = { co = coroutine.create(fn) }
   HD.tAt[#HD.tAt + 1] = o
   local h = api.task.Spawn(function()
-    while coroutine.status(o.co) ~= "dead" do
+    while coroutine.status(o.co) ~= "dead" and not o.bLost do
       -- (a frame is one or two ticks: boot.lua)
       if bStop or not HD.nToolBeat or MPZ.nTicks - HD.nToolBeat > 8 then
         if not bStop and not HD.bLeaving then
@@ -5277,7 +5315,7 @@ HD.atTools = function(fn)
     end
   end)
   MPZ.tTasks[#MPZ.tTasks + 1] = h
-  return h
+  return h, o
 end
 MPZ.Coop.AtTools = HD.atTools
 do local ok, err = pcall(HD.hookTools) if not ok then L("editing tools: " .. tostring(err)) end end
@@ -5620,7 +5658,7 @@ local function forward(a, res, nFromK)
     out(sRest(1), nFromK)
   end
 end
-HD.atTools(function()
+HD.pump = function()
   local co, coFrom, coA
   local bAsked = false
   local sAnim, kAnim   -- the newest animal positions that arrived: the older ones are out of date
@@ -5635,7 +5673,7 @@ HD.atTools(function()
   -- preview that never ends: the zoo was looked at three and a half minutes later, and this player went on in a zoo nobody shared any
   -- more (a log of 26/12/2026). What comes is read while an action runs: a new zoo holds all those changes, so they are dropped, the
   -- action that waits gives up, and the zoo is loaded at once. What the link says (chat, list of players) is kept.
-  HD.bNewZoo = nil
+  if not HD.bAgainPump then HD.bNewZoo = nil end
   HD.lookAhead = function(co)
     local K = MPZ.Link
     if HD.bNewZoo and #(K.tAhead or {}) == 0 then HD.bNewZoo = nil end   -- (the connection was lost before it was looked at)
@@ -5670,8 +5708,8 @@ HD.atTools(function()
   -- done to the zoo for three seconds, nor while the game asks where the new animals go (a minute and a half at most); then what waited is
   -- done one action at a time, with a rest between two.
   HD.tAtOnce = { HELLO = true, BYE = true, KA = true, LOBBY = true, CHAT = true, REPORT = true }
-  HD.tSettle, HD.bSettling, HD.bPace, HD.nPaceAt = api.time.GetTotalTimeUnscaled(), nil, nil, 0
-  HD.tBorn = HD.tSettle
+  HD.tSettle, HD.bSettling, HD.bPace, HD.nPaceAt = not HD.bAgainPump and api.time.GetTotalTimeUnscaled() or nil, nil, nil, 0
+  HD.tBorn = HD.tSettle or HD.tBorn
   HD.settle = function()
     local K = MPZ.Link
     if bLink and K.tBackAt then HD.tSettle, K.tBackAt = K.tBackAt, nil end
@@ -5686,6 +5724,18 @@ HD.atTools(function()
   end
   local sHeld, kHeld, coBat   -- what came behind edits that waited; those edits, while their change is being made
   local coSeen
+  if HD.bAgainPump then   -- (the one before was left by the game in the middle of an action: HD.lost)
+    HD.bAgainPump = nil
+    local x, pt = HD.tDoing, HD.ptRemote
+    HD.ptRemote = nil
+    if pt ~= nil and tUndoPrev.IsPreviewingChangeList() then pcall(tUndoPrev.CancelPreview, pt) end
+    HD.payBack()
+    if x then
+      coFrom, coA, coBat, HD.bGivingUp = x.k, x.a, x.ba, true
+      HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
+      co = coroutine.create(function() if x.bRelease then bSusp = false else release() end error("given up, the game left it in the middle", 0) end)
+    end
+  end
   while not bStop and not MPZ.bCoopStop and MPZ.nPumpGen == nPumpGen do
     MPZ.nCoopBeat = MPZ.nTicks
     if HD.bPutDown and not co then
@@ -5743,6 +5793,7 @@ HD.atTools(function()
           if type(s) == "string" and s:sub(1, 4) == "SIM|" and not MPZ.bSimInOrder and MPZ.SimSync then MPZ.SimSync.bLate = true tStats.nSimLate = (tStats.nSimLate or 0) + 1 end   -- (read after that change: no longer fresh)
           s, bGot = nil, true
           coFrom, coA, coBat = ba.k, ba.tA[1], ba
+          HD.tDoing = { k = ba.k, a = ba.tA[1], ba = ba }
           HD.nTerAt = MPZ.nTicks
           MPZ.Coop.bBusy = true
           HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
@@ -5842,6 +5893,7 @@ HD.atTools(function()
             tStats.nRecv = tStats.nRecv + 1
             if not tostring(a[1]):find("Q$") then tStats.nAct = (tStats.nAct or 0) + 1 end   -- (questions change nothing: driftsync.lua)
             coFrom, coA, coBat = k, a, nil
+            HD.tDoing = { k = k, a = a }
             if a[1] == "MOVE" or a[1] == "PARTS" then HD.bMovedSince = true end
             a.bBat = true
             HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
@@ -5888,7 +5940,7 @@ HD.atTools(function()
         bRemote = false
         if not ok then res = "ERROR|" .. tostring(coA and coA[1]) .. "|" .. tostring(res) end
         if not ok or coroutine.status(co) == "dead" then
-          co = nil
+          co, HD.tDoing = nil, nil
           HD.nPaceAt = coA and (HD.tBuild[coA[1]] or coA[1] == "UNDO" or coA[1] == "REDO") and MPZ.nTicks or HD.nPaceAt
           local tAgain
           -- What this player moved while that action was being applied was told to the others before it, and is done here after it: when both
@@ -5926,6 +5978,7 @@ HD.atTools(function()
       end
       if not co and not bGot and not HD.tBat and bSusp then   -- (nothing waits any more: the open tool gets its preview back)
         coFrom, coA, coBat = coFrom or 1, { "TOOL" }, { k = coFrom or 1, tA = {}, bRel = true }
+        HD.tDoing = { k = coFrom, a = coA, bRelease = true }
         HD.tCo, HD.nCoFrames = api.time.GetTotalTimeUnscaled(), 0
         MPZ.Coop.bBusy = true
         co = coroutine.create(release)
@@ -5940,7 +5993,8 @@ HD.atTools(function()
   -- (a message about the link itself, read but not looked at yet, is not lost with the session)
   if sHeld and bLink and MPZ.Link.sRole and tLinkCmd[sHeld:match("^[^|]*")] then pcall(MPZ.Link.OnFrame, sHeld, kHeld) end
   L("stopped")
-end)
+end
+do local _, o = HD.atTools(HD.pump) HD.oPump = o end
 -- host: guest k is about to load the zoo just saved, while the others keep theirs. What was known of its game is forgotten, the parts
 -- the file holds are noted, and the names this session gave to staff and zones are told before anything else.
 MPZ.Coop.Rejoin = function(k)
