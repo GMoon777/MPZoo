@@ -5495,7 +5495,7 @@ HD.brokenFences = function()
 end
 HD.mendTick = function()
   local now = api.time.GetTotalTimeUnscaled()
-  if HD.bMendNo or now < (HD.tMend or 0) or MPZ.sCoopPeer or HD.bSettling or api.undo.IsPreviewingChangeList() or api.undo.IsBusy() then return end
+  if now < (HD.tMend or 0) or MPZ.sCoopPeer or HD.bSettling or api.undo.IsPreviewingChangeList() or api.undo.IsBusy() then return end
   local K = MPZ.Link
   if K and K.sRole and (K.sState ~= "idle" or K.bHold or K.bQuiet) or MPZ.bFrozen then return end
   HD.tMend = now + 60
@@ -5510,39 +5510,37 @@ H.FENCEMEND = function()
   end
   for _, x in ipairs(t) do
     local d = x.d
-    if d.oAttachedProp then L("a panel without its post holds a gate, left as it is: " .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
-    else
-      local s = HD.fenceData(x.o, nil)
-      for _, k in ipairs({ "Start", "End" }) do
-        if not HD.postIn(d["o" .. k .. "ControlPost"]) then
-          s = s:gsub("ido" .. k .. "ControlPost=[^;]*;?", "")
-          local v = d["vBasePos" .. k]
-          local sAt = v3(v)
+    local s = HD.fenceData(x.o, nil)
+    for _, k in ipairs({ "Start", "End" }) do
+      if not HD.postIn(d["o" .. k .. "ControlPost"]) then
+        s = s:gsub("ido" .. k .. "ControlPost=[^;]*;?", "")
+        local v = d["vBasePos" .. k]
+        local sAt = v3(v)
+        if not tAt[sAt] then
+          tAt[sAt] = postAt(v)
           if not tAt[sAt] then
-            tAt[sAt] = postAt(v)
-            if not tAt[sAt] then
-              nNew = nNew + 1
-              tAt[sAt] = -900000 - nNew   -- (a number no fence of the game has: the panels name their new post by it)
-              tPosts[#tPosts + 1] = enc({ nEntityID = tAt[sAt], vPos = v, vDir = d["vDir" .. k], nWorldHeight = d["nWorldHeight" .. k], sBoundaryType = d.sBoundaryType })
-            end
+            nNew = nNew + 1
+            tAt[sAt] = -900000 - nNew   -- (a number no fence of the game has: the panels name their new post by it)
+            tPosts[#tPosts + 1] = enc({ nEntityID = tAt[sAt], vPos = v, vDir = d["vDir" .. k], nWorldHeight = d["nWorldHeight" .. k], sBoundaryType = d.sBoundaryType })
           end
-          s = s:gsub(";$", "") .. ";ido" .. k .. "ControlPost=i" .. string.format("%d", tAt[sAt])
         end
+        s = s:gsub(";$", "") .. ";ido" .. k .. "ControlPost=i" .. string.format("%d", tAt[sAt])
       end
-      tPanels[#tPanels + 1] = s
-      tOld[#tOld + 1] = enc("Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
     end
+    tPanels[#tPanels + 1] = s
+    tOld[#tOld + 1] = enc("Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
   end
-  if #tPanels == 0 then HD.bMendNo = #t > 0 return "OK|FENCEMEND|0" end
+  if #tPanels == 0 then return "OK|FENCEMEND|0" end
   local sMsg = "BARRIER|" .. table.concat(tPosts, "~") .. "|" .. table.concat(tPanels, "~") .. "||" .. table.concat(tOld, "~") .. "||"
   L("fences: " .. #tPanels .. " panel(s) without a post are made again: " .. sMsg)
   local a = {} for x in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
   HD.nWho = -1   -- (a change of its own, which no undo takes back)
   local ok, r = pcall(applyBarrier, a, false)
   HD.nWho = nil
-  HD.bMendNo = not ok or tostring(r):sub(1, 3) ~= "OK|"   -- (not tried again and again)
+  local bDone = ok and tostring(r):sub(1, 3) == "OK|"
+  if not bDone then HD.tMend = api.time.GetTotalTimeUnscaled() + 600 end   -- (not tried again and again)
   if not ok then error(r, 0) end
-  if not HD.bMendNo then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
+  if bDone then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
   return (tostring(r):gsub("|BARRIER", "|FENCEMEND", 1))
 end
 H.FENCEFIX = function(a)
