@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.9-gm39 - copying several objects at once (fork)
+
+- **The host's game crashed right after a change of four objects at once.** Most likely they were copies: the mod asked the game about the colours, texts and lights of the
+  copies before they were in the zoo. It now reads all of that on the originals. The crash itself was not reproduced, so this is the likely cause and not a proven one.
+- The game is never asked about a building group with number -1 any more.
+- The log says how many parts are described, and whether they are copies, before the game is asked about them.
+- New test: `simulated/copies_test.py`.
+
 ## 0.5.9-gm38 - paths the host's game refuses (fork)
 
 - **Paths jumped about for the guests.** The host's game refused 22 of 55 glass tunnels a guest laid. They stayed in that guest's zoo only; the next ones were joined to them,
