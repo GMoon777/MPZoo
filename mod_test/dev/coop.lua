@@ -4672,7 +4672,7 @@ end
 -- or to two, and the whole game stopped when it was called for such a fence (seen 27/12/2026). One object, or a selection; what comes back is a selection.
 HD.joinedTo = function(o)
   local tSel, tFrom, tSeen, tHab = { tPanels = {}, tControlPosts = {}, tAttachableProps = {}, tRoofPillars = {}, tRoofs = {} }, { o }, {}, {}
-  if type(o) == "table" then
+  if type(o) == "table" and not o.GetAllData then
     tFrom = {}
     for _, k in ipairs({ "tPanels", "tControlPosts", "tAttachableProps" }) do for x in pairs(o[k] or {}) do tFrom[#tFrom + 1] = x end end
     for _, k in ipairs({ "tRoofPillars", "tRoofs" }) do for x, v in pairs(o[k] or {}) do tSel[k][x] = v end end
