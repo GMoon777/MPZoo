@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.9-gm43 - undo and water of buildings (fork)
+
+- **A ready-made building the host's game refuses no longer holds up everything after it.** Moves and deletions of that player waited for the numbers of a building that never came.
+  It is over at once now, and the building is taken away at its player, with a message. A late or missing answer never gives one building the numbers of another.
+- **An undo sent just as somebody else built was done at the host only.** The third player kept the piece. It could also take a piece another player had placed at that spot.
+- **Undo of a building, a water or a stamp names its place**: a game that had not been able to build it took back the one built before it.
+- **An aquarium can be undone.** The game fills it a few frames later, as a step of its own with nothing in it, and the player read that somebody else had built since.
+- **Something put right in the background no longer blocks undo.** It goes back together with the player's own change and is put right again afterwards.
+- **Lakes are compared all the time.** The water of a tank has no message of its own, so nobody noticed when one game lacked it, and the repair ended in a whole load.
+  A missing lake is now made from what the host's game keeps about it, with its colours, in about 15 seconds.
+- A tool that was emptying a lake while another player's action went in no longer meets an error.
+- Tried in the real game with one real host and scripted guests, and with a real guest and a scripted host for the undo after a repair.
+- Known: redo is empty once anybody has built, or something was put right, after the undo. The game clears it. Apart from pieces placed, a change can only be undone until somebody else builds.
+
 ## 0.5.9-gm42 - barriers joined to others (fork)
 
 - **Editing a barrier joined to another one stopped the session or the whole game.** Two panels had been saved without the post at one end: one player had taken the post
