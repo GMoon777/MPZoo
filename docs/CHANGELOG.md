@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.9-gm34 - the piece in hand stays while others paint the ground (fork)
+
+- **The piece in hand no longer flashes while somebody paints or shapes the ground.** A brush sends ten changes a second. Each took the piece away, and once a second it
+  came back for a single frame (a log of 26/12/2026: 55 times in a minute, out of sight for 42 of its 60 seconds). What the others do now waits up to 20 seconds and up
+  to 600 messages while a piece is in hand (6 seconds and 40 messages before, which a brush fills in four seconds).
+- What waited is done in one go: up to 32 brush edits in one change, and the piece does not come back in between. When that takes over 5 to 10 seconds, the piece is shown for
+  five seconds at least before the rest is done.
+- Looking for differences (paths, ground, lakes) waits for the piece in hand as well.
+- The price: while you hold a piece, you see what the others build up to 20 seconds later.
+
 ## 0.5.9-gm33 - everybody sends animals at once, credits, less flashing (fork)
 
 - **No more turns for animals.** Any number of players can buy in the hub and send animals to the zoo at the same moment. The turn existed because a guest's whole zoo used

@@ -2047,9 +2047,17 @@ HD.giveBack = function(bFailed)
   end
   HD.ptRemote = nil
   if not bSusp then return end
-  -- (it comes after the changes that waited for the piece in hand, for three seconds at most: others may keep building)
+  -- (it comes after the changes that waited for the piece in hand, for a few seconds at most: others may keep building)
   local bMine = tLoc and tLoc.bCommit
-  if MPZ.bNoLazy or bMine and not HD.bDrain or MPZ.nTicks - (HD.tSusp or 0) >= (bMine and 180 or 60) then release() return end
+  local nAway = MPZ.nTicks - (HD.tSusp or 0)
+  -- (what waited is done without a stop in between: the piece came back for one frame every second, 55 times in a minute, 26/12/2026. When it takes
+  -- too long the piece is shown again, for five seconds at least, and the rest waits meanwhile)
+  if HD.bDrain and not MPZ.bNoLazy and nAway < (bMine and 300 or HD.nDrainMost) then tStats.nLazy = (tStats.nLazy or 0) + 1 return end
+  if MPZ.bNoLazy or bMine or nAway >= 60 then
+    if HD.bDrain and not bMine and not MPZ.bNoHandWait and #(MPZ.Link and MPZ.Link.tAhead or {}) > 0 then HD.bDrain = nil HD.tWaitAt = api.time.GetTotalTimeUnscaled() - HD.nHandWait + 5 end
+    release()
+    return
+  end
   tStats.nLazy = (tStats.nLazy or 0) + 1
 end
 -- The piece in hand: the game shows one preview at a time, so each action of another player takes it away for a tenth of a second, and with two
@@ -2058,10 +2066,14 @@ end
 -- as if those messages had come a little later. The order of the changes stays the same for everybody: what is put down while some wait is done after
 -- them (see CommitPreview), as if it had been put down during them; so is a step taken back. Whatever does not touch the zoo (animals on the
 -- move, clock, chat) goes on meanwhile. MPZ.bNoHandWait = true: each action at once, as before.
-HD.nHandWait = 6
+HD.nHandWait = 20   -- (6 at first: with two others building the piece still went away every few seconds)
+HD.nDrainMost = 600   -- (ticks: a frame is one or two)
+HD.nHandMost = 600   -- (messages: somebody who paints the ground sends ten a second, and 40 were there after four seconds)
 HD.tHandPass = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, NARR = true, SPEED = true }
 HD.tHandNow = { KA = true, LOBBY = true, CHAT = true, REPORT = true }
-HD.needsHand = function(c) return HD.tBuild[c] or HD.tRideStep[c] or c == "UNDO" or c == "REDO" or c == "CKPT" or c == "LPRINT" end
+HD.needsHand = function(c) return HD.tBuild[c] or HD.tRideStep[c] or c == "UNDO" or c == "REDO" or c == "CKPT" or HD.tHandLook[c] end
+-- (these only look, but at a zoo without the piece in hand: it was put aside for each of them)
+HD.tHandLook = { LPRINT = true, HPRINT = true, RPRINT = true, SAMEQ = true, WHEREF = true }
 HD.inHand = function()   -- a tool shows a piece, or asked for it a moment ago (it asks again each time the piece moves)
   if tLoc and (tLoc.bCommit or tLoc.bLost or tLoc.bDropped) then return false end
   return tLoc ~= nil and tLoc.cl ~= nil and tLoc.ptReal ~= nil or MPZ.nTicks - (HD.nHandAt or -99) <= 10
@@ -2072,7 +2084,7 @@ HD.keeps = function(K, nInject)
   local t = api.time.GetTotalTimeUnscaled()
   local b = not (MPZ.bNoHandWait or bSusp or HD.bDrain or HD.bPace or HD.bNewZoo or HD.tBat or MPZ.bFrozen) and nInject == 0 and HD.tUndoAsk[1] == nil
     and K.sState == "idle" and not (K.bHold or K.bQuiet or K.bWantSync or K.tWait or K.bHandoffPending or K.sHandoff or K.bInHub) and next(K.tNeed or {}) == nil
-    and (n == 0 or HD.tWaitAt ~= nil) and n < 40 and not (HD.tWaitAt and t - HD.tWaitAt >= HD.nHandWait) and HD.inHand()
+    and (n == 0 or HD.tWaitAt ~= nil) and n < HD.nHandMost and not (HD.tWaitAt and t - HD.tWaitAt >= HD.nHandWait) and HD.inHand()
   if not b and HD.tWaitAt then
     HD.tWaitAt = nil
     HD.bDrain = n > 0
@@ -3774,10 +3786,11 @@ H.CKPT = function() acquire() wait(idle0) strokeEnd() return "OK|CKPT" end
 -- Never held back: as soon as nothing more waits, or something else comes, the change is made (see the pump). The answers
 -- go once it is made. Brushes tied to a lake are left out: their lake may change at each edit.
 HD.nBatMax = 8
+HD.batMost = function() return HD.bDrain and 32 or HD.nBatMax end   -- (what waited for the piece in hand: the fewer changes, the sooner it is back)
 HD.tPlus = {}   -- for each player: the messages of an edit whose last one is still to come
 HD.terPlain = function(a) return (a[6] or "") == "" and (a[7] or "") == "" end
 HD.batGoes = function(ba, s, k)
-  if not s or k ~= ba.k or #ba.tA >= HD.nBatMax or s:sub(1, 8) ~= "TERRAIN|" then return false end
+  if not s or k ~= ba.k or #ba.tA >= HD.batMost() or s:sub(1, 8) ~= "TERRAIN|" then return false end
   local a = {}
   for part in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = part end
   if a[2] ~= ba.sFlags or not HD.terPlain(a) then return false end
@@ -5034,7 +5047,7 @@ HD.atTools(function()
         bGot = s ~= nil or bPut
         -- (a stroke that goes on: its first edit is made at once, the next ones gather for eight frames. Each made by itself, thirteen changes of the
         -- ground a second, for half a minute, came before a host's graphics driver failed, 26/12/2026)
-        local bGather = HD.tBat and s == nil and not bHoldNow and MPZ.nTicks - (HD.nTerAt or -99) < 8 and #HD.tBat.tA < HD.nBatMax
+        local bGather = HD.tBat and s == nil and not bHoldNow and MPZ.nTicks - (HD.nTerAt or -99) < 8 and #HD.tBat.tA < HD.batMost()
         if HD.tBat and s ~= false and not bGather and not HD.batGoes(HD.tBat, s, k) then
           -- the edits that wait are made now, in one change; what came after them is looked at once they are
           local ba = HD.tBat
