@@ -92,6 +92,9 @@ end''')
     R4 = [True] * 4 + [False] * 2; rocks = lambda: [has(x)[0] for x in range(520, 526)]
     press(1, 1, 'Redo'); check('... which redo does not bring back (each was taken away by itself), and nothing else happens', rocks() == R4 and same())
     put(1, 'P', 'rock', 530, 1); press(1, 1); a = has(530); press(1, 1, 'Redo'); check('undo and redo of the last change work as ever', a == [False] * 3 and has(530) == [True] * 3 and same())
+    seen = []
+    for w in ('Undo', 'Redo') * 4: press(1, 1, w); seen.append(has(530)[0] == has(530)[1] == has(530)[2] == (w == 'Redo') and same())
+    check('... eight times in turn, one press each', all(seen), seen)
     press(1, 1); press(0, 5, 'Redo'); check('redo of another player does not bring it back', has(530) == [False] * 3 and same())
     # a move under a piece of somebody else: it can't be taken back, and nothing else goes instead
     i0 = G[2].eval('(function() for id, s in pairs(PARK.parts) do if s:find("bench") then return id end end end)()')
@@ -121,9 +124,22 @@ end''')
     check('undo pressed while the others place: no lamp of the host is missing', all(has(x) == [True] * 3 for x in list(range(560, 572)) + list(range(600, 612))), [x for x in list(range(560, 572)) + list(range(600, 612)) if has(x) != [True] * 3])
     check('... the three zoos are the same', same(), [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
     check('nobody loaded, nobody was told to synchronise', loads() == l0 and not any('ynchronis' in s for k in G for s in said(k)), (l0, loads()))
+    if G[0].eval('GHOSTS'): check('the game had added steps of its own', all(L.eval('GHOSTS') > 10 for L in G.values()), [L.eval('GHOSTS') for L in G.values()])
     check('no crash', not any(list(L.globals().CRASHES.values()) for L in G.values()), [list(L.globals().CRASHES.values()) for L in G.values()])
+# (27/12/2026, a blueprint with a habitat: 3 frames after our mark one more step, its table empty)
+GHOST = '''local mark2, nGhostAt = U.Checkpoint, nil
+GHOSTS = 0
+U.Checkpoint = function(t)
+  local b = OPENSTEP and OPENSTEP[1] and not OPENSTEP[1].a
+  mark2(t)
+  if b then nGhostAt = nFrame + 3 end
+end
+local frame1 = frame
+function frame(dt) frame1(dt) if nGhostAt and nFrame >= nGhostAt and not CUR_PT and not OPENSTEP then nGhostAt = nil UNDO[#UNDO + 1] = { t = {} } REDO = {} GHOSTS = GHOSTS + 1 end end
+'''
 M0 = MOCK
 for sMode, extra in (('the game keeps the owner with the step', ''), ('... and marks empty steps too', 'local mark1 = U.Checkpoint U.Checkpoint = function(t) if not OPENSTEP then OPENSTEP = {} end mark1(t) end\n'),
+                     ('the game adds a nameless step of its own after a placement, a few frames later', GHOST),
                      ('the game does not give it back', 'U.GetCheckpointData = function() end U.GetUndoneCheckpointData = function() end\n')):
     print('--', sMode); MOCK = M0 + extra; run(1, 0, 0, 0, 0)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

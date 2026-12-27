@@ -1615,6 +1615,7 @@ HD.stepName = function(s)
   if c == "STAMP" or c == "LAKE" then return "?" .. c .. " " .. (s:sub(#c + 2, 80):gsub("[|%c]", " ")) end
   return "?" .. tostring(c)
 end
+HD.lastReal = function() local t, i = HD.tHist, #HD.tHist while t[i] and t[i].bGhost do i = i - 1 end return t[i] end
 HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
 HD.step = function(s, bMine)   -- (bMine: made by this player)
   HD.tUndone = {}
@@ -1622,7 +1623,7 @@ HD.step = function(s, bMine)   -- (bMine: made by this player)
   t[#t + 1] = s:sub(1, 1) == "?" and "?" or s
   if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end
   local e = bMine and HD.accOf(0) or HD.tAcc
-  if not e then e = HD.tHist[#HD.tHist] if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
+  if not e then e = HD.lastReal() if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
   e.n = e.n + 1
   for x in (s .. "\30"):gmatch("(.-)\30") do if x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
 end
@@ -1657,7 +1658,10 @@ HD.mark = function(raw, tData, ...)   -- every step marked in the game goes thro
     if not e.bEmpty then HD.tHistU = {} end
   end
   local r = raw(tData, ...)
-  if not HD.bTag and e and HD.topTag() == e.id then HD.bTag = true L("undo: the game keeps the owner of each step") end
+  if e and HD.topTag() == e.id then
+    e.bSeen = true
+    if not HD.bTag then HD.bTag = true L("undo: the game keeps the owner of each step") end
+  end
   return r
 end
 HD.topTag = function(bRedo)
@@ -1667,11 +1671,26 @@ HD.topTag = function(bRedo)
   if not ok or type(t) ~= "table" then return nil end
   return rawget(t, "nMpzStep"), rawget(t, "nMpzWho")
 end
+-- A step nobody marked: a few frames after some placements (a building with a habitat in it) the game adds one of its own, with nothing in its table.
+-- It was read as "older than this session", and the player was told that somebody else had built since. It goes with the step under it: an undo takes
+-- both back, a redo makes both again. Only on top of a step that was seen in the game: what is older than the session stays untouched.
+HD.ghost = function(bRedo)
+  if not HD.bTag or bRedo or not HD.can("CanUndo") or HD.topTag() ~= nil then return end
+  local t = HD.tHist
+  if t[#t] and t[#t].bGhost then return end
+  local n for i = #t, 1, -1 do if t[i].bSeen then n = i break end end
+  if not n then return end
+  for i = #t, n + 1, -1 do t[i] = nil end   -- (marks that made no step)
+  t[n + 1] = { who = t[n].who, t = {}, n = 0, bEmpty = true, bGhost = true }
+  L("undo: the game added a step of its own after " .. tostring(t[n].t[1]))
+end
 -- the last step (bRedo: the next one to do again), as the game has it; nil: made before this session. Second answer false: unknown, better left alone
 HD.top = function(bRedo)
   local t = bRedo and HD.tHistU or HD.tHist
   if HD.bTag then
+    HD.ghost(bRedo)
     local id, who = HD.topTag(bRedo)
+    if not id and t[#t] and t[#t].bGhost then return t[#t], true end
     local n for i = #t, 1, -1 do if t[i].id == id then n = i break end end
     if n then for i = #t, n + 1, -1 do t[i] = nil end   -- (a mark that made no step)
     elseif id then return nil, who == 0
@@ -1717,6 +1736,7 @@ HD.count = function(who, sNames, bRedo)
     while nStroke and t[j] and t[j].who == who and t[j].nStroke == nStroke do j = j - 1 end
   until i >= #tN
   if nStroke then for m = j, 1, -1 do if t[m].who == who and t[m].nStroke == nStroke then return nil end end end   -- (somebody built in the middle of it)
+  while bRedo and t[j] and t[j].bGhost do j = j - 1 end
   return #t - j
 end
 HD.stepBack = function(bRedo)   -- the last step was taken back (or made again): its name
@@ -3121,7 +3141,9 @@ local function undoRedo(sWhat, prev)
     if bRedo or not (HD.tAcc and HD.tAcc.who == 0) then
       if HD.tAcc and not HD.cut() then return nil end   -- (what another player is painting, not marked yet)
       local e, bOk = HD.top(bRedo)
-      if e and e.who ~= 0 or not bOk or e and e.nStroke then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
+      local tU = HD.tHistU
+      local bTwo = e and (e.bGhost or bRedo and tU[#tU - 1] and tU[#tU - 1].bGhost)
+      if e and e.who ~= 0 or not bOk or e and e.nStroke or bTwo then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
         if e and e.who == 0 and HD.count(0, nil, bRedo) == 1 then
         else
           if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|" .. sWhat end
@@ -5978,9 +6000,12 @@ HD.lakesAsk = function(k)
 end   -- (the lakes are compared once the zoo is quiet)
 -- n steps taken back or done again, one after the other
 HD.backBy = function(n, bRedo)
-  local tN = {}
-  for _ = 1, n do
+  local tN, i = {}, 0
+  while i < n do
     wait(idle)
+    local n0 = #HD.tHist
+    if i > 0 and not bRedo then HD.top() if #HD.tHist > n0 then n = n + 1 end end   -- (one the game had added under the step just taken back)
+    i = i + 1
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return nil end
     local t if bRedo then t = prevRedo() else t = prevUndo() end
     if t == nil then return nil end
