@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.9-gm42 - barriers joined to others (fork)
+
+- **Editing a barrier joined to another one stopped the session or the whole game.** Two panels had been saved without the post at one end: one player had taken the post
+  away while another was building from it. The game's own function for "everything joined to this fence" does not survive such a panel. It is not used for one any more.
+- **Panels without a post are repaired by themselves**, also in zoos saved earlier, once a minute and with their gate, and the repair is saved with the zoo.
+- **A post somebody has built on is never taken away** by an older change of another player, and a panel never comes without its posts.
+- **Two players on the same piece at once end up with the same fence.** The host tells everybody how the place looks when two changes met, or when one could not be made as asked.
+  No doubled posts or panels, and no stray halves when one player splits a panel another one is moving.
+- A piece that somebody else removed is let go by the fence tool of the player who had it selected.
+- **The comparison in the background knows every fence**: free ones that close no habitat, their height, gates, and posts alone. It knew those of finished habitats only.
+- If the game leaves the session's task in the middle, another one goes on at once. It took ten seconds and a whole zoo for everybody.
+- A gate put back in a fence that is gone by now is answered properly instead of ending in an error.
+- Tried in the real game with one real host and scripted guests: every way of editing, undo and redo, 84 cases of two at once, 400 random changes, saving and loading, joining.
+- New tests: `simulated/fence_three_test.py` (three players, random changes), `simulated/lost_test.py`; `simulated/fencefix_test.py` rewritten.
+
 ## 0.5.9-gm41 - ready-made buildings the right way round (fork)
 
 - **A blueprint could stand a quarter or half a turn off in the other games.** The game chooses the frame of a blueprint among several directions, and not the same one each time.
