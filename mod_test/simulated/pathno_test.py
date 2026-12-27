@@ -1,22 +1,22 @@
-"""Offline test: a path a guest lays and the host's game refuses is taken back in the guest's game, at once and without holding up the host; one the host's
-game only takes the way its own path tool does it is laid that way. On 27/12/2026 the host refused 22 of 55 glass tunnels, ten seconds each, and they stayed
+"""Offline test: a path a guest lays and the host's game refuses is taken back in the guest's game, at once and without holding up the host. The path that
+is shown is never touched again (with a tunnel that stops the real game, see dev/t_path2.lua). On 27/12/2026 the host refused 22 of 55 glass tunnels, ten seconds each, and they stayed
 at the guest. Three players with the real link.lua, coop.lua, driftsync.lua and heal.lua.    python pathno_test.py"""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.argv = sys.argv[:1]
 src = open(os.path.join(HERE, 'partfix_test.py'), encoding='utf-8').read().split('DRIFT = open(')[0]
 exec(src)
 CODE = [open(os.path.join(DEV, f + '.lua'), encoding='utf-8').read() for f in ('driftsync', 'heal')]
-# a path stands at its end, as a thing; NOPATH: the game refuses it; TOOLWAY: it takes it only when the path is set again while it is shown
+# a path stands at its end, as a thing; NOPATH: the game refuses it; MOVED: it was set again while it was shown
 MOCK += '''
 W.volumes = any()
 for _, k in ipairs({ "SetSplinePathData", "SetSplineBorderData", "SetSplineBuildingOptions", "SetSplineControlPoint" }) do rawset(W.volumes, k, function() end) end
 rawset(W.volumes, "CreateMoveObjectForVolumeSpline", function(_, h, tr)
   local c = { kind = "P", s = "path", id = newId(), bPath = true, v = tr.v, q = tr.q } h.t[#h.t + 1] = c
-  return setmetatable({ c = c }, { __index = function(_, k) if k == "SetTransform" then return function(o, t) o.c.v = t.v or o.c.v if CUR_PT and CUR_PT.cl.h == h then o.c.bShown = true end end end return O[k] end })
+  return setmetatable({ c = c }, { __index = function(_, k) if k == "SetTransform" then return function(o, t) o.c.v = t.v or o.c.v if CUR_PT and CUR_PT.cl.h == h then MOVED = true end end end return O[k] end })
 end)
 for _, k in ipairs({ "BeginVolumeModificationsBlock", "EndVolumeModificationsBlock", "SetPerformTerrainModificationsModifyVolumes", "SetCanCommitResultModifyVolumes", "SetErrorOnPathMergeUnchangedModifyVolumes" }) do HM[k] = function() end end
 local can0 = U.CanCommitPreview
-local function no(pt) for _, c in ipairs(pt and pt.cl and pt.cl.h.t or {}) do if c.bPath and (NOPATH or TOOLWAY and not c.bShown) then NASKED = (NASKED or 0) + 1 return true end end end
+local function no(pt) for _, c in ipairs(pt and pt.cl and pt.cl.h.t or {}) do if c.bPath and NOPATH then NASKED = (NASKED or 0) + 1 return true end end end
 U.CanCommitPreview = function(pt) local b = can0(pt) if b and no(pt) then return false end return b end
 U.CanCommitPreviewApprox = U.CanCommitPreview
 '''
@@ -65,12 +65,11 @@ end''')
     G[0].execute('NOPATH = true NASKED = 0'); G[1].globals().lay(600, 1, 1); frames(260)
     check('one the host refuses: gone at its player again, nowhere else either', n('path') == [3] * 3 and same(), n('path'))
     check('... its player is told', any('path' in s for s in said(1)), said(1))
-    check('... the host tried both ways and spent no more than a hundred frames on it', 40 <= G[0].eval('NASKED') <= 100, G[0].eval('NASKED'))
+    check('... the host spent no more than a hundred frames on it', 40 <= G[0].eval('NASKED') <= 100, G[0].eval('NASKED'))
     G[1].globals().lay(700, 1, 5); frames(900); check('five joined to one another, all refused: all gone', n('path') == [3] * 3 and same(), n('path'))
     G[1].globals().lay(800, 1, 1); frames(12); G[1].globals().put(850, 5); frames(400)
     check('something built on top of a refused one stays', n('lamp;850') == [1] * 3, n('lamp;850'))
-    G[0].execute('NOPATH = nil TOOLWAY = true'); G[1].globals().lay(900, 1, 1); frames(400)
-    check('one the host takes only as its own tool does it: laid in every zoo', n('path;908') == [1] * 3, n('path;908'))
+    check('no path was touched while it was shown', not any(L.globals().MOVED for L in G.values()))
     check('nobody loaded, nobody was told to synchronise', loads() == l0 and not any('ynchronis' in s for k in G for s in said(k)), (l0, loads()))
     check('no crash', not any(list(L.globals().CRASHES.values()) for L in G.values()), [list(L.globals().CRASHES.values()) for L in G.values()])
 run(1, 0, 0, 0, 0)
