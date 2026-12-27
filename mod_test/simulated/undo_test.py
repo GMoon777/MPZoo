@@ -131,6 +131,13 @@ end''')
     press(2, 1); check('... on top of its last change: undo takes the change back', has(547) == [False] * 3 and same(), has(547))
     press(2, 1, 'Redo'); check('... redo brings it back, and the repair (unless the game forgot it when it filled the tank: the look in the background gives it again)', has(547) == [True] * 3 and len(zoo(2)) == n + (0 if G[2].eval('REFILLS') else 1), (has(547), len(zoo(2)) - n))
     press(2, 1); check('... undo once more', has(547) == [False] * 3 and same(), has(547))
+    # taken back by a guest whose piece is not on top any more at the host (the message crossed the other's)
+    step = lambda x, name: [str(s) for s in G[1].eval('(function() local r = {} for _, e in ipairs(MPZ.Coop.HD.tHist) do for _, s in ipairs(e.t) do r[#r + 1] = s end end return r end)()').values() if name in str(s) and ' %d' % x in str(s)][-1]
+    er = lambda: sum('reply ERROR' in str(x) for x in G[0].globals().MPZ.LOG.values())
+    put(1, 'P', 'rock', 548, 1); s1 = step(548, 'rock'); put(2, 'P', 'tree', 549, 1); s2 = step(549, 'tree'); put(0, 'P', 'lamp', 550, 1); e0 = er()
+    G[1].globals().MPZ.Coop.N.send('UNDO|' + s2); frames(60); check('a guest can\'t take back the piece of another one', has(549) == [True] * 3 and same(), has(549))
+    G[1].globals().MPZ.Coop.N.send('UNDO|' + s1); frames(60); check('its own, with others\' on top at the host: gone there and at the third player at once', [has(548)[k] for k in (0, 2)] == [False] * 2 and has(549) == has(550) == [True] * 3 and er() == e0, (has(548), er() - e0))
+    frames(1500)
     # two at the same moment
     for i in range(12):
         G[0].globals().make('P', 'lamp', 560 + i, 1); G[2].globals().make('P', 'tree', 580 + i, 1); frames(25)

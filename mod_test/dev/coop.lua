@@ -5988,6 +5988,14 @@ HD.undoByPlace = function(a, bRedo)
   local s = tostring(a[2])
   if MPZ.bAutoLoad then return nil end   -- (the whole zoo is sent for it then, as before)
   if s:sub(1, 1) ~= (bRedo and "D" or "P") then return nil end
+  -- (only what that player placed: the last one placed there by anybody decides)
+  local eHis
+  if not bRedo then for i = #HD.tHist, 1, -1 do
+    local e = HD.tHist[i]
+    if not e.bOver then for _, x in ipairs(e.t) do if x:sub(1, 1) == "P" and HD.sameStep(x, s) then eHis = e break end end end
+    if eHis then break end
+  end end
+  if eHis and eHis.who ~= HD.who() then L("not taken away, somebody else placed it: " .. s) return nil end
   local id = HD.byPlace(s)
   if not id then return nil end
   L("not the last step here: " .. s .. " is taken away by its place")
@@ -5996,6 +6004,7 @@ HD.undoByPlace = function(a, bRedo)
   local r = H.DELETE(a)
   if tostring(r):sub(1, 3) ~= "OK|" then a[1], a[2] = bRedo and "REDO" or "UNDO", s return nil end
   HD.step(sStep)
+  if eHis and #eHis.t == 1 then eHis.bOver = true end
   return r
 end
 -- (at the player who took it back) refused all the same: what came back here by it is given to the other game, the rest is compared
@@ -6538,7 +6547,8 @@ HD.pump = function()
                 local r = h(a)
                 return HD.again(h, a, r)
               end)
-              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not tostring(r):find("^OK|%u+|SAME|odd") and r ~= "OK|FENCEFIX|0" and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
+              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not tostring(r):find("^OK|%u+|SAME|odd") and r ~= "OK|FENCEFIX|0" and not (a[1] == "TERRAIN" and a[8] == "+")
+                and sStep then HD.step(sStep) end   -- (none: an undo done by its place, which has counted its step; asked again it failed, and the other guests were never told)
               if HD.tBuild[a[1]] or a[1] == "UNDO" or a[1] == "REDO" then HD.fenceHand() end
               if ok and HD.tRideStep[a[1]] and tostring(r):sub(1, 3) == "OK|" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("?" .. a[1]) end
               HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
