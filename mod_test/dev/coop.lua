@@ -1671,7 +1671,7 @@ HD.topTag = function(bRedo)
   if not ok or type(t) ~= "table" then return nil end
   return rawget(t, "nMpzStep"), rawget(t, "nMpzWho")
 end
--- A step nobody marked: a few frames after some placements (a building with a habitat in it) the game adds one of its own, with nothing in its table.
+-- A step nobody marked: a few frames after some placements (an aquarium: its water) the game adds one of its own, with nothing in its table.
 -- It was read as "older than this session", and the player was told that somebody else had built since. It goes with the step under it: an undo takes
 -- both back, a redo makes both again. Only on top of a step that was seen in the game: what is older than the session stays untouched.
 HD.ghost = function(bRedo)
@@ -6006,12 +6006,20 @@ HD.backBy = function(n, bRedo)
     local n0 = #HD.tHist
     if i > 0 and not bRedo then HD.top() if #HD.tHist > n0 then n = n + 1 end end   -- (one the game had added under the step just taken back)
     i = i + 1
+    local U = HD.tHistU
+    if bRedo and i > 1 and U[#U] and U[#U].bGhost then
+      -- (the water of a tank: once the building stands again the game fills it by itself, a few frames later, and there is nothing left to do again)
+      for _ = 1, 15 do if not HD.can("CanRedo") or HD.topTag() == nil then break end coroutine.yield() end
+      wait(idle)
+      if not HD.can("CanRedo") or HD.topTag() == nil then U[#U] = nil goto next end
+    end
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return nil end
     local t if bRedo then t = prevRedo() else t = prevUndo() end
     if t == nil then return nil end
     local s, e = HD.stepBack(bRedo)
     if e and e.bEmpty then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
     wait(function() return api.undo.IsOperationComplete(t) end)
+    ::next::
   end
   HD.tMyMove = {}
   if tN[1] == "?TERRAIN" and tN[#tN] == "?TERRAIN" then return "?TERRAIN" end   -- (a stroke: one name for all its pieces)

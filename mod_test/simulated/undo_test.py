@@ -137,9 +137,13 @@ end
 local frame1 = frame
 function frame(dt) frame1(dt) if nGhostAt and nFrame >= nGhostAt and not CUR_PT and not OPENSTEP then nGhostAt = nil UNDO[#UNDO + 1] = { t = {} } REDO = {} GHOSTS = GHOSTS + 1 end end
 '''
+REFILL = '''local redo2 = U.Redo
+U.Redo = function(...) local b = REDO[#REDO] and REDO[#REDO][1] and not REDO[#REDO][1].a local wt = redo2(...) if b then nGhostAt = nFrame + 3 end return wt end
+'''
 M0 = MOCK
 for sMode, extra in (('the game keeps the owner with the step', ''), ('... and marks empty steps too', 'local mark1 = U.Checkpoint U.Checkpoint = function(t) if not OPENSTEP then OPENSTEP = {} end mark1(t) end\n'),
                      ('the game adds a nameless step of its own after a placement, a few frames later', GHOST),
+                     ('... and again by itself after a redo, with nothing left to do again', GHOST + REFILL),
                      ('the game does not give it back', 'U.GetCheckpointData = function() end U.GetUndoneCheckpointData = function() end\n')):
     print('--', sMode); MOCK = M0 + extra; run(1, 0, 0, 0, 0)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
