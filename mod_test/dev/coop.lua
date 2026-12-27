@@ -846,9 +846,31 @@ end
 -- The settings of the path tool that the game reads when handles are changed (how far a corner is rounded, what wins where
 -- two paths meet...): the others use the sender's for that change, then get their own back.
 HD.tVC = { "Priority", "RightAngledJoints", "SharpCorners", "RoundingRadius", "GroundedRequest", "HideFoundation", "AddTunnel", "Depth", "UseWorkingPlane", "WorkingPlaneHeight" }
-HD.vcText = function()
+-- ... and those it reads while a new path is drawn: the message says where the cursor was, and the game works the end out from these. With another step
+-- length, angle or fixed length the same message made another path (seen 27/12/2026: with a fixed length of 4 m it ended 3 m away).
+HD.tVCPath = { "AngleSnapActive", "AngleSnapDegrees", "SplineLengthSnapActive", "SplineLengthSnap", "SplineLengthFixedActive", "SplineLengthFixed", "SplineHeightSnapActive", "SplineHeightSnap", "SplineCurve" }
+for _, k in ipairs(HD.tVC) do HD.tVCPath[#HD.tVCPath + 1] = k end
+-- the settings of that text for one change; what was there comes back with vcBack, unless the player here chose something else meanwhile.
+-- Second result: the one that could not be set, and why
+HD.vcSet = function(s, tNames)
+  local tBack, sBad = {}, nil
+  for k, sV in tostring(s):gmatch("([%a]+)=([^;]*)") do
+    for _, kOk in ipairs(tNames) do if k == kOk and not sBad then
+      local okS, err = pcall(function()
+        if not sV:match("^b[01]$") and not sV:match("^[ni]%-?%d[%d%.]*$") and not sV:match("^[ni]%-?%d[%d%.]*e[%+%-]?%d+$") then error("value", 0) end
+        local new, old = dec(sV), vol["GetVC" .. k](vol)
+        if type(new) ~= type(old) or (type(new) == "number" and (new ~= new or math.abs(new) > 1000)) then error("value", 0) end
+        if new ~= old then vol["SetVC" .. k](vol, new) tBack[k] = { old = old, new = new } end
+      end)
+      if not okS then sBad = k .. ": " .. tostring(err) end
+    end end
+  end
+  return tBack, sBad
+end
+HD.vcBack = function(tBack) for k, x in pairs(tBack) do pcall(function() if vol["GetVC" .. k](vol) == x.new then vol["SetVC" .. k](vol, x.old) end end) end end
+HD.vcText = function(tNames)
   local t = {}
-  for _, k in ipairs(HD.tVC) do
+  for _, k in ipairs(tNames or HD.tVC) do
     local ok, v = pcall(function() return vol["GetVC" .. k](vol) end)
     if ok and (type(v) == "boolean" or type(v) == "number") then t[#t + 1] = k .. "=" .. enc(v) end
   end
@@ -3013,7 +3035,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
       end
       for _, sp in ipairs(rec.tSplines) do
         out("PATH|" .. sp.sStart .. "|" .. v3(sp.obj:GetPosition()) .. "|" .. sp.sFlags .. "|" .. tostring(sp.sData) .. "|" .. tostring(sp.sOpts)
-          .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder) .. "|" .. tostring(terAct(sp.obj)))
+          .. "|" .. table.concat(sp.tCps, ";") .. "|" .. tostring(sp.sBorder) .. "|" .. tostring(terAct(sp.obj)) .. "|" .. HD.vcText(HD.tVCPath))
       end
       if rec.tBlueprint then
         -- with the terrain the blueprint brings, or not: the tool's own rule (BlueprintPlacementMode.OnTryCommitCheck)
@@ -3861,6 +3883,17 @@ end
 -- PATH|start|end|flags|pathdata|options|controlpoints|border|terrain action
 H.PATH = function(a)
   local vStart, vEnd = pv(a[2]), pv(a[3])
+  if not vStart or not vEnd then return "REFUSED|PATH|not understood" end
+  acquire() wait(function() return not api.undo.IsBusy() end)
+  local tBack, sBad = HD.vcSet(a[10] or "", HD.tVCPath)
+  if sBad then L("path: a setting of the tool is not the sender's, " .. sBad) end
+  HD.fnBack = function() HD.fnBack = nil HD.vcBack(tBack) end   -- (also done by Uninstall, when the session ends first)
+  local okP, r = pcall(HD.layPath, a, vStart, vEnd)
+  if HD.fnBack then HD.fnBack() end
+  if not okP then error(r, 0) end
+  return r
+end
+HD.layPath = function(a, vStart, vEnd)
   local fl = decList(a[4])
   local clh = volHier()
   local mo = tVolPrev.CreateMoveObjectForVolumeSpline(vol, clh, TransformQ.FromOrPos(Quaternion.Identity, vStart), fl[1], fl[2], fl[3], fl[4])
@@ -4282,25 +4315,14 @@ H.HANDLES = function(a)
   acquire() wait(idle0)
   -- the sender's settings for this change (yes or no, or a number a slider of the tool can give); each one is given back
   -- afterwards unless the player here changed it meanwhile. One that cannot be set: the change is not made here.
-  local tBack, sBad = {}, nil
-  for k, sV in tostring(a[3]):gmatch("([%a]+)=([^;]*)") do
-    for _, kOk in ipairs(tHandVC) do if k == kOk and not sBad then
-      local okS, err = pcall(function()
-        if not sV:match("^b[01]$") and not sV:match("^[ni]%-?%d[%d%.]*$") and not sV:match("^[ni]%-?%d[%d%.]*e[%+%-]?%d+$") then error("value", 0) end
-        local new, old = dec(sV), vol["GetVC" .. k](vol)
-        if type(new) ~= type(old) or (type(new) == "number" and (new ~= new or math.abs(new) > 1000)) then error("value", 0) end
-        if new ~= old then vol["SetVC" .. k](vol, new) tBack[k] = { old = old, new = new } end
-      end)
-      if not okS then sBad = k .. ": " .. tostring(err) end
-    end end
-  end
+  local tBack, sBad = HD.vcSet(a[3], tHandVC)
   -- (the paint brush: with the style of the sender, then this player has their own again)
   local sMine
   -- (also done by Uninstall, when the session ends before this change does. What the player chose meanwhile is left)
   HD.fnBack = function()
     HD.fnBack = nil
     if sMine and sMine ~= a[15] and (sBad or HD.style() == a[15]) then local okB, b = pcall(HD.setStyle, sMine, true) if not okB or not b then L("path tool: its style is not quite what it was: " .. tostring(b)) end end
-    for k, x in pairs(tBack) do pcall(function() if vol["GetVC" .. k](vol) == x.new then vol["SetVC" .. k](vol, x.old) end end) end
+    HD.vcBack(tBack)
   end
   if not sBad and a[15] and a[15] ~= "" then
     local okM, s = pcall(HD.style)

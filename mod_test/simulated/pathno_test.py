@@ -10,7 +10,11 @@ CODE = [open(os.path.join(DEV, f + '.lua'), encoding='utf-8').read() for f in ('
 MOCK += '''
 W.volumes = any()
 for _, k in ipairs({ "SetSplinePathData", "SetSplineBorderData", "SetSplineBuildingOptions", "SetSplineControlPoint" }) do rawset(W.volumes, k, function() end) end
+VC, SAWVC = { AngleSnapActive = false, SplineLengthFixedActive = false, SplineLengthFixed = 8.0, AddTunnel = false }, {}
+for k in pairs(VC) do rawset(W.volumes, "GetVC" .. k, function() return VC[k] end) rawset(W.volumes, "SetVC" .. k, function(_, v) VC[k] = v end) end
+function vc() return tostring(VC.AngleSnapActive) .. tostring(VC.SplineLengthFixedActive) .. string.format("%g", VC.SplineLengthFixed) .. tostring(VC.AddTunnel) end
 rawset(W.volumes, "CreateMoveObjectForVolumeSpline", function(_, h, tr)
+  SAWVC[#SAWVC + 1] = vc()
   local c = { kind = "P", s = "path", id = newId(), bPath = true, v = tr.v, q = tr.q } h.t[#h.t + 1] = c
   return setmetatable({ c = c }, { __index = function(_, k) if k == "SetTransform" then return function(o, t) o.c.v = t.v or o.c.v if CUR_PT and CUR_PT.cl.h == h then MOVED = true end end end return O[k] end })
 end)
@@ -62,12 +66,18 @@ end''')
     said = lambda k: [str(s) for s in G[k].globals().MPZ.Lobby.SAID.values()]
     l0 = loads(); frames(300)
     G[1].globals().lay(500, 1, 3); frames(400); check('paths of a guest the host takes: three in every zoo', n('path') == [3] * 3 and same(), n('path'))
+    G[1].execute('VC.SplineLengthFixedActive, VC.SplineLengthFixed, VC.AddTunnel = true, 4.0, true'); own = [L.eval('vc()') for L in G.values()]
+    for L in G.values(): L.execute('SAWVC = {}')
+    G[1].globals().lay(550, 1, 1); frames(260)
+    check('a path is laid with the length, angle and tunnel settings of the player who draws it', [list(L.globals().SAWVC.values()) for L in G.values()] == [[own[1]]] * 3 and own[0] != own[1], [list(L.globals().SAWVC.values()) for L in G.values()])
+    check('... and everybody has their own settings again', [L.eval('vc()') for L in G.values()] == own)
     G[0].execute('NOPATH = true NASKED = 0'); G[1].globals().lay(600, 1, 1); frames(260)
-    check('one the host refuses: gone at its player again, nowhere else either', n('path') == [3] * 3 and same(), n('path'))
+    check('one the host refuses: gone at its player again, nowhere else either', n('path') == [4] * 3 and same(), n('path'))
     check('... its player is told', any('path' in s for s in said(1)), said(1))
     check('... the host spent no more than a hundred frames on it', 40 <= G[0].eval('NASKED') <= 100, G[0].eval('NASKED'))
-    G[1].globals().lay(700, 1, 5); frames(900); check('five joined to one another, all refused: all gone', n('path') == [3] * 3 and same(), n('path'))
+    G[1].globals().lay(700, 1, 5); frames(900); check('five joined to one another, all refused: all gone', n('path') == [4] * 3 and same(), n('path'))
     G[1].globals().lay(800, 1, 1); frames(12); G[1].globals().put(850, 5); frames(400)
+    check('... the settings came back after refused ones too', [L.eval('vc()') for L in G.values()] == own)
     check('something built on top of a refused one stays', n('lamp;850') == [1] * 3, n('lamp;850'))
     check('no path was touched while it was shown', not any(L.globals().MOVED for L in G.values()))
     check('nobody loaded, nobody was told to synchronise', loads() == l0 and not any('ynchronis' in s for k in G for s in said(k)), (l0, loads()))
