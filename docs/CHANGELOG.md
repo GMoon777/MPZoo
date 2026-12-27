@@ -9,7 +9,9 @@
 - **Differences are put right in the background** (`heal.lua`): paths, ground, lakes and fences too, piece by piece from the host's zoo. A refused action is told again
   three times first. The message about Resynchronise only comes when a repair has failed. An undo that another player's action got ahead of finds its object by its place.
 - **New animals are sent one by one**, as soon as each is in its habitat.
-- **Undo says which step it takes back.** When another player's action came in between, it took away something else in the other games.
+- **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
+  removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
+  what was placed is taken away by itself; anything else stays, and the chat says so.
 - **Two players moving or deleting the same object** end with the same zoo: the host's order rules.
 - **What a player holds in a build tool was taken away by another player**: the tool is put down, instead of handing the game an object that is gone.
 - **A tool closed in the very moment the session stops** no longer leaves a preview open for ever, with a load behind it that never ends.
