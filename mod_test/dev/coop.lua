@@ -1309,36 +1309,55 @@ HD.bpFar = function(tP, mine, theirs)   -- how many of these pairs are more than
   for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then n = n + 1 end end
   return n
 end
+-- is it still there: most of its parts, by number and name
+HD.bpLive = function(t)
+  local n, nAll = 0, 0
+  for id, p in pairs(t) do nAll = nAll + 1 local ok, sName = pcall(PL.GetPartResourceName, PL, id) if ok and sName and sName == p.s then n = n + 1 end end
+  return n * 2 >= nAll
+end
+-- Which building is this answer about? They come in the order of the buildings, but one may never come, or after its time (HD.bpNo), and a building may
+-- have been undone and placed again at the same spot meanwhile. The places of the parts tell: first of all the one that waits longest, then those given
+-- up, those behind it, and those that were answered already (the newest answer counts); one that is gone here only if nothing else fits.
+HD.tBpHad = {}
+HD.bpWhich = function(k, tMine, theirs)
+  local tLate, tHad = HD.tBpLate[k] or {}, HD.tBpHad[k] or {}
+  HD.tBpLate[k], HD.tBpHad[k] = tLate, tHad
+  local c = {}
+  if tMine[1] then c[1] = { tMine, 1 } end
+  for i = 1, #tLate do c[#c + 1] = { tLate, i } end
+  for i = 2, #tMine do c[#c + 1] = { tMine, i } end
+  for i = #tHad, 1, -1 do c[#c + 1] = { tHad, i } end
+  local pick, pickGone
+  for _, x in ipairs(c) do
+    local t = x[1][x[2]]
+    local tP, nSkip = HD.pairPlaces(t, theirs)
+    if #tP > 0 and HD.bpFar(tP, t, theirs) * 2 <= #tP then
+      x.tP, x.nSkip = tP, nSkip
+      if HD.bpLive(t) then pick = x break end
+      pickGone = pickGone or x
+    end
+  end
+  pick = pick or pickGone or c[1] and c[1][1] == tMine and c[1]
+  if not pick then return nil end
+  local l, n = pick[1], pick[2]
+  local t = table.remove(l, n)
+  if l == tMine and n > 1 then
+    L("no answer about a ready-made building from " .. k .. ", one after it is there")
+    for _ = 1, n - 1 do tLate[#tLate + 1] = table.remove(tMine, 1) end
+  end
+  while #tLate > 5 do table.remove(tLate, 1) end
+  tHad[#tHad + 1] = t
+  if #tHad > 5 then table.remove(tHad, 1) end
+  if not pick.tP then pick.tP, pick.nSkip = HD.pairPlaces(t, theirs) end
+  return t, pick.tP, pick.nSkip
+end
 local function matchBlueprints(k)
   k = k or 1
   local tBpMine, tBpTheirs, tPeerId = bpq(tBpMineOf, k), bpq(tBpTheirsOf, k), idsOf(k)
-  while #tBpMine > 0 and #tBpTheirs > 0 do
-    local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
-    local tP, nSkip = HD.pairPlaces(mine, theirs)
-    -- (an answer that comes after its time is about one that was given up, HD.bpNo; one that never comes leaves its building in front of the
-    -- next one: the place of the parts tells which building an answer is about)
-    if HD.bpFar(tP, mine, theirs) * 2 > #tP then
-      local tLate = HD.tBpLate[k] or {}
-      for i = 1, #tLate + #tBpMine do
-        local x = tLate[i] or tBpMine[i - #tLate]
-        local tL, nL = HD.pairPlaces(x, theirs)
-        if HD.bpFar(tL, x, theirs) * 2 <= #tL then
-          if i <= #tLate then
-            table.insert(tBpMine, 1, mine)
-            table.remove(tLate, i)
-          else
-            local n = i - #tLate
-            tLate[#tLate + 1] = mine
-            for _ = 1, n - 1 do tLate[#tLate + 1] = table.remove(tBpMine, 1) end
-            table.remove(tBpMine, 1)
-            HD.tBpLate[k] = tLate
-            L("no answer about a ready-made building from " .. k .. ", the one after it is there")
-          end
-          mine, tP, nSkip = x, tL, nL
-          break
-        end
-      end
-    end
+  while #tBpTheirs > 0 do
+    local theirs = table.remove(tBpTheirs, 1)
+    local mine, tP, nSkip = HD.bpWhich(k, tBpMine, theirs)
+    if not mine then L("an answer about a ready-made building nobody waits for (peer " .. k .. ")") return end
     local r = {}
     for i, p in ipairs(tP) do tPeerId[p[1]] = p[2] r[i] = p[2] .. ":" .. p[1] end
     local nFar = HD.bpFar(tP, mine, theirs)   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
@@ -6429,9 +6448,7 @@ HD.pump = function()
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then
               local t = HD.placesOf(a[3])
-              -- (nobody waits for it any more: an answer that came after its time)
-              if not bpq(tBpMineOf, k)[1] and HD.tBpLate[k] and HD.tBpLate[k][1] then table.insert(bpq(tBpMineOf, k), 1, table.remove(HD.tBpLate[k], 1)) end
-              if bpq(tBpMineOf, k)[1] then local q = bpq(tBpTheirsOf, k) q[#q + 1] = t matchBlueprints(k) end
+              local q = bpq(tBpTheirsOf, k) q[#q + 1] = t matchBlueprints(k)
             end
           elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
             -- that guest keeps its zoo: what it does during the save is done right after it (link.lua), never refused
@@ -6566,7 +6583,7 @@ MPZ.Coop.Rejoin = function(k)
   end
   L("guest " .. k .. " loads the zoo again: " .. #HD.tPartsFor[k] .. " parts in it")
 end
-MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpAt[k] = nil end
+MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)

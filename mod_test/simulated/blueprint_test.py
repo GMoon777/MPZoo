@@ -117,6 +117,11 @@ def drill(G, frames, loads):
     G[1].execute('MPZ.Coop.N.send(LATE)'); frames(400); G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
     x = [y for y in log(0, 'blueprint ids matched') if '(peer 1)' in y][-2:]
     check('an answer after its time: each building gets its own numbers', len(x) == 2 and all('unmatched=0 more than half a metre apart=0' in y for y in x) and same() and len(zoo(0)) == n1 + 60, (x, [len(zoo(k)) - n1 for k in G]))
+    # never answered, undone, and the same one placed again at the same spot
+    n1 = len(zoo(0)); G[1].execute('KEEP = MPZ.Coop.H.BLUEPRINT N1 = 0 MPZ.Coop.H.BLUEPRINT = function(a) N1 = N1 + 1 if N1 == 1 then return "NOTHING" end return KEEP(a) end')
+    G[0].globals().build(1900, 900, 1); frames(1700); G[0].execute('api.undo.Undo()'); frames(200); G[0].globals().build(1900, 900, 1); frames(500); G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+    lost = len(log(0, 'NOT SENT')); G[0].execute('SENT0 = nil for id in pairs(PARK.parts) do if id > (SENT0 or 0) then SENT0 = id end end MPZ.Coop.HD.send("PNAME|\\1" .. SENT0 .. "\\2|P|x")'); frames(60)
+    check('undone without an answer and placed again at the same spot: the new one has its numbers', len(log(0, 'NOT SENT')) == lost and len(zoo(1)) == n1 + 30, (len(log(0, 'NOT SENT')), lost, log(0, 'NOT SENT')[-1:], len(zoo(1)) - n1))
     n1 = len(zoo(0)); G[0].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function() return "REFUSED|BLUEPRINT|no room" end'); G[1].globals().build(1200, 900, 1); frames(400); G[0].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
     check('a guest\'s building the host does not take: taken away there too', same() and len(zoo(1)) == n1, [len(zoo(k)) - n1 for k in G])
     G[1].globals().build(1200, 1000, 1); frames(400); check('... its next one stands everywhere', same() and len(zoo(0)) == n1 + 30, [len(zoo(k)) - n1 for k in G])
