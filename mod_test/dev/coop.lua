@@ -1303,16 +1303,64 @@ HD.lastField = function(nT, id, tNew)
 end
 local tBpMineOf, tBpTheirsOf = {}, {}   -- per peer: new parts of each blueprint placed here / reported by that peer, oldest first
 local function bpq(t, k) k = k or 1 t[k] = t[k] or {} return t[k] end
+HD.tBpLate = {}
+HD.bpFar = function(tP, mine, theirs)   -- how many of these pairs are more than half a metre apart
+  local n = 0
+  for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then n = n + 1 end end
+  return n
+end
+-- is it still there: most of its parts, by number and name
+HD.bpLive = function(t)
+  local n, nAll = 0, 0
+  for id, p in pairs(t) do nAll = nAll + 1 local ok, sName = pcall(PL.GetPartResourceName, PL, id) if ok and sName and sName == p.s then n = n + 1 end end
+  return n * 2 >= nAll
+end
+-- Which building is this answer about? They come in the order of the buildings, but one may never come, or after its time (HD.bpNo), and a building may
+-- have been undone and placed again at the same spot meanwhile. The places of the parts tell: first of all the one that waits longest, then those given
+-- up, those behind it, and those that were answered already (the newest answer counts); one that is gone here only if nothing else fits.
+HD.tBpHad = {}
+HD.bpWhich = function(k, tMine, theirs)
+  local tLate, tHad = HD.tBpLate[k] or {}, HD.tBpHad[k] or {}
+  HD.tBpLate[k], HD.tBpHad[k] = tLate, tHad
+  local c = {}
+  if tMine[1] then c[1] = { tMine, 1 } end
+  for i = 1, #tLate do c[#c + 1] = { tLate, i } end
+  for i = 2, #tMine do c[#c + 1] = { tMine, i } end
+  for i = #tHad, 1, -1 do c[#c + 1] = { tHad, i } end
+  local pick, pickGone
+  for _, x in ipairs(c) do
+    local t = x[1][x[2]]
+    local tP, nSkip = HD.pairPlaces(t, theirs)
+    if #tP > 0 and HD.bpFar(tP, t, theirs) * 2 <= #tP then
+      x.tP, x.nSkip = tP, nSkip
+      if HD.bpLive(t) then pick = x break end
+      pickGone = pickGone or x
+    end
+  end
+  pick = pick or pickGone or c[1] and c[1][1] == tMine and c[1]
+  if not pick then return nil end
+  local l, n = pick[1], pick[2]
+  local t = table.remove(l, n)
+  if l == tMine and n > 1 then
+    L("no answer about a ready-made building from " .. k .. ", one after it is there")
+    for _ = 1, n - 1 do tLate[#tLate + 1] = table.remove(tMine, 1) end
+  end
+  while #tLate > 5 do table.remove(tLate, 1) end
+  tHad[#tHad + 1] = t
+  if #tHad > 5 then table.remove(tHad, 1) end
+  if not pick.tP then pick.tP, pick.nSkip = HD.pairPlaces(t, theirs) end
+  return t, pick.tP, pick.nSkip
+end
 local function matchBlueprints(k)
   k = k or 1
   local tBpMine, tBpTheirs, tPeerId = bpq(tBpMineOf, k), bpq(tBpTheirsOf, k), idsOf(k)
-  while #tBpMine > 0 and #tBpTheirs > 0 do
-    local mine, theirs = table.remove(tBpMine, 1), table.remove(tBpTheirs, 1)
-    local tP, nSkip = HD.pairPlaces(mine, theirs)
+  while #tBpTheirs > 0 do
+    local theirs = table.remove(tBpTheirs, 1)
+    local mine, tP, nSkip = HD.bpWhich(k, tBpMine, theirs)
+    if not mine then L("an answer about a ready-made building nobody waits for (peer " .. k .. ")") return end
     local r = {}
     for i, p in ipairs(tP) do tPeerId[p[1]] = p[2] r[i] = p[2] .. ":" .. p[1] end
-    local nFar = 0   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
-    for _, p in ipairs(tP) do local x, y = mine[p[1]], theirs[p[2]] if x and y and x.x and y.x and (x.x - y.x) ^ 2 + (x.z - y.z) ^ 2 > 0.25 then nFar = nFar + 1 end end
+    local nFar = HD.bpFar(tP, mine, theirs)   -- (paired by their order only: the building stands elsewhere, or another way round, in that game)
     L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " more than half a metre apart=" .. nFar .. " (peer " .. k .. ")")
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
     if MPZ.CoopFlush then MPZ.CoopFlush(k) end
@@ -1449,6 +1497,30 @@ local function lateFlush()   -- an answer that never came: no reason to keep the
     for id, t0 in pairs(tP) do if t - math.abs(t0) > 30 then tP[id] = nil b = true end end
     if b then flush(k) return end
   end
+  -- (a ready-made building takes longer: it waits for what that player holds in hand)
+  for k, q in pairs(tBpMineOf) do
+    local w = HD.tBpAt[k]
+    if not q[1] then HD.tBpAt[k] = nil
+    elseif not w or w.q ~= q[1] or MPZ.Link and MPZ.Link.Away and MPZ.Link.Away(k) then HD.tBpAt[k] = { q = q[1], t = t }
+    elseif t - w.t > 45 then
+      local l = HD.tBpLate[k] or {}
+      HD.tBpLate[k] = l
+      l[#l + 1] = q[1]
+      if #l > 5 then table.remove(l, 1) end
+      L("no answer about a ready-made building from " .. k .. ": what came after it goes on")
+      HD.bpNo(k)
+      return
+    end
+  end
+end
+-- A ready-made building that was refused, or never answered: its parts have no numbers in that game. What was told since waited for them, for
+-- ever, and everything after it with it (builds, undo, fences; found 27/12/2026). -> its parts here
+HD.tBpAt = {}
+HD.bpNo = function(k)
+  local t = table.remove(bpq(tBpMineOf, k), 1)
+  HD.tBpAt[k] = nil
+  flush(k)
+  return t or {}
 end
 MPZ.CoopFlush = flush
 -- What another player built was paid for in that player's game. Two players who spend the last of the money at the same moment, or the host's
@@ -1536,10 +1608,17 @@ HD.stepName = function(s)
   end
   -- (these name nothing by number: the same text everywhere)
   if c == "BARRIER" then local t = {} for x in HD.fencePos(s):gmatch("[^;]+") do t[#t + 1] = x if #t == 12 then break end end return c .. #s .. " " .. table.concat(t, " ") end
-  if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
+  if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" or c == "LAKE" and a[5] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
   if c == "PATH" or c == "DELVOL" or c == "DELCHUNK" or c == "OUTLINE" then return c .. #s .. " " .. (s:sub(#c + 2, 60):gsub("[|%c]", " ")) end
+  -- (with their place: an undo of one that a game had not been able to build took away the one built before it there, found 27/12/2026)
+  if c == "BLUEPRINT" then return "?" .. c .. " " .. table.concat(a, " ", 3, math.min(5, #a)) end
+  if c == "STAMP" or c == "LAKE" then return "?" .. c .. " " .. (s:sub(#c + 2, 80):gsub("[|%c]", " ")) end
   return "?" .. tostring(c)
 end
+HD.lastReal = function() local t, i = HD.tHist, #HD.tHist while t[i] and t[i].bGhost do i = i - 1 end return t[i] end
+-- nobody's step: with nothing in it, one the game added, or something put right in the background. It goes with the step under it (a repair that came
+-- in on top of a player's last change blocked that player's undo, "somebody else has built"; what is different then is put right again)
+HD.loose = function(e) return e.bEmpty or e.bFix and #e.t == 0 end
 HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
 HD.step = function(s, bMine)   -- (bMine: made by this player)
   HD.tUndone = {}
@@ -1547,9 +1626,9 @@ HD.step = function(s, bMine)   -- (bMine: made by this player)
   t[#t + 1] = s:sub(1, 1) == "?" and "?" or s
   if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end
   local e = bMine and HD.accOf(0) or HD.tAcc
-  if not e then e = HD.tHist[#HD.tHist] if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
+  if not e then e = HD.lastReal() if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
   e.n = e.n + 1
-  for x in (s .. "\30"):gmatch("(.-)\30") do if x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
+  for x in (s .. "\30"):gmatch("(.-)\30") do if x == "~" then e.bFix = true elseif x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
 end
 -- WHOSE STEP IS IT? The game has one list of steps for undo, and whatever the others build here goes in it. Ctrl+Z took back the last one whoever
 -- had made it, and its message fitted any step at the others: one player kept it pressed for seven seconds and took away six walls of the host and six rocks
@@ -1582,7 +1661,10 @@ HD.mark = function(raw, tData, ...)   -- every step marked in the game goes thro
     if not e.bEmpty then HD.tHistU = {} end
   end
   local r = raw(tData, ...)
-  if not HD.bTag and e and HD.topTag() == e.id then HD.bTag = true L("undo: the game keeps the owner of each step") end
+  if e and HD.topTag() == e.id then
+    e.bSeen = true
+    if not HD.bTag then HD.bTag = true L("undo: the game keeps the owner of each step") end
+  end
   return r
 end
 HD.topTag = function(bRedo)
@@ -1592,11 +1674,26 @@ HD.topTag = function(bRedo)
   if not ok or type(t) ~= "table" then return nil end
   return rawget(t, "nMpzStep"), rawget(t, "nMpzWho")
 end
+-- A step nobody marked: a few frames after some placements (an aquarium: its water) the game adds one of its own, with nothing in its table.
+-- It was read as "older than this session", and the player was told that somebody else had built since. It goes with the step under it: an undo takes
+-- both back, a redo makes both again. Only on top of a step that was seen in the game: what is older than the session stays untouched.
+HD.ghost = function(bRedo)
+  if not HD.bTag or bRedo or not HD.can("CanUndo") or HD.topTag() ~= nil then return end
+  local t = HD.tHist
+  if t[#t] and t[#t].bGhost then return end
+  local n for i = #t, 1, -1 do if t[i].bSeen then n = i break end end
+  if not n then return end
+  for i = #t, n + 1, -1 do t[i] = nil end   -- (marks that made no step)
+  t[n + 1] = { who = t[n].who, t = {}, n = 0, bEmpty = true, bGhost = true }
+  L("undo: the game added a step of its own after " .. tostring(t[n].t[1]))
+end
 -- the last step (bRedo: the next one to do again), as the game has it; nil: made before this session. Second answer false: unknown, better left alone
 HD.top = function(bRedo)
   local t = bRedo and HD.tHistU or HD.tHist
   if HD.bTag then
+    HD.ghost(bRedo)
     local id, who = HD.topTag(bRedo)
+    if not id and t[#t] and t[#t].bGhost then return t[#t], true end
     local n for i = #t, 1, -1 do if t[i].id == id then n = i break end end
     if n then for i = #t, n + 1, -1 do t[i] = nil end   -- (a mark that made no step)
     elseif id then return nil, who == 0
@@ -1620,7 +1717,7 @@ HD.count = function(who, sNames, bRedo)
   local t = bRedo and HD.tHistU or HD.tHist
   if not eTop or not bOk then return nil end
   local j, i, tN = #t, 0, {}
-  local function skip() while t[j] and t[j].bEmpty do j = j - 1 end end   -- (marked with nothing in it)
+  local function skip() while t[j] and HD.loose(t[j]) do j = j - 1 end end
   skip()
   if not t[j] then return nil end
   if sNames then for x in (sNames .. "\30"):gmatch("(.-)\30") do tN[#tN + 1] = x end else tN = t[j].t end
@@ -1639,9 +1736,14 @@ HD.count = function(who, sNames, bRedo)
       end
     end
     j = j - 1
-    while nStroke and t[j] and t[j].who == who and t[j].nStroke == nStroke do j = j - 1 end
+    while nStroke do
+      local m = j
+      while t[m] and HD.loose(t[m]) do m = m - 1 end
+      if t[m] and t[m].who == who and t[m].nStroke == nStroke then j = m - 1 else break end
+    end
   until i >= #tN
   if nStroke then for m = j, 1, -1 do if t[m].who == who and t[m].nStroke == nStroke then return nil end end end   -- (somebody built in the middle of it)
+  while bRedo and t[j] and (t[j].bGhost or t[j].bFix and #t[j].t == 0) do j = j - 1 end
   return #t - j
 end
 HD.stepBack = function(bRedo)   -- the last step was taken back (or made again): its name
@@ -3046,7 +3148,9 @@ local function undoRedo(sWhat, prev)
     if bRedo or not (HD.tAcc and HD.tAcc.who == 0) then
       if HD.tAcc and not HD.cut() then return nil end   -- (what another player is painting, not marked yet)
       local e, bOk = HD.top(bRedo)
-      if e and e.who ~= 0 or not bOk or e and e.nStroke then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
+      local tU = HD.tHistU
+      local bTwo = e and (e.bGhost or bRedo and tU[#tU - 1] and HD.loose(tU[#tU - 1]))
+      if e and e.who ~= 0 or not bOk or e and e.nStroke or bTwo then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
         if e and e.who == 0 and HD.count(0, nil, bRedo) == 1 then
         else
           if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|" .. sWhat end
@@ -3059,7 +3163,7 @@ local function undoRedo(sWhat, prev)
       HD.nRide = (HD.nRide or 0) + 1
       -- (the message names the step: taken back by the others only if this player made it there too)
       local s, e = HD.stepBack(bRedo)
-      if not (e and e.bEmpty) then out(sWhat .. "|" .. s) end
+      if not (e and HD.loose(e)) then out(sWhat .. "|" .. s) end
       HD.afterUndo(not bRedo and s or nil)
     end
     return wt
@@ -4026,6 +4130,18 @@ HD.lakeRemOk = function(sOp, sRem)
   table.sort(t)
   return sRem == t[1] .. ";" .. t[2]
 end
+-- one of the lakes here as the message that makes it: what the game itself keeps to fill it again (TerrainEditMode.AsyncRespawnLakes)
+HD.lakeAsMsg = function(sAt)
+  local id = HD.lakeNear(sAt)
+  if not id or type(gt.GetLakeRespawnProperties) ~= "function" then return nil end
+  local p = gt:GetLakeRespawnProperties(id)
+  if type(p) ~= "table" or not p.sPrefabName or not p.sSurfaceMaterialName then return nil end
+  local vFill = p.vPointToFillFrom
+  if type(gt.FindLakeRefillPoint) == "function" then vFill = gt:FindLakeRefillPoint(id) or vFill end
+  vFill = vFill or gt:GetLakeFillPoint(id)
+  local s = encList(8, vFill, p.sPrefabName, p.sSurfaceMaterialName, p.sUndersideMaterialName, p.nCleanliness, p.nTemperature, p.tColourData, p.tParticleData)
+  return not s:find("[|\30]") and "LAKE|add|" .. s .. "|0|fix" or nil
+end
 HD.lakesLater = function()
   return function()
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -4236,6 +4352,7 @@ local function lakeNear(s)
   local ok, t = pcall(gt.FindLakesWithSphereCheck, gt, v, 1)
   return ok and t and t[1] or nil
 end
+HD.lakeNear = lakeNear   -- (used further up, where the name above is not known: a tool that emptied a lake during another player's action met nil there)
 -- packages of the terrain tool, made here as the sender made its own; kept until the stroke ends
 local tPkgMade, tTrk, bAutoPaint = {}, {}, false
 local tPkgFn = { CreateCompoundAutoPaintPackage = true, CreateTriPlanarBrushPackage = true, CreateHeightStampPackage = true }
@@ -5871,6 +5988,14 @@ HD.undoByPlace = function(a, bRedo)
   local s = tostring(a[2])
   if MPZ.bAutoLoad then return nil end   -- (the whole zoo is sent for it then, as before)
   if s:sub(1, 1) ~= (bRedo and "D" or "P") then return nil end
+  -- (only what that player placed: the last one placed there by anybody decides)
+  local eHis
+  if not bRedo then for i = #HD.tHist, 1, -1 do
+    local e = HD.tHist[i]
+    if not e.bOver then for _, x in ipairs(e.t) do if x:sub(1, 1) == "P" and HD.sameStep(x, s) then eHis = e break end end end
+    if eHis then break end
+  end end
+  if eHis and eHis.who ~= HD.who() then L("not taken away, somebody else placed it: " .. s) return nil end
   local id = HD.byPlace(s)
   if not id then return nil end
   L("not the last step here: " .. s .. " is taken away by its place")
@@ -5879,6 +6004,7 @@ HD.undoByPlace = function(a, bRedo)
   local r = H.DELETE(a)
   if tostring(r):sub(1, 3) ~= "OK|" then a[1], a[2] = bRedo and "REDO" or "UNDO", s return nil end
   HD.step(sStep)
+  if eHis and #eHis.t == 1 then eHis.bOver = true end
   return r
 end
 -- (at the player who took it back) refused all the same: what came back here by it is given to the other game, the rest is compared
@@ -5903,15 +6029,27 @@ HD.lakesAsk = function(k)
 end   -- (the lakes are compared once the zoo is quiet)
 -- n steps taken back or done again, one after the other
 HD.backBy = function(n, bRedo)
-  local tN = {}
-  for _ = 1, n do
+  local tN, i = {}, 0
+  while i < n do
     wait(idle)
+    local n0 = #HD.tHist
+    if i > 0 and not bRedo then HD.top() if #HD.tHist > n0 then n = n + 1 end end   -- (one the game had added under the step just taken back)
+    i = i + 1
+    local U = HD.tHistU
+    if bRedo and i > 1 and U[#U] and U[#U].bGhost then
+      -- (the water of a tank: once the building stands again the game fills it by itself, a few frames later, and there is nothing left to do again)
+      for _ = 1, 15 do if not HD.can("CanRedo") or HD.topTag() == nil then break end coroutine.yield() end
+      wait(idle)
+      if not HD.can("CanRedo") or HD.topTag() == nil then U[#U] = nil goto next end
+    end
+    if bRedo and i > 1 and U[#U] and HD.loose(U[#U]) and not HD.can("CanRedo") then U[#U] = nil goto next end
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return nil end
     local t if bRedo then t = prevRedo() else t = prevUndo() end
     if t == nil then return nil end
     local s, e = HD.stepBack(bRedo)
-    if e and e.bEmpty then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
+    if e and HD.loose(e) then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
     wait(function() return api.undo.IsOperationComplete(t) end)
+    ::next::
   end
   HD.tMyMove = {}
   if tN[1] == "?TERRAIN" and tN[#tN] == "?TERRAIN" then return "?TERRAIN" end   -- (a stroke: one name for all its pieces)
@@ -6289,7 +6427,7 @@ HD.pump = function()
               end
               return r
             end)
-            if ok and tostring(r):sub(1, 3) == "OK|" then for _ = 1, #ba.tA do HD.step("?TERRAIN") end end   -- (the player who made them counts one for each)
+            if ok and tostring(r):sub(1, 3) == "OK|" then for _, x in ipairs(ba.tA) do HD.step(x[9] == "fix" and "~" or "?TERRAIN") end end   -- (the player who made them counts one for each)
             HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
         end
         if s and tLinkCmd[s:match("^[^|]*")] then
@@ -6307,7 +6445,20 @@ HD.pump = function()
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
             local sWas, bNo = HD.answer(k, a), a[1] == "ERROR" or a[1] == "REFUSED"
-            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then HD.failed(k, a, nil, "a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and bNo and tMapped[k] then
+              local mine = HD.bpNo(k)
+              -- (a guest's building that the host does not take is taken away here, as an object is: it stood in this zoo only)
+              if MPZ.sCoopPeer and a[1] == "REFUSED" and a[3] ~= "synchronising" then
+                local t = {}
+                for id in pairs(mine) do if exists(id) then t[#t + 1] = id .. "~" .. tostring(placementAPI:GetPartResourceName(id)) end end
+                if #t > 0 then
+                  L("a building refused by the host: taken away here too, " .. #t .. " part(s)")
+                  tInject[#tInject + 1] = "DELETE|" .. table.concat(t, ",")
+                  if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse le bâtiment que vous venez de poser : il est retiré.", "The host's game does not accept the building you just placed: it is taken away.", true) end
+                end
+              end
+            end
+            if a[2] == "BLUEPRINT" and bNo then HD.failed(k, a, nil, "a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -6360,8 +6511,7 @@ HD.pump = function()
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" and tMapped[k] then
               local t = HD.placesOf(a[3])
-              local q = bpq(tBpTheirsOf, k) q[#q + 1] = t
-              matchBlueprints(k)
+              local q = bpq(tBpTheirsOf, k) q[#q + 1] = t matchBlueprints(k)
             end
           elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
             -- that guest keeps its zoo: what it does during the save is done right after it (link.lua), never refused
@@ -6397,7 +6547,8 @@ HD.pump = function()
                 local r = h(a)
                 return HD.again(h, a, r)
               end)
-              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not tostring(r):find("^OK|%u+|SAME|odd") and r ~= "OK|FENCEFIX|0" and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
+              if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not tostring(r):find("^OK|%u+|SAME|odd") and r ~= "OK|FENCEFIX|0" and not (a[1] == "TERRAIN" and a[8] == "+")
+                and sStep then HD.step(sStep) end   -- (none: an undo done by its place, which has counted its step; asked again it failed, and the other guests were never told)
               if HD.tBuild[a[1]] or a[1] == "UNDO" or a[1] == "REDO" then HD.fenceHand() end
               if ok and HD.tRideStep[a[1]] and tostring(r):sub(1, 3) == "OK|" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("?" .. a[1]) end
               HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
@@ -6496,7 +6647,7 @@ MPZ.Coop.Rejoin = function(k)
   end
   L("guest " .. k .. " loads the zoo again: " .. #HD.tPartsFor[k] .. " parts in it")
 end
-MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil end
+MPZ.Coop.Forget = function(k) HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)

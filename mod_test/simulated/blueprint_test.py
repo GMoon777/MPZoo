@@ -101,6 +101,31 @@ def drill(G, frames, loads):
     check('... some needed a second try, none a third', max(nbp()) > 12 and max(nbp()) <= 24, nbp())
     G[2].execute('api.undo.Undo()'); frames(400)
     check('... and undo takes away that one, no other', same() and len(zoo(0)) == n1 + 330, [len(zoo(k)) - n1 for k in G])
+    # a building one game does not take: what comes after it still arrives
+    for L in G.values(): L.execute('MPZ.bAutoLoad = nil MPZ.Heal = { Look = function() end }')   # (as in the game: put right in the background, no load)
+    for what, answer in (('refused', '"REFUSED|BLUEPRINT|no room"'), ('an error', 'error("no room")'), ('never answered', '"NOTHING"')):
+        G[1].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function() %s end' % (answer if answer.startswith('error') else 'return ' + answer))
+        n1 = len(zoo(0)); G[0].globals().build(500, 900, 1); frames(300)
+        G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+        G[0].execute('local n = 0 for id in pairs(PARK.parts) do if id > n then n = id end end MPZ.Coop.HD.send("PNAME|\\1" .. n .. "\\2|P|x")')   # (a message that names a part of it)
+        G[0].execute('api.undo.Undo()'); G[0].globals().build(900, 900, 1); frames(300 if answer != '"NOTHING"' else 2200)
+        check('a building ' + what + ' in one game: the undo and the next building arrive there all the same', same() and len(zoo(0)) == n1 + 30, [len(zoo(k)) - n1 for k in G])
+    # the answer comes after its time, when the next building already waits for its own
+    n1 = len(zoo(0)); G[1].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function(a) if LATE then return KEEP(a) end LATE = KEEP(a) return "NOTHING" end')
+    G[0].globals().build(1500, 900, 1); frames(3300); G[0].globals().build(1700, 900, 1); t = 0
+    m = len(log(0, 'blueprint ids matched'))
+    G[1].execute('MPZ.Coop.N.send(LATE)'); frames(400); G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+    x = [y for y in log(0, 'blueprint ids matched') if '(peer 1)' in y][-2:]
+    check('an answer after its time: each building gets its own numbers', len(x) == 2 and all('unmatched=0 more than half a metre apart=0' in y for y in x) and same() and len(zoo(0)) == n1 + 60, (x, [len(zoo(k)) - n1 for k in G]))
+    # never answered, undone, and the same one placed again at the same spot
+    n1 = len(zoo(0)); G[1].execute('KEEP = MPZ.Coop.H.BLUEPRINT N1 = 0 MPZ.Coop.H.BLUEPRINT = function(a) N1 = N1 + 1 if N1 == 1 then return "NOTHING" end return KEEP(a) end')
+    G[0].globals().build(1900, 900, 1); frames(1700); G[0].execute('api.undo.Undo()'); frames(200); G[0].globals().build(1900, 900, 1); frames(500); G[1].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+    lost = len(log(0, 'NOT SENT')); G[0].execute('SENT0 = nil for id in pairs(PARK.parts) do if id > (SENT0 or 0) then SENT0 = id end end MPZ.Coop.HD.send("PNAME|\\1" .. SENT0 .. "\\2|P|x")'); frames(60)
+    lost = len(log(0, 'NOT SENT')) - lost; frames(4500)   # (parts of the first one were given piece by piece meanwhile: taken away again by the look in the background)
+    check('undone without an answer and placed again at the same spot: the new one has its numbers, nothing of the first is left', lost == 0 and same() and len(zoo(1)) == n1 + 30, (lost, [len(zoo(k)) - n1 for k in G], log(1, 'DRIFT')[-4:]))
+    n1 = len(zoo(0)); G[0].execute('KEEP = MPZ.Coop.H.BLUEPRINT MPZ.Coop.H.BLUEPRINT = function() return "REFUSED|BLUEPRINT|no room" end'); G[1].globals().build(1200, 900, 1); frames(400); G[0].execute('MPZ.Coop.H.BLUEPRINT = KEEP')
+    check('a guest\'s building the host does not take: taken away there too', same() and len(zoo(1)) == n1, [len(zoo(k)) - n1 for k in G])
+    G[1].globals().build(1200, 1000, 1); frames(400); check('... its next one stands everywhere', same() and len(zoo(0)) == n1 + 30, [len(zoo(k)) - n1 for k in G])
     check('nobody loaded, no crash', loads() == l0 and not bad(), (l0, loads(), bad()[:3]))
 for seed in (1, 2, 3): run(seed, 0, 0, 0, 0)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

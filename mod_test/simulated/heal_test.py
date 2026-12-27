@@ -98,6 +98,9 @@ p = Pair(); p.both('LAKES[1] = { x = 100, z = 0 }'); p.H.execute('LAKES[2] = { x
 check('lakes: the missing one is filled, the one too many emptied', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen, p.told()))
 p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 }'); p.built(ADD % (10, 5)); p.G.execute('NOLAKE = true'); p.H.execute('ASKED = 1'); p.run()
 check('... that can\'t be filled: three tries, told once', len(p.told()) == 1 and sum(s.startswith('LAKE') for s in p.seen) == 3, (p.seen, p.told()))
+# the water of a tank, 27/12/2026: the game fills it by itself, no message was ever sent for it
+p = Pair(); p.H.execute('''LAKES[1] = { x = 12, z = 5 } MPZ.Coop.HD.lakeAsMsg = function(s) local x, z = s:match("^([^,]+),[^,]+,([^,]+)") return "LAKE|add|v" .. x - 2 .. ",0," .. z .. "~sTank|0|fix" end'''); p.H.execute('ASKED = 1'); p.run()
+check('... one no message told: made from what the host has', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen, p.told()))
 p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 }'); p.G.execute('LAKES[1] = { x = 12.1, z = 5 }'); p.H.execute('ASKED = 1'); p.run(); check('... the last figure of a place is no difference', not p.seen and not p.told(), p.seen)
 # a guest that saw something
 p = Pair(); p.G.eval('function() MPZ.Heal.Look("a path refused", "PATH|1.5,0,2|3,0,4") end')(); p.run(5); t = list(p.H.globals().TOUCHED.values())

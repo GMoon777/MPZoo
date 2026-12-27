@@ -20,6 +20,10 @@
 - **Editing a barrier joined to another one no longer stops the session or the game.** Panels that were saved without the post at one end are repaired by the host, with their gate; a post somebody has built on is never taken away; and "select everything joined" does not call the game's function on such a panel.
 - **Two players on the same piece of fence at once end up with the same fence**: the host tells everybody how the place looks. The comparison in the background knows every fence, also free ones, with their height and gate.
 - If the game leaves the session's task in the middle, another one goes on at once.
+- **A ready-made building the host's game refuses no longer holds up that player's moves and deletions**, and it is taken away at its player. Late answers are matched by place.
+- **An aquarium can be undone**: the water the game fills in a few frames later goes with the building. Something put right in the background no longer blocks undo.
+- **An undo done at the host while somebody else builds reaches the other guests too**, and only takes a piece that player placed.
+- **Lakes are compared all the time**, and a missing one, the water of a tank too, is made from what the host's game keeps about it instead of loading the zoo.
 - **Undo takes back only your own changes.** The game has one list of steps with everybody's changes in it, and Ctrl+Z took the last one: a guest who kept it pressed
   removed what the others had just built. Each step has its owner now, and the others take a step back only for the player who made it. With somebody else's change on top,
   what was placed is taken away by itself; anything else stays, and the chat says so.

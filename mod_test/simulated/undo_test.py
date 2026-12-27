@@ -92,6 +92,9 @@ end''')
     R4 = [True] * 4 + [False] * 2; rocks = lambda: [has(x)[0] for x in range(520, 526)]
     press(1, 1, 'Redo'); check('... which redo does not bring back (each was taken away by itself), and nothing else happens', rocks() == R4 and same())
     put(1, 'P', 'rock', 530, 1); press(1, 1); a = has(530); press(1, 1, 'Redo'); check('undo and redo of the last change work as ever', a == [False] * 3 and has(530) == [True] * 3 and same())
+    seen = []
+    for w in ('Undo', 'Redo') * 4: press(1, 1, w); seen.append(has(530)[0] == has(530)[1] == has(530)[2] == (w == 'Redo') and same())
+    check('... eight times in turn, one press each', all(seen), seen)
     press(1, 1); press(0, 5, 'Redo'); check('redo of another player does not bring it back', has(530) == [False] * 3 and same())
     # a move under a piece of somebody else: it can't be taken back, and nothing else goes instead
     i0 = G[2].eval('(function() for id, s in pairs(PARK.parts) do if s:find("bench") then return id end end end)()')
@@ -112,6 +115,29 @@ end''')
     press(2, 31); check('the evening of 27/12: strokes and lamps, 31 undos of a guest, the lamps stay', has(742) == has(743) == [True] * 3 and dabs(760, 768) == [8] * 3 and same(), (has(742), has(743), dabs(760, 768)))
     G[1].globals().stroke(770, 10); G[2].globals().stroke(790, 10); frames(900); check('two paint at once', dabs(770, 780) == dabs(790, 800) == [10] * 3, (dabs(770, 780), dabs(790, 800)))
     press(1, 5); press(2, 5); frames(3000); check('... and both undo: the three zoos are the same, nothing else is gone', same() and has(743) == [True] * 3, [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
+    # something put right in the background on top of a player's last change (as the guest's game takes it: a step nobody made)
+    fix = lambda k: (G[k].execute('''MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      local HD, u = MPZ.Coop.HD, api.undo
+      HD.nWho = 1 HD.accOf(1) OPENSTEP = {} HD.fnMark({}) HD.step("~") HD.nWho = nil end)'''), frames(30))
+    put(2, 'P', 'tree', 545, 1); fix(2); fix(2); press(2, 1); check('a repair on top of a player\'s last change: one undo takes the change back', has(545) == [False] * 3 and same(), has(545))
+    press(2, 1, 'Redo'); check('... one redo brings it back', has(545) == [True] * 3 and same(), has(545))
+    put(0, 'P', 'lamp', 546, 1); fix(1); press(0, 1); check('... on top of another player\'s, at a guest: that player\'s undo is done there too', has(546) == [False] * 3 and has(545) == [True] * 3 and same(), has(546))
+    # ... the ground, which goes in by another way: the message of a real stroke, marked as a repair
+    msg = [w[2] for w in WIRE if w[2].startswith('TERRAIN|') and 'i750' in w[2]][0].split('|')
+    def ground(k, x):
+        m = (msg + [''] * 9)[:9]; m[3] = m[3].replace('750', str(x), 1); m[7], m[8] = '', 'fix'
+        G[0].globals().MPZ.Coop.HD.toPeer(k, '|'.join(m)); G[0].globals().MPZ.Coop.HD.toPeer(k, 'CKPT'); frames(60)
+    put(2, 'P', 'tree', 547, 1); n = len(zoo(2)); ground(2, 777); check('the ground is put right at a guest', len(zoo(2)) == n + 1, (len(zoo(2)) - n, msg))
+    press(2, 1); check('... on top of its last change: undo takes the change back', has(547) == [False] * 3 and same(), has(547))
+    press(2, 1, 'Redo'); check('... redo brings it back, and the repair (unless the game forgot it when it filled the tank: the look in the background gives it again)', has(547) == [True] * 3 and len(zoo(2)) == n + (0 if G[2].eval('REFILLS') else 1), (has(547), len(zoo(2)) - n))
+    press(2, 1); check('... undo once more', has(547) == [False] * 3 and same(), has(547))
+    # taken back by a guest whose piece is not on top any more at the host (the message crossed the other's)
+    step = lambda x, name: [str(s) for s in G[1].eval('(function() local r = {} for _, e in ipairs(MPZ.Coop.HD.tHist) do for _, s in ipairs(e.t) do r[#r + 1] = s end end return r end)()').values() if name in str(s) and ' %d' % x in str(s)][-1]
+    er = lambda: sum('reply ERROR' in str(x) for x in G[0].globals().MPZ.LOG.values())
+    put(1, 'P', 'rock', 548, 1); s1 = step(548, 'rock'); put(2, 'P', 'tree', 549, 1); s2 = step(549, 'tree'); put(0, 'P', 'lamp', 550, 1); e0 = er()
+    G[1].globals().MPZ.Coop.N.send('UNDO|' + s2); frames(60); check('a guest can\'t take back the piece of another one', has(549) == [True] * 3 and same(), has(549))
+    G[1].globals().MPZ.Coop.N.send('UNDO|' + s1); frames(60); check('its own, with others\' on top at the host: gone there and at the third player at once', [has(548)[k] for k in (0, 2)] == [False] * 2 and has(549) == has(550) == [True] * 3 and er() == e0, (has(548), er() - e0))
+    frames(1500)
     # two at the same moment
     for i in range(12):
         G[0].globals().make('P', 'lamp', 560 + i, 1); G[2].globals().make('P', 'tree', 580 + i, 1); frames(25)
@@ -121,9 +147,26 @@ end''')
     check('undo pressed while the others place: no lamp of the host is missing', all(has(x) == [True] * 3 for x in list(range(560, 572)) + list(range(600, 612))), [x for x in list(range(560, 572)) + list(range(600, 612)) if has(x) != [True] * 3])
     check('... the three zoos are the same', same(), [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
     check('nobody loaded, nobody was told to synchronise', loads() == l0 and not any('ynchronis' in s for k in G for s in said(k)), (l0, loads()))
+    if G[0].eval('GHOSTS'): check('the game had added steps of its own', all(L.eval('GHOSTS') > 10 for L in G.values()), [L.eval('GHOSTS') for L in G.values()])
     check('no crash', not any(list(L.globals().CRASHES.values()) for L in G.values()), [list(L.globals().CRASHES.values()) for L in G.values()])
+# (27/12/2026, a blueprint with a habitat: 3 frames after our mark one more step, its table empty)
+GHOST = '''local mark2, nGhostAt = U.Checkpoint, nil
+GHOSTS = 0
+U.Checkpoint = function(t)
+  local b = OPENSTEP and OPENSTEP[1] and not OPENSTEP[1].a
+  mark2(t)
+  if b then nGhostAt = nFrame + 3 end
+end
+local frame1 = frame
+function frame(dt) frame1(dt) if nGhostAt and nFrame >= nGhostAt and not CUR_PT and not OPENSTEP then nGhostAt = nil UNDO[#UNDO + 1] = { t = {} } REDO = {} GHOSTS = GHOSTS + 1 end end
+'''
+REFILL = '''REFILLS = true local redo2 = U.Redo
+U.Redo = function(...) local b = REDO[#REDO] and REDO[#REDO][1] and not REDO[#REDO][1].a local wt = redo2(...) if b then nGhostAt = nFrame + 3 end return wt end
+'''
 M0 = MOCK
 for sMode, extra in (('the game keeps the owner with the step', ''), ('... and marks empty steps too', 'local mark1 = U.Checkpoint U.Checkpoint = function(t) if not OPENSTEP then OPENSTEP = {} end mark1(t) end\n'),
+                     ('the game adds a nameless step of its own after a placement, a few frames later', GHOST),
+                     ('... and again by itself after a redo, with nothing left to do again', GHOST + REFILL),
                      ('the game does not give it back', 'U.GetCheckpointData = function() end U.GetUndoneCheckpointData = function() end\n')):
     print('--', sMode); MOCK = M0 + extra; run(1, 0, 0, 0, 0)
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
