@@ -4683,17 +4683,20 @@ HD.joined = function(o, add, tSeen)
   return bAny
 end
 -- ... and in place of that function of the game: "select everything joined to it" of the fence tool calls it for a panel that belongs to no habitat,
--- or to two, and the whole game stopped when it was called for such a fence (seen 27/12/2026). One object, or a selection; what comes back is a selection.
+-- or to two, and the whole game stopped when it was called for a fence with a panel that has lost a post (seen 27/12/2026). One object, or a
+-- selection; what comes back is a selection. Second result: whether every panel there has its two posts (the game's own function can be used then).
 HD.joinedTo = function(o)
   local tSel, tFrom, tSeen, tHab = { tPanels = {}, tControlPosts = {}, tAttachableProps = {}, tRoofPillars = {}, tRoofs = {} }, { o }, {}, {}
+  local bWhole = true
   if type(o) == "table" and not o.GetAllData then
     tFrom = {}
-    for _, k in ipairs({ "tPanels", "tControlPosts", "tAttachableProps" }) do for x in pairs(o[k] or {}) do tFrom[#tFrom + 1] = x end end   -- (each with what is joined to it)
+    for _, k in ipairs({ "tPanels", "tControlPosts", "tAttachableProps" }) do for x in pairs(o[k] or {}) do tFrom[#tFrom + 1] = x if k == "tAttachableProps" then tSel[k][x] = true end end end   -- (each with what is joined to it)
     for _, k in ipairs({ "tRoofPillars", "tRoofs" }) do for x, v in pairs(o[k] or {}) do tSel[k][x] = v end end
   end
   local function add(x)
     local d = x:GetAllData()
-    local t = d.vBasePosStart and tSel.tPanels or d.sPropName and tSel.tAttachableProps or d.vPos and tSel.tControlPosts
+    local t = d.vBasePosStart and tSel.tPanels or not d.sPropName and d.vPos and tSel.tControlPosts   -- (no gates: as the game's own does)
+    if d.vBasePosStart and (d.oStartControlPost == nil or d.oEndControlPost == nil) then bWhole = false end
     if not t or t[x] then return false end
     t[x] = true
     for _, n in ipairs({ d.nLeftHabitatID or 0, d.nRightHabitatID or 0 }) do if n > 0 then tHab[n] = true end end
@@ -4707,11 +4710,17 @@ HD.joinedTo = function(o)
     local okH, t = pcall(hb.GetBoundaryObjectsForHabitat, hb, n)
     for _, k in ipairs({ "tRoofPillars", "tRoofs" }) do for x, v in pairs(okH and type(t) == "table" and t[k] or {}) do tSel[k][x] = v end end
   end
-  return tSel
+  return tSel, bWhole
 end
 if type(hb.GetAllConnectedBoundaryObjects) == "function" then
   tVolPrev["hb:GetAllConnectedBoundaryObjects"] = hb.GetAllConnectedBoundaryObjects
-  rawset(hb, "GetAllConnectedBoundaryObjects", function(_, o) return HD.joinedTo(o) end)
+  local prev = hb.GetAllConnectedBoundaryObjects
+  rawset(hb, "GetAllConnectedBoundaryObjects", function(self, o, ...)
+    local t, bWhole = HD.joinedTo(o)
+    if bWhole then return prev(self, o, ...) end
+    L("a fence with a panel that has lost a post: selected without the game's own function")
+    return t
+  end)
 end
 -- The places a message about fences speaks of (its posts, the ends of its panels), as text: "x,y,z;x,y,z;..."
 HD.fencePos = function(s)
