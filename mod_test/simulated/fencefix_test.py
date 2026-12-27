@@ -39,6 +39,9 @@ ONE = 'put(0, 0, 8, 0, "Wood")'
 late('split, and taken away meanwhile: it does not come back in halves', ONE, 'one("panel")', 'split')
 late('split, and its post moved meanwhile: only the moved one stands', ONE, 'one("move")', 'split')
 late('split, and taken away meanwhile, joined to others', SQUARE.replace(', "Gate"', ''), 'one("panel")', 'split')
+H.execute('clear() put(0, 0, 4, 0, "Wood") put(4, 0, 8, 0, "Wood")'); want = h.state()
+gone = 'BARRIER|||||tnEntityID=i7;nHabitatID=i5;sPropName=sGate;vDir=v0,0,1;vPos=v22,0,0|||||||sQ20,0,0>24,0,0~tidoAttachedProp=i7;nEntityID=i8;nLeftHabitatID=i5;nWorldHeightEnd=n2;nWorldHeightStart=n2;sBoundaryType=sWood;vBasePosEnd=v24,0,0;vBasePosStart=v20,0,0|s5=LQ20,0,0>24,0,0'
+r = h.recv(1, gone) or h.SENT[1][2]; check('a gate put back in a fence somebody has taken away: no error, nothing made', r.startswith('OK|') and r.endswith('|odd') and h.state() == want and not list(h.BAD.values()), (r, h.state()))
 # a zoo saved with panels that have lost a post
 def mend(name, zoo, posts):
     H.execute('clear() ' + zoo); before = h.state(); r = h.mend(); m = h.SENT[1][2] if h.SENT[1] else None

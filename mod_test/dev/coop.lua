@@ -5220,7 +5220,7 @@ local function applyBarrier(a, bLocal)
   if not okLL then L("fence: water kept aside -> " .. tostring(errLL)) end
   HD.stage("fence: block")
   h:BeginVolumeModificationsBlock()
-  local tNew, tNewPanels, tNewProps, tHabNew, nChg = {}, {}, {}, {}, 0
+  local tNew, tNewPanels, tNewProps, tHabNew, tHabGone, nChg = {}, {}, {}, {}, {}, 0
   local bMoved
   local okB, errB = pcall(function()
   -- a habitat that is there already keeps the number it has in this game (a gate moved, a visitor's way in put beside the first one)
@@ -5230,7 +5230,10 @@ local function applyBarrier(a, bLocal)
       if not n then error("not a habitat: " .. tostring(x)) end
       n = math.tointeger(tonumber(n))
       if sKey:find("^[LR]Q") then
-        local d, bLeft = existing(sKey:sub(2)):GetAllData(), sKey:sub(1, 1) == "L"
+        -- (the panel it is named by may be gone by now: a gate put back in a fence somebody has taken away)
+        local o, bLeft = there(sKey:sub(2)), sKey:sub(1, 1) == "L"
+        local d = o and o:GetAllData()
+        if not d then tHabGone[n] = true else
         if not at(d.vBasePosStart, pv(sKey:match("^..([^>]+)"))) then bLeft = not bLeft end   -- (the same panel, drawn the other way)
         tHabNew[n] = bLeft and d.nLeftHabitatID or not bLeft and d.nRightHabitatID or nil
         -- (the one a new gate makes: it has a number there already, none here)
@@ -5238,7 +5241,11 @@ local function applyBarrier(a, bLocal)
           if not a[6] or a[6] == "" then error("no habitat behind the panel " .. sKey) end
           tHabNew[n] = HD.freeHabitat(n, tHabNew)
         end
-      else tHabNew[n] = api.world.GetWorldAPIs().habitat:GetHabitatIDFromEntityID(HD.habitatAt(sKey)) end
+        end
+      else
+        local okH, e = pcall(HD.habitatAt, sKey)
+        if okH then tHabNew[n] = api.world.GetWorldAPIs().habitat:GetHabitatIDFromEntityID(e) else tHabGone[n] = true tOdd[#tOdd + 1] = tostring(e) end
+      end
     end
   end
   -- (made by the game's own function: not made a second time)
@@ -5376,7 +5383,8 @@ local function applyBarrier(a, bLocal)
       -- (two players who close the same gap at the same moment: one panel, not two in each other)
       if panelOn(t) then tOdd[#tOdd + 1] = "a panel stands there already" else
       t.idoStartControlPost, t.idoEndControlPost = nil, nil
-      t.nLeftHabitatID, t.nRightHabitatID = tHabNew[t.nLeftHabitatID or -1] or t.nLeftHabitatID, tHabNew[t.nRightHabitatID or -1] or t.nRightHabitatID
+      -- (a habitat that is gone here: its number may be another one's by now)
+      for _, k in ipairs({ "nLeftHabitatID", "nRightHabitatID" }) do local n = t[k] or -1 if tHabNew[n] then t[k] = tHabNew[n] elseif tHabGone[n] then t[k] = nil end end
       if t.idoAttachedProp then
         for _, p in ipairs(tNewProps) do if p.id == t.idoAttachedProp then t.oAttachedProp, p.bUsed = p.o, true end end
         -- (a panel changed under a gate that stays: the gate standing between its two ends)
