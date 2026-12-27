@@ -1,5 +1,6 @@
 """Offline test: several things copied at once. What a copy looks like is read on the things it is a copy of, never on the copies: those are not in the zoo
 until they are placed, and on 27/12/2026 the host's game most likely stopped when it was asked about four of them. Here the game counts every such question.
+The one exception, tried 55 times in the real game: the colours of a new part whose preview is made and shown.
 Three players with the real link.lua, coop.lua and partset.lua.    python copies_test.py"""
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.argv = sys.argv[:1]
@@ -17,7 +18,8 @@ W.scenery = any() W.scenery_signage = any() W.scenery_lights = any() W.scenery_f
 W.scenery.IsSignPart = function(_, id) ask("sign", id) return false end
 W.scenery.IsLightPart = function(_, id) ask("light", id) return false end
 W.scenery.CreateBuildingPartSet = function() return { Add = function(s, id) s.id = id end } end
-W.scenery_flexicolour.GetFlexiColourForPartSet = function(_, s) ask("colours", s.id) FLEXI = FLEXI + 1 return {} end
+local function shown(id) if CUR_PT and nFrame >= CUR_PT.at then for _, c in ipairs(CUR_PT.cl.h.t) do if c.id == id then return true end end end return false end
+W.scenery_flexicolour.GetFlexiColourForPartSet = function(_, s) if not shown(s.id) then ask("colours", s.id) FLEXI = FLEXI + 1 end return {} end
 W.scenery_group = any()
 W.scenery_group.TryGetBuildingGroupForPart = function(_, id) if not PARK.parts[id] then return NOGROUP end end
 HM.CloneExistingParts = function(h, set)

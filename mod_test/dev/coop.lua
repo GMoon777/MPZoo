@@ -2092,6 +2092,50 @@ HD.gone = function(sl, bDemand)   -- bDemand: a tool asks for a preview now
   if bDemand then return n > 2 end
   return not m and n > 30
 end
+-- The colours of the new parts in hand (see partset.lua). The preview is taken away for a change of another player and made again after it: the game gives
+-- those parts the colours it remembers then, which may be the other player's. So they are read before, and set again once the preview is shown.
+HD.newParts = function(sl, nMost)
+  local rec, t = sl and (tOwner[sl.ptTool] or sl.cl and tOwner[sl.cl]), {}
+  for _, p in ipairs(MPZ.PartSet and MPZ.PartSet.Look and rec and rec.tObjs or {}) do if p.sKind == "PLACE" and p.obj then t[#t + 1] = p end end
+  return #t <= (nMost or 400) and t or {}
+end
+HD.coloursKept = function(sl)   -- its preview is made, and goes away now
+  if sl.tColours and not sl.bColours then return end   -- (they were not set again yet)
+  local ok, err = pcall(function()
+    local t = {}
+    for _, p in ipairs(HD.newParts(sl)) do t[p] = MPZ.PartSet.Look(p.obj) end
+    sl.tColours = next(t) ~= nil and t or nil
+  end)
+  if not ok then L("colours of the piece in hand not read: " .. tostring(err)) end
+  sl.bColours = nil
+end
+HD.coloursBack = function(sl)   -- its preview is made -> false: the game still draws it, not yet
+  if sl.bColours then return true end
+  local P = api.world.GetWorldAPIs().scenery_puppets
+  if P and P.HasPartsRequiringUpdate and P:HasPartsRequiringUpdate() == true then return false end
+  sl.bColours = true
+  local bWas = bRemote
+  bRemote = false
+  local ok, err = pcall(function()
+    if sl.tColours then for p, t in pairs(sl.tColours) do MPZ.PartSet.Back(p.obj, t) end
+    elseif MPZ.PartSet and MPZ.PartSet.tLent and #MPZ.PartSet.tLent > 0 then for _, p in ipairs(HD.newParts(sl, 40)) do MPZ.PartSet.Own(p) end end
+  end)
+  bRemote = bWas
+  if not ok then L("colours of the piece in hand not set again: " .. tostring(err)) end
+  return true
+end
+HD.coloursOf = function(sl, rec)   -- this player puts it down: the new parts are told as they are shown (never asked about while they are not)
+  if not (MPZ.PartSet and MPZ.PartSet.Look) then return end
+  local bShown = not sl or sl.ptReal and (sl.wtPrev == nil or tUndoPrev.IsOperationComplete(sl.wtPrev))
+  if sl and bShown then HD.coloursBack(sl) end
+  for _, p in ipairs(rec.tObjs) do
+    local t = sl and not bShown and (sl.tColours or {})[p] or nil
+    if p.sKind == "PLACE" and (bShown or t) then
+      local ok, err = pcall(MPZ.PartSet.Shown, p, t)
+      if not ok then L("colours of a new part not read: " .. tostring(err)) end
+    end
+  end
+end
 HD.ticketWatch = function()
   local sl = tLoc
   -- (what was placed late, after another player's action, and whose tool had marked its step before: marked now, or the next change was in the same step)
@@ -2109,6 +2153,7 @@ HD.ticketWatch = function()
   if sl and not bSusp and not MPZ.bFrozen and sl.bCommit and sl.ptReal and not sl.bRedo then
     -- (placed by the player before its preview was made: done once it is made, and only if the game agrees, as release() does)
     if sl.wtPrev and not tUndoPrev.IsOperationComplete(sl.wtPrev) then return end
+    if not HD.coloursBack(sl) and (sl.nAskCommit or 0) < 300 then sl.nAskCommit = (sl.nAskCommit or 0) + 1 return end
     local b = tUndoPrev.CanCommitPreview(sl.ptReal)
     sl.nAskCommit = (sl.nAskCommit or 0) + 1
     if b == nil and sl.nAskCommit < 300 then return end
@@ -2120,6 +2165,7 @@ HD.ticketWatch = function()
     if sl.sLake then pcall(HD.tGtPrev.ResetPreviewLakeAddition, HD.gt) if not b then HD.lakesAsk() end end
     return
   end
+  if sl and sl.ptReal and not bSusp and not sl.bRedo and not sl.bLost and not sl.bColours and (sl.wtPrev == nil or tUndoPrev.IsOperationComplete(sl.wtPrev)) then HD.coloursBack(sl) end
   if bSusp or not sl or MPZ.bFrozen or not (sl.bTicket or sl.bGiven or sl.bLost) then return end
   local bGone = HD.gone(sl)
   if not bGone and not sl.bRedo then return end
@@ -2336,6 +2382,7 @@ local function acquire()
       -- (during that wait the player may have placed it, or let it go: that preview is over then, and cancelling it would crash the game)
       if tLoc ~= sl or not sl.ptReal then goto again end
       sl.bGiven = true
+      HD.coloursKept(sl)
       sl.wtDone = HD.cancel(sl.ptReal)
       sl.ptReal = nil
       n = 0
@@ -2452,6 +2499,7 @@ local function release()
         -- (as the game's tools do: once the preview is made, and only if the game agrees)
         n = 0
         while wt and not api.undo.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
+        while not HD.coloursBack(sl) and n < 600 do coroutine.yield() n = n + 1 end
         local b = tUndoPrev.CanCommitPreview(pt)
         n = 0
         while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
@@ -2971,6 +3019,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
           tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: a new part without a name") table.remove(rec.tObjs, i)
         end
       end
+      HD.coloursOf(tAlias[pt], rec)
       local okW, tW = pcall(HD.itemsOf, rec)
       HD.tItems = okW and tW or nil
       if not okW then L("what this change was before is not known: " .. tostring(tW)) end
@@ -3333,6 +3382,20 @@ HD.onGround = function(f)
     return r
   end
 end
+-- (the colours of new parts: set before the preview is shown they are lost, see partset.lua)
+HD.paint = function(clh, obj, sSets, sName)
+  if not HD.tPaint or HD.tPaint.clh ~= clh then HD.tPaint = { clh = clh } end
+  HD.tPaint[#HD.tPaint + 1] = { obj, sSets, sName }
+end
+HD.paintNow = function(clh)
+  local t = HD.tPaint
+  HD.tPaint = nil
+  if not t or t.clh ~= clh then return end   -- (of an action that failed before it was shown)
+  for _, x in ipairs(t) do
+    local ok, err = pcall(function() if MPZ.PartSet and MPZ.PartSet.Colours then MPZ.PartSet.Colours(x[1], x[2], x[3]) end end)
+    if not ok then L("colours of a new part: " .. tostring(err)) end
+  end
+end
 local function commit(clh, vPos, fnShown, bSame)   -- (bSame: no step for undo, the next change ends it) (fnShown: what is still to be done once the preview is shown; false = give up)
   local tDown = HD.tDown
   HD.tDown = nil
@@ -3344,6 +3407,7 @@ local function commit(clh, vPos, fnShown, bSame)   -- (bSame: no step for undo, 
   wait(function() return api.undo.IsOperationComplete(wt) end)
   -- (as every tool of the game before it asks: SubModeBase.WaitForPlacementPartEntities)
   pcall(function() local P, n = api.world.GetWorldAPIs().scenery_puppets, 0 while P:HasPartsRequiringUpdate() and n < 300 do coroutine.yield() n = n + 1 end end)
+  HD.paintNow(clh)
   local bGo = true
   if fnShown then local okS, r = pcall(fnShown) if not okS then L("while the preview is shown: " .. tostring(r)) end bGo = okS and r end
   local b, nWait = api.undo.CanCommitPreview(pt), 0
@@ -3489,6 +3553,7 @@ H.PLACE = function(a)
   partGround(obj, a)
   local vPos = setXform(obj, a, 4)
   if a[15] and MPZ.PartSet then MPZ.PartSet.Apply(obj, a[14], a[15]) end
+  HD.paint(clh, obj, a[15], a[3])
   local id = obj:GetPlacementPartID()
   HD.groupIn(clh, obj, a, {})
   local bOk = commit(clh, vPos)
@@ -3547,6 +3612,7 @@ H.PARTS = function(a)
     partGround(obj, x.a)
     vPos = setXform(obj, x.a, x.n)
     if x.a[x.n + 11] and MPZ.PartSet then MPZ.PartSet.Apply(obj, x.a[x.n + 10], x.a[x.n + 11]) end
+    if x.a[1] == "PLACE" then HD.paint(clh, obj, x.a[x.n + 11], x.a[3]) end
     if x.a[1] == "PLACE" then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
     HD.groupIn(clh, obj, x.a, tG)
   end
@@ -3863,6 +3929,7 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
   HD.rest()
+  if HD.paintNow then HD.paintNow(clh) end
   local bApprox
   local nNo = 0
   for i = 1, 300 do
@@ -4045,6 +4112,7 @@ H.CHUNKS = function(a)
       partGround(obj, x.a)
       vPos = setXform(obj, x.a, x.n)
       if x.a[x.n + 11] and MPZ.PartSet then MPZ.PartSet.Apply(obj, x.a[x.n + 10], x.a[x.n + 11]) end
+      if x.n == 4 then HD.paint(clh, obj, x.a[x.n + 11], x.a[3]) end
       if x.n == 4 then tMap[#tMap + 1] = { tonumber(x.a[2]), obj:GetPlacementPartID() } end
       HD.groupIn(clh, obj, x.a, tG)
     end
