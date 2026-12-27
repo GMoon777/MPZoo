@@ -57,7 +57,7 @@ local function tool(t)
       while wt == nil or pt == nil do Y() wt, pt = undo.PreviewChangeList(cl) end
       t.pt = pt
       waitFor(wt)
-      for _ = 1, NEVERY and rnd() < 0.2 and rnd(0, 400) or rnd(0, 40) do undo.CanCommitPreview(pt) Y() end
+      for _ = 1, HOLD or NEVERY and rnd() < 0.2 and rnd(0, 400) or rnd(0, 40) do undo.CanCommitPreview(pt) Y() end
       if rnd() < 0.4 then
         local b, n = undo.CanCommitPreview(pt), 0
         while b == nil and n < 300 do Y() n = n + 1 b = undo.CanCommitPreview(pt) end
@@ -70,10 +70,10 @@ end
 function player()
   if PLAYER == false then return end
   if not TOOL then
-    if rnd() < 0.1 and not undo.IsBusy() and not undo.IsPreviewingChangeList() then T = { bBrush = rnd() < 0.3 } MODE = { "Tool" } local t = T TOOL = coroutine.create(function() tool(t) end) end
+    if rnd() < 0.1 and not undo.IsBusy() and not undo.IsPreviewingChangeList() then T = { bBrush = rnd() < 0.3 } if HOLD then T.bBrush = false end MODE = { "Tool" } local t = T TOOL = coroutine.create(function() tool(t) end) end
     return
   end
-  if rnd() < 0.02 then closeTool() return end
+  if not HOLD and rnd() < 0.02 then closeTool() return end
   local ok, e = coroutine.resume(TOOL)
   if not ok then if not tostring(e):find("GAME STOPS") then STOPS[#STOPS + 1] = "tool: " .. tostring(e) end T, TOOL = nil, nil end
 end
@@ -112,10 +112,16 @@ function frame(bFlood)
     if not co then
       local b = HD.keeps(K, 0)
       if b then while #IN > 0 do local e = table.remove(IN, 1) if not HD.waits(K, e.s, 1) then STOPS[#STOPS + 1] = "not kept" end K.tAhead[#K.tAhead].f = e.f end
-      else local e = table.remove(K.tAhead, 1) or table.remove(IN, 1) if e then bMore = true OLDEST = math.max(OLDEST, F - e.f) elseif not bSusp then HD.bDrain = nil end end
+      else local e = table.remove(K.tAhead, 1) or table.remove(IN, 1) if e then bMore, NBAT = true, 1 OLDEST = math.max(OLDEST, F - e.f)
+        while HOLD and NBAT < (OLDBAT or HD.bDrain and 32 or 8) and table.remove(K.tAhead, 1) or HOLD and NBAT < (OLDBAT or HD.bDrain and 32 or 8) and table.remove(IN, 1) do NBAT = NBAT + 1 end   -- (edits of the ground that wait are made in one change)
+      elseif not bSusp then HD.bDrain = nil end end
     end
   end
-  return frame1(bMore)
+  local r = frame1(bMore)
+  -- (how long the piece is seen each time, and how often it goes)
+  local b = OPEN ~= nil and OPEN.cl.bTool == true
+  if b then NSEEN = (NSEEN or 0) + 1 SEEN = (SEEN or 0) + 1 elseif SEEN then if SEEN < 30 then NBLINK = (NBLINK or 0) + 1 end SEEN = nil end
+  return r
 end
 IN = {}
 function frame1(bFlood)
@@ -131,7 +137,7 @@ function frame1(bFlood)
         while not undo.IsOperationComplete(wt) do coroutine.yield() end
         wt = prevCommit(pt)
         while not undo.IsOperationComplete(wt) do coroutine.yield() end
-        NAPPLIED = NAPPLIED + 1
+        NAPPLIED = NAPPLIED + (NBAT or 1)
       end)
       HD.giveBack(not ok)
       if not ok then error(e, 0) end
@@ -147,11 +153,11 @@ function frame1(bFlood)
   end
 end
 '''
-def run(seed, slow, frames=6000, every=None, wait=True):
+def run(seed, slow, frames=6000, every=None, wait=True, hold=None):
     L = LUA(unpack_returned_tuples=True)
     L.eval('function(s, a, b) return assert(load(s, "tool_test"))(a, b) end')(FAKE, seed, slow)
     g = L.globals()
-    g.NEVERY = every
+    g.NEVERY = every; g.HOLD = hold
     if not wait: g.MPZ.bNoHandWait = True
     for i in range(frames): g.frame(i % 1500 < 1100)
     return g
@@ -171,14 +177,21 @@ if __name__ == '__main__':
             t = T.setdefault(wait, [0, 0, 0, 0, 0]); t[0] += g.NFLASH; t[1] = max(t[1], g.OLDEST); t[2] += g.EARLY; t[3] += bool(stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED); t[4] += g.NTOLD
             if stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED: print('FAIL seed', seed, wait, stops[:2], g.FAILS, g.NUNC, g.NAPPLIED, g.NARRIVED)
     print('taken away, longest wait in frames, out of order, bad runs, placed:', T)
+    # somebody paints the ground without a stop (ten changes a second), while this player holds each piece for ten seconds
+    P = {}
+    for wait in (True, False):
+        for seed in range(1, 9):
+            g = run(seed, 1, 6000, 3, wait, 300); t = P.setdefault(wait, [0, 0, 0]); t[0] += g.NBLINK or 0; t[1] += g.NSEEN or 0; t[2] += bool(list(g.STOPS.values()) or g.FAILS or g.NAPPLIED < g.NARRIVED - 40)
+    print('painting: seen for less than a second, frames seen of 48000, bad runs:', P)
     g = run(1, 12, 0)
     def check(name, b, info=''):
         global ok, n
         n += 1; ok += bool(b); print(('PASS ' if b else 'FAIL ') + name + ('' if b else '   ' + str(info)))
     check('with a piece in hand, others building: nothing stops, nothing is lost or left waiting', T[True][3] == 0 and T[False][3] == 0, T)
     check('... it is taken away far less often', T[True][0] * 2 < T[False][0], T)
-    check('... nothing waits much longer than six seconds', T[True][1] < 30 * 6 + 200, T)
+    check('... nothing waits much longer than twenty seconds', T[True][1] < 30 * 20 + 200, T)
     check('... and what is put down comes after what had arrived before', T[True][2] == 0, T)
+    check('while somebody paints the ground the piece stays in sight', P[True][1] > 0.8 * 48000 and P[True][0] * 5 < P[False][0] and P[True][2] == P[False][2] == 0, P)
     g.lost()
     for _ in range(400): g.frame(True)
     check('a preview nobody holds is taken away, and the actions go on', g.NDONE > 10 and not g.FAILS and g.WORST < 100, (g.NDONE, g.WORST, g.FAILS))

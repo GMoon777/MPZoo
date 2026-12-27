@@ -39,7 +39,7 @@
 - **Everybody can buy and send animals at the same moment**: the host's game makes each new one itself, and each purchase is paid once. One it can't make yet is
   kept and tried again every half minute. A change that still needs a whole zoo waits until nobody is in the hub or bringing animals.
 - **Credits**: animals a guest buys and leaves in storage are paid for by the shared zoo too, and the host's "unlimited credits" setting reaches the guests.
-- **The piece in hand flashes far less while others build**: what they build waits until it is put down or let go, six seconds at most, and is done in one go. The
+- **The piece in hand flashes far less while others build**: what they build waits until it is put down or let go, twenty seconds at most (somebody who paints the ground too: ten changes a second), and is done in one go. The
   order of the changes stays the same in every game. `MPZ.bNoHandWait = true` switches it off.
 - **An invisible group that holds a building together** was counted as an object: the zoos never matched and guests loaded again and again.
 - **The staff** is compared by name and put right, never a reason for a load. A new employee is told once it has a place.
