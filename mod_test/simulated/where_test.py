@@ -42,7 +42,7 @@ Z = [('tree', i * 3.3 + .1, 0.0, i * 1.7) for i in range(60)] + [('bench', i * 2
 p = Pair(Z, list(reversed(Z))); p.play(400); check('the same zoo, numbered otherwise: nothing asked', p.G.globals().ASKED == 0 and any(m.startswith('WHERE|') for m in p.all))
 p = Pair(Z, [(s, x + .02 * (-1) ** i, y, z + .015) for i, (s, x, y, z) in enumerate(Z)]); p.play(600); check('roundings: looked at, nothing asked', p.G.globals().ASKED == 0, p.G.globals().ASKED)
 k = sum(m.startswith('WHEREQ') for m in p.all); p.play(600); check('... and not looked at again', sum(m.startswith('WHEREQ') for m in p.all) == k, k)
-Y = list(Z); Y[7] = ('tree', 80.0, 0.0, 80.0); p = Pair(Z, Y); p.play(90); m = [x for x in p.all if x.startswith('WHEREF|')]; check('one part of 91 that stands elsewhere: that one is asked for, not the zoo', len(m) == 1 and m[0].endswith('|8~tree') and p.G.globals().ASKED == 0, m)
+Y = list(Z); Y[7] = ('tree', 80.0, 0.0, 80.0); p = Pair(Z, Y); p.play(90); m = [x for x in p.all if x.startswith('WHEREF|')]; check('one part of 91 that stands elsewhere: that one is asked for, not the zoo', len(m) == 1 and m[0].endswith('|8~tree|') and p.G.globals().ASKED == 0, m)
 p.play(400); check('... the host can not: told after two tries', p.G.globals().ASKED == 1 and sum(x.startswith('WHEREF|') for x in p.all) == 2, p.G.globals().ASKED)
 p = Pair(Z, Y); p.G.execute('MPZ.bNoPartFix = true'); p.play(150); check('switched off (MPZ.bNoPartFix): the zoo is asked for', p.G.globals().ASKED == 1, p.G.globals().ASKED)
 p = Pair(Z, Y); p.G.execute('api.undo.IsPreviewingChangeList = function() return HAND end HAND = true'); p.play(300); check('with something in hand here: nothing asked', not any(x.startswith('WHEREF|') for x in p.all) and p.G.globals().ASKED == 0)

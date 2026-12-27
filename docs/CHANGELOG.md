@@ -6,6 +6,9 @@
   their zoo; what they do during the save is done right after it.
 - **A player who comes back while still loading** is recognised, and gets the current zoo once that load is over instead of a second one in the middle.
 - **The list of players** says who is loading, who is in the zoo and who is gone, for every player.
+- **Differences are put right in the background** (`heal.lua`): paths, ground, lakes and fences too, piece by piece from the host's zoo. A refused action is told again
+  three times first. The message about Resynchronise only comes when a repair has failed. An undo that another player's action got ahead of finds its object by its place.
+- **New animals are sent one by one**, as soon as each is in its habitat.
 - **Undo says which step it takes back.** When another player's action came in between, it took away something else in the other games.
 - **Two players moving or deleting the same object** end with the same zoo: the host's order rules.
 - **What a player holds in a build tool was taken away by another player**: the tool is put down, instead of handing the game an object that is gone.

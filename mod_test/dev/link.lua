@@ -410,7 +410,9 @@ local function failed(k)
 end
 -- The zoo of guest k is no longer the host's (coop.lua): sent to it alone 20 s later, at most every 2 minutes. A guest that learns it
 -- itself asks for the host's zoo: what it did and the host could not do is lost, instead of everybody loading twice for it.
-M.Differs = function(k, sWhy)
+-- (bSure: it was tried to put right and could not be, or nothing can. Anything else is looked for in the background first: heal.lua)
+M.Differs = function(k, sWhy, bSure)
+  if not bSure and MPZ.Heal and not MPZ.bAutoLoad then pcall(MPZ.Heal.Look, sWhy) return end
   if M.sRole == "host" then
     if not M.tPeers[k] or M.Loading(k) or M.tNeed[k] then return end
     if not MPZ.bAutoLoad then
@@ -891,7 +893,7 @@ M.Took = function(g, b)
     for i = #t, 1, -1 do if t[i] == g then global.table.remove(t, i) end end
   end
 end
-M.GiveDone = function() send("HANDOFF|DROP") end   -- (the others may send theirs)
+M.GiveDone = function() if not M.tArrivalWait then send("HANDOFF|DROP") end end   -- (the others may send theirs)
 M.WatchArrivalWait = function()
   local w = M.tArrivalWait
   if not w then return end
@@ -926,7 +928,19 @@ M.WatchArrivalWait = function()
   end
   if not bDone and nWay == 0 and nCome == 0 and t - w.t0 > 600 or t - w.t0 > 1800 then bDone, sWhy = true, "waited long enough" end
   if not bDone and M.sRole == "guest" and M.bUp and t - (w.tSaid or w.t0) > 120 then w.tSaid = t send("HANDOFF|PLACING") end   -- (still at it: the host goes on waiting)
-  if not bDone then return end
+  if not bDone then
+    -- (those that are in their habitat already do not wait for the last one: two tortoises reached the host twelve minutes late, 26/12/2026)
+    if M.sRole == "guest" and M.bUp and M.sHostMode ~= "ScenarioCareer" and MPZ.Drift and MPZ.Drift.Give then
+      M.tGave = M.tGave or {}
+      local tReady, n = {}, 0
+      for g in global.pairs(M.tNew or {}) do if set[g] and not M.tGave[g] then tReady[g] = true n = n + 1 end end
+      if n > 0 and MPZ.Drift.Give(tReady, set, 0, 0, true) then
+        for g in global.pairs(tReady) do M.tGave[g] = true end
+        L(n .. " new animal(s) are in their habitat: the host is told, the others follow")
+      end
+    end
+    return
+  end
   M.tArrivalWait = nil
   L("new animals: the zoo goes to the others (" .. sWhy .. ")")
   if M.sRole == "host" and not MPZ.bLoadForAnimals then

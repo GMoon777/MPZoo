@@ -439,7 +439,7 @@ MPZ.Coop.H.NEWB = function(a)
   return "OK|NEWB"
 end
 -- tNew: GUIDs known to be new; tPlaced: all that are in a habitat or an exhibit. -> false: they have to go with the whole zoo
-M.Give = function(tNew, tPlaced, nCash, nCc)
+M.Give = function(tNew, tPlaced, nCash, nCc, bOnly)   -- (bOnly: these, others are still on their way)
   local K = MPZ.Link
   if MPZ.bNoGuestLook or not (K and K.sRole == "guest") then return false end
   local mine, G = guids(), K.tGive or { want = {}, rec = {}, bad = {}, bills = {} }
@@ -449,7 +449,7 @@ M.Give = function(tNew, tPlaced, nCash, nCc)
     if mine[g] or ex[g] then tWant[g] = true
     elseif tPlaced and tPlaced[g] then L("an exhibit animal among the new ones: the whole zoo is shared") return false end
   end
-  for g in pairs(mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
+  for g in pairs(bOnly and {} or mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
   local n = 0
   for g in pairs(tWant) do G.want[g] = true n = n + 1 if (G.bad[g] or 0) < 3 then G.bSlow = nil end end
   if (nCash or 0) ~= 0 or (nCc or 0) ~= 0 then
@@ -561,6 +561,7 @@ MPZ.Coop.H.DRIFTA = function(a)
 end
 -- ------------------------------------------------------------ where things stand
 local HEAPS, HD = 32, MPZ.Coop.HD
+local function f3(v) return string.format("%.9g,%.9g,%.9g", v:GetX(), v:GetY(), v:GetZ()) end
 local nQuietAct, tQuiet = nil, 0
 -- how long nobody has built anything, in seconds
 local function quiet()
@@ -613,7 +614,7 @@ local function places(Y)
             local d = o:GetAllData()
             if d.vBasePosStart and not tSeen[d.nEntityID] then
               tSeen[d.nEntityID] = true
-              add("fence " .. tostring(d.sBoundaryType) .. (d.oAttachedProp and " with a gate" or ""), (d.vBasePosStart + d.vBasePosEnd) / 2)
+              add("fence " .. tostring(d.sBoundaryType) .. (d.oAttachedProp and " with a gate" or ""), (d.vBasePosStart + d.vBasePosEnd) / 2, f3(d.vBasePosStart) .. ">" .. f3(d.vBasePosEnd))
             end
           end end end
         end
@@ -680,29 +681,46 @@ end
 -- ---- one thing put right, instead of a whole zoo
 --   WHEREF|heap|the host's sum|n,n...|id~name,id~name...     a guest: these of your list (WHEREA) are missing here, these stand here only
 -- The host answers with what it would have sent when they were built: a DELETE of the ones too many, a PLACE of each one that is missing.
--- (at most 40 at once; twice for a kind of thing, then it is left alone: a ball the animals push stands elsewhere every time)
+-- (at most 40 at once, the rest at the next look; twice for a place, and six times in ten minutes for a kind of thing, then it is left alone: a
+-- ball the animals push stands elsewhere every time)
+--   the ends of the fences that stand here only come last ("x,y,z>x,y,z;..."); the missing ones are given back whole (FENCEFIX, coop.lua)
 local nFixMost = 40
 M.tFixed = M.tFixed or {}
 M.AskFix = function(i, sSum, tMissing, tExtra)
   -- (only what stood still since the difference was seen, on both sides, with nothing of this player's own still on its way)
   local x = tHeapBad[i]
   if not x or x.s ~= sSum .. " " .. sums(tWhere)[i] or HD and HD.unanswered and HD.unanswered() then return true end
-  if MPZ.bNoPartFix or #tMissing + #tExtra == 0 or #tMissing + #tExtra > nFixMost then return false end
-  local tN, tE, tKind = {}, {}, {}
+  if MPZ.bNoPartFix or #tMissing + #tExtra == 0 then return false end
+  local tN, tE, tF, tKind, tAt, n = {}, {}, {}, {}, {}, 0
   for _, t in ipairs({ tMissing, tExtra }) do for k = #t, 1, -1 do if (MPZ.tWhereOdd[t[k][1]] or 0) >= 2 then table.remove(t, k) end end end
-  for _, p in ipairs(tMissing) do if not p.n or p[1]:sub(1, 6) == "fence " then return false end tN[#tN + 1] = p.n tKind[p[1]] = true end
-  for _, p in ipairs(tExtra) do if not p[5] or p[1]:sub(1, 6) == "fence " then return false end tE[#tE + 1] = p[5] .. "~" .. p[1] tKind[p[1]] = true end
+  -- (what stands here only first: a thing that stands elsewhere is taken away before it is given again)
+  local function key(p) tKind[p[1]] = true tAt[string.format("%s@%d,%d,%d", p[1], math.floor(p[2] + 0.5), math.floor(p[3] + 0.5), math.floor(p[4] + 0.5))] = true n = n + 1 end
+  for _, p in ipairs(tExtra) do
+    if n >= nFixMost then break end
+    if not p[5] then return false end
+    if p[1]:sub(1, 6) == "fence " then tF[#tF + 1] = p[5] else tE[#tE + 1] = p[5] .. "~" .. p[1] end
+    key(p)
+  end
+  for _, p in ipairs(tMissing) do
+    if n >= nFixMost then break end
+    if not p.n then return false end
+    tN[#tN + 1] = p.n
+    key(p)
+  end
   local now = api.time.GetTotalTimeUnscaled()
-  for s in pairs(tKind) do local f = M.tFixed[s] if f and now - f.t > 600 then M.tFixed[s] = nil elseif f and f.n >= 2 then return false end end
-  for s in pairs(tKind) do local f = M.tFixed[s] or { n = 0 } M.tFixed[s] = f f.n, f.t = f.n + 1, now end
-  M.tLastFix = tKind
-  L("put right piece by piece: " .. #tN .. " missing here, " .. #tE .. " here only")
-  MPZ.Coop.N.send("WHEREF|" .. i .. "|" .. sSum .. "|" .. table.concat(tN, ",") .. "|" .. table.concat(tE, ","))
+  for _, x in ipairs({ { tAt, 2 }, { tKind, #tMissing + #tExtra > nFixMost and 30 or 6 } }) do for s in pairs(x[1]) do local f = M.tFixed[s] if f and now - f.t > 600 then M.tFixed[s] = nil elseif f and f.n >= x[2] then return false end end end
+  local tLast = {}   -- (by heap: several are asked for in a row, and the refusal of one said nothing of the others)
+  M.tLastFix = M.tLastFix or {} M.tLastFix[i] = tLast
+  for _, t in ipairs({ tAt, tKind }) do for s in pairs(t) do local f = M.tFixed[s] or { n = 0 } M.tFixed[s] = f f.n, f.t = f.n + 1, now tLast[s] = true end end
+  L("put right piece by piece: " .. #tN .. " missing here, " .. #tE + #tF .. " here only")
+  MPZ.Coop.N.send("WHEREF|" .. i .. "|" .. sSum .. "|" .. table.concat(tN, ",") .. "|" .. table.concat(tE, ",") .. "|" .. table.concat(tF, ";"))
   return true
 end
-MPZ.Coop.H.WHEREN = function()   -- the host has something in hand, or built since: another time, and this one does not count
-  for s in pairs(M.tLastFix or {}) do local f = M.tFixed[s] if f and f.n > 0 then f.n = f.n - 1 end end
-  M.tLastFix = nil
+MPZ.Coop.H.WHEREN = function(a)   -- the host has something in hand, or built since: another time, and this one does not count
+  local i = tonumber(a[2]) or 0
+  local tLast = M.tLastFix and M.tLastFix[i]
+  for s in pairs(tLast or {}) do local f = M.tFixed[s] if f and f.n > 0 then f.n = f.n - 1 end end
+  if tLast then M.tLastFix[i] = nil end
   return "OK|WHEREN"
 end
 MPZ.Coop.H.WHEREF = function(a)
@@ -710,12 +728,17 @@ MPZ.Coop.H.WHEREF = function(a)
   local t = tWhere and i and tWhere[i - 1]
   if MPZ.sCoopPeer or not (HD and HD.fixPart) then return "REFUSED|WHEREF" end
   if not t or wasStill() < 1 or sums(tWhere)[i] ~= a[3] then return "WHEREN|" .. tostring(a[2]) end
-  local tP, n = {}, 0
+  local tP, tF, n = {}, {}, 0
   for s in (a[4] or ""):gmatch("%d+") do
     local p = t[tonumber(s)]
-    if p and p[5] and P:GetPartResourceName(p[5]) == p[1] and stands(p[5]) and #tP < nFixMost then tP[#tP + 1] = { id = p[5], sName = p[1] } end
+    if p and p[5] and p[1]:sub(1, 6) == "fence " then tF[#tF + 1] = p[5]
+    elseif p and p[5] and P:GetPartResourceName(p[5]) == p[1] and stands(p[5]) and #tP < nFixMost then tP[#tP + 1] = { id = p[5], sName = p[1] } end
   end
   if (a[5] or "") ~= "" then HD.fixPart(nil, a[5]) end
+  if #tF > 0 or (a[6] or "") ~= "" then
+    local ok, r = pcall(HD.fenceGive, nil, tF, (a[6] or ""):gsub("[^%d%.,;>e%+%-]", ""))
+    if ok then n = n + r else L("fences can't be given again: " .. tostring(r)) end
+  end
   for _, p in ipairs(tP) do
     local ok, err = pcall(HD.fixPart, p)
     if ok then n = n + 1 else L("a " .. p.sName .. " can't be given again: " .. tostring(err)) end
@@ -750,6 +773,7 @@ local tSpotOf = { PATH = true, TERRAIN = true, STAMP = true, DELVOL = true, DELC
 if not MPZ.sCoopPeer and HD then
   HD.touched = function(s)
     local c = s:match("^%u+")
+    if MPZ.Heal and MPZ.Heal.Note then pcall(MPZ.Heal.Note, s) end
     if c == "UNDO" or c == "REDO" then for i = math.max(1, #tSpots - 11), #tSpots do tSpots[i].b = true end return end
     if not tSpotOf[c] then return end
     local n = 0
@@ -771,6 +795,7 @@ if not MPZ.sCoopPeer and HD then
     L("guest " .. k .. ": paths or ground not the same (" .. tostring(a[5]) .. "), " .. tOther[k] .. " time(s)")
     if tOther[k] >= 2 then
       tOther[k] = nil
+      if MPZ.Heal and MPZ.Heal.Start(k, tAsked.t) then return end
       -- (nobody is held up again and again for the edge of a path: once in ten minutes at most)
       MPZ.tGroundLoad = MPZ.tGroundLoad or {}
       local t = api.time.GetTotalTimeUnscaled()
