@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.9-gm36 - undo takes back only your own changes (fork)
+
+- **Ctrl+Z took back the last change whoever had made it.** A guest kept it pressed for seven seconds: 31 steps, among them six walls of the host and six rocks of the
+  third player. Each step now has its owner. Undo and redo only touch the player's own steps.
+- With others' changes on top of it: something placed is taken away again by itself (redo doesn't bring that back). A move, a deletion, a path, a fence or a stroke of the
+  brush stays, and the chat says why nothing happened.
+- The others take a step back only for the player who made it. "UNDO|?" fitted any step before, so that a stroke undone in one game took a wall away in another.
+- A stroke of the brush is one step however many pieces it came in, and is never in one step with somebody else's change.
+- New test: `simulated/undo_test.py`.
+
 ## 0.5.9-gm35 - differences are put right in the background (fork)
 
 - **The message about Resynchronise is the last resort.** It came as soon as one action was refused, before the zoos had been compared. Now the difference is looked for

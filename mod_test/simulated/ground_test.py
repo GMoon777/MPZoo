@@ -31,7 +31,7 @@ local function acquire() end
 local function partName() return true end
 local PL, nFrom = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id].sName end }, 1
 local H = {}
-HD = { groupIn = function() end, groupsEnd = function() end, theirs = function() end, tMyMove = {} }
+HD = { who = function() return 1 end, groupIn = function() end, groupsEnd = function() end, theirs = function() end, tMyMove = {} }
 ''' + cut('local function setXform(obj, a, i, tCtx)', '-- unrecorded hierarchy.') + cut('-- the ground under a part: asked as', 'local nFrom = 1') + cut('H.PLACE = function(a)', '-- DELETE|id,id,...') + r'''
 HANDLERS = H
 -- (a refused part is set down again over some frames: the handlers wait, as in the game)

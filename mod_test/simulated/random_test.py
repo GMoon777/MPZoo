@@ -20,7 +20,7 @@ W.placement.GetPartPresentedResourceName = W.placement.GetPartResourceName
 W.transform.CalculateWorldPosition = function(_, e) local s = PARK.parts[e] if not s then return V:new(0, 0, 0) end local _, x, y, z = part(s) return V:new(x, y, z) end
 local function newId()   -- the lowest number nothing uses, neither the zoo, nor something in hand, nor what an undo could bring back
   local t = {} for id in pairs(RES) do t[id] = true end
-  for _, l in ipairs({ UNDO, REDO }) do for _, e in ipairs(l) do for _, c in ipairs(e) do t[c.id] = true end end end
+  for _, l in ipairs({ UNDO, REDO, { OPENSTEP } }) do for _, e in ipairs(l) do for _, c in ipairs(e) do t[c.id] = true end end end
   local id = 1 while PARK.parts[id] or t[id] do id = id + 1 end RES[id] = true return id
 end
 package.preload["Quaternion"] = function() return { FromFU = function(f, u) return { GetF = function() return f end, GetU = function() return u end } end } end
@@ -60,7 +60,7 @@ end
 U.CancelPreview = function(pt) if pt ~= CUR_PT or pt == nil then crash("cancel of what is not the preview") end CUR_PT = nil return op(rnd(1, 3)) end
 U.CanCommitPreview = function(pt) if pt ~= CUR_PT then return false end if nFrame < pt.at then return nil end return true end
 U.CanCommitPreviewApprox = U.CanCommitPreview
-local function set(e, k) for _, c in ipairs(e) do PARK.parts[c.id] = c[k] end end
+local function set(e, k) for i = k == "a" and #e or 1, k == "a" and 1 or #e, k == "a" and -1 or 1 do local c = e[i] PARK.parts[c.id] = c[k] end end
 U.CommitPreview = function(pt)
   if pt ~= CUR_PT or pt == nil then crash("commit of what is not the preview") end
   local e = {}
@@ -70,13 +70,15 @@ U.CommitPreview = function(pt)
     e[#e + 1] = { id = c.id, a = PARK.parts[c.id], b = c.kind ~= "D" and string.format("%s;%.4f;%.4f;%.4f", c.s, v.x, v.y, v.z) or nil }
     RES[c.id] = nil
   end
-  set(e, "b") CUR_PT, REDO = nil, {} UNDO[#UNDO + 1] = e if #UNDO > 30 then table.remove(UNDO, 1) end
+  set(e, "b") CUR_PT, REDO = nil, {} OPENSTEP = OPENSTEP or {} for _, x in ipairs(e) do OPENSTEP[#OPENSTEP + 1] = x end
   return op(rnd(1, 4))
 end
+local function mark(t) if OPENSTEP then OPENSTEP.t = t or {} UNDO[#UNDO + 1] = OPENSTEP OPENSTEP = nil if #UNDO > 49 then table.remove(UNDO, 1) end end end   -- (as the game: what was done since the last mark is one step)
+U.GetCheckpointData = function() return UNDO[#UNDO] and UNDO[#UNDO].t end U.GetUndoneCheckpointData = function() return REDO[#REDO] and REDO[#REDO].t end
 U.CanUndo = function() return #UNDO > 0 end U.CanRedo = function() return #REDO > 0 end
-local function back(l1, l2, k) if busy() or CUR_PT then crash("undo while busy") end local e = table.remove(l1) if e then set(e, k) l2[#l2 + 1] = e end return op(rnd(1, 3)) end
+local function back(l1, l2, k) if busy() or CUR_PT then crash("undo while busy") end if k == "a" then mark() end local e = table.remove(l1) if e then set(e, k) l2[#l2 + 1] = e end return op(rnd(1, 3)) end
 U.Undo = function() return back(UNDO, REDO, "a") end U.Redo = function() return back(REDO, UNDO, "b") end
-U.Checkpoint = function() end
+U.Checkpoint = mark
 api.database = any() api.database.GetAllResults = function() return { 1 } end   -- every name of a part is known
 -- the player
 local T
@@ -122,7 +124,7 @@ function frame(dt)
   frame0(dt)
   if bL and not LOADING then   -- another zoo: numbered again, nothing to undo
     local t, r = {}, {} for id in pairs(PARK.parts) do t[#t + 1] = id end table.sort(t) for i, id in ipairs(t) do r[i] = PARK.parts[id] end
-    PARK.parts, UNDO, REDO, CUR_PT, RES, T, BUSY = r, {}, {}, nil, {}, nil, 0
+    OPENSTEP = nil PARK.parts, UNDO, REDO, CUR_PT, RES, T, BUSY = r, {}, {}, nil, {}, nil, 0
   end
   local ok, e = pcall(player) if not ok then T = nil if not tostring(e):find("CRASH") then error(e) end end
 end

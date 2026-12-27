@@ -1395,7 +1395,7 @@ local function out(s, nExcept)
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
   if HD.touched then HD.touched(s) end
-  if MPZ.bInCommit then HD.tSentNow[#HD.tSentNow + 1] = s HD.sStep = HD.sStep and "?" or HD.stepName(s) end
+  if MPZ.bInCommit then HD.tSentNow[#HD.tSentNow + 1] = s if HD.isStep(s) then HD.sStep = (HD.sStep and HD.sStep .. "\30" or "") .. HD.stepName(s) end end
   for _, k in ipairs(peers()) do
     if k ~= nExcept then
       local q = tQueue[k]
@@ -1504,29 +1504,132 @@ HD.stepName = function(s)
   -- (these name nothing by number: the same text everywhere)
   if c == "FENCEFIX" or c == "TERRAIN" and a[9] == "fix" then return "~" end   -- (put right in this game alone: no other one has such a step)
   if c == "PATH" or c == "DELVOL" or c == "DELCHUNK" or c == "OUTLINE" then return c .. #s .. " " .. (s:sub(#c + 2, 60):gsub("[|%c]", " ")) end
-  return "?"
+  return "?" .. tostring(c)
 end
-HD.step = function(s) HD.tUndone = {} local t = HD.tSteps t[#t + 1] = s if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end end
-HD.stepBack = function(bRedo)   -- the name of the step taken back (or made again)
+HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
+HD.step = function(s, bMine)   -- (bMine: made by this player)
+  HD.tUndone = {}
+  local t = HD.tSteps
+  t[#t + 1] = s:sub(1, 1) == "?" and "?" or s
+  if #t > 400 then table.remove(t, 1) for _, e in pairs(HD.tEcho) do e.n = e.n - 1 end end
+  local e = bMine and HD.accOf(0) or HD.tAcc
+  if not e then e = HD.tHist[#HD.tHist] if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
+  e.n = e.n + 1
+  for x in (s .. "\30"):gmatch("(.-)\30") do if x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
+end
+-- WHOSE STEP IS IT? The game has one list of steps for undo, and whatever the others build here goes in it. Ctrl+Z took back the last one whoever
+-- had made it, and its message fitted any step at the others: one player kept it pressed for seven seconds and took away six walls of the host and six rocks
+-- of the third player (27/12/2026). Now each step has its owner. A player takes back their own steps only: the last one of all as the game does it; one
+-- with steps of others on top of it only if it placed something (that is taken away again), else nothing happens and the player is told why.
+-- And a step is taken back for another player only if that player made it.
+-- HD.tAcc: what was done since the last mark. HD.tHist, HD.tHistU: the steps, and those taken back: { id, who (0 = this player, else the slot it came
+-- from, -1 = nobody can take it back, "x" = of two players), t = names, n = how many in HD.tSteps, nStroke, ids }. The game keeps the id with its step
+-- (Checkpoint's table), so that the two lists can't drift apart unseen.
+HD.tHist, HD.tHistU, HD.nStroke = {}, {}, {}
+HD.who = function() if HD.nWho then return HD.nWho end return HD.bRemote and HD.bRemote() and (HD.from and HD.from() or 1) or 0 end
+HD.accOf = function(who)
+  local e = HD.tAcc
+  if not e then e = { who = who, t = {}, n = 0 } HD.tAcc = e elseif e.who ~= who then e.who = "x" end
+  return e
+end
+HD.mark = function(raw, tData, ...)   -- every step marked in the game goes through here
+  local e = HD.tAcc
+  HD.tAcc = nil
+  if type(tData) ~= "table" then tData = {} end
+  if e or HD.bTag then
+    e = e or { who = HD.who(), t = {}, n = 0, bEmpty = true }
+    MPZ.nHistId = (MPZ.nHistId or 0) + 1
+    e.id = MPZ.nHistId
+    if #e.t == 1 and e.t[1] == "?TERRAIN" then e.nStroke = HD.nStroke[e.who] or 0 end
+    if e.who == 0 then HD.nStroke[0] = (HD.nStroke[0] or 0) + (HD.bCut and 0 or 1) end
+    pcall(rawset, tData, "nMpzStep", e.id) pcall(rawset, tData, "nMpzWho", e.who)
+    HD.tHist[#HD.tHist + 1] = e
+    if #HD.tHist > 200 then table.remove(HD.tHist, 1) end
+    if not e.bEmpty then HD.tHistU = {} end
+  end
+  local r = raw(tData, ...)
+  if not HD.bTag and e and HD.topTag() == e.id then HD.bTag = true L("undo: the game keeps the owner of each step") end
+  return r
+end
+HD.topTag = function(bRedo)
+  local f = api.undo[bRedo and "GetUndoneCheckpointData" or "GetCheckpointData"]
+  if type(f) ~= "function" then return nil end
+  local ok, t = pcall(f)
+  if not ok or type(t) ~= "table" then return nil end
+  return rawget(t, "nMpzStep"), rawget(t, "nMpzWho")
+end
+-- the last step (bRedo: the next one to do again), as the game has it; nil: made before this session. Second answer false: unknown, better left alone
+HD.top = function(bRedo)
+  local t = bRedo and HD.tHistU or HD.tHist
+  if HD.bTag then
+    local id, who = HD.topTag(bRedo)
+    local n for i = #t, 1, -1 do if t[i].id == id then n = i break end end
+    if n then for i = #t, n + 1, -1 do t[i] = nil end   -- (a mark that made no step)
+    elseif id then return nil, who == 0
+    else return nil, #t == 0 end
+  end
+  return t[#t], true
+end
+HD.sameStep = function(s, sTheirs)
+  if s == sTheirs then return true end
+  if s == "?" or sTheirs == "?" then return s:sub(1, 1) == sTheirs:sub(1, 1) end
+  if s:sub(1, 1) ~= "D" or sTheirs:sub(1, 1) ~= "D" then return false end   -- (a place read in each game: nearly the same)
+  local n1, x1, y1, z1 = s:match("^(%S+) (%S+) (%S+) (%S+)$")
+  local n2, x2, y2, z2 = sTheirs:match("^(%S+) (%S+) (%S+) (%S+)$")
+  if not n1 or not n2 then return s:match("^%S+") == sTheirs:match("^%S+") end
+  return n1 == n2 and math.abs(x1 - x2) < 0.1 and math.abs(y1 - y2) < 0.1 and math.abs(z1 - z2) < 0.1
+end
+-- How many steps of the game are that player's last one: a stroke of the brush is several when somebody else built during it, a change told in two
+-- messages is two. nil: it is not on top, or not whole. sNames nil: this player's own last step.
+HD.count = function(who, sNames, bRedo)
+  local eTop, bOk = HD.top(bRedo)
+  local t = bRedo and HD.tHistU or HD.tHist
+  if not eTop or not bOk then return nil end
+  local j, i, tN = #t, 0, {}
+  local function skip() while t[j] and t[j].bEmpty do j = j - 1 end end   -- (marked with nothing in it)
+  skip()
+  if not t[j] then return nil end
+  if sNames then for x in (sNames .. "\30"):gmatch("(.-)\30") do tN[#tN + 1] = x end else tN = t[j].t end
+  local nStroke
+  repeat
+    skip()
+    local e = t[j]
+    if not e or e.who ~= who then return nil end
+    nStroke = e.nStroke
+    if not sNames then i = #tN
+    else
+      if #e.t == 0 then return nil end
+      for m = 1, #e.t do
+        i = i + 1
+        if i > #tN or not HD.sameStep(e.t[bRedo and m or #e.t + 1 - m], tN[bRedo and i or #tN + 1 - i]) then return nil end
+      end
+    end
+    j = j - 1
+    while nStroke and t[j] and t[j].who == who and t[j].nStroke == nStroke do j = j - 1 end
+  until i >= #tN
+  if nStroke then for m = j, 1, -1 do if t[m].who == who and t[m].nStroke == nStroke then return nil end end end   -- (somebody built in the middle of it)
+  return #t - j
+end
+HD.stepBack = function(bRedo)   -- the last step was taken back (or made again): its name
   local tA, tB = HD.tSteps, HD.tUndone
-  if bRedo then tA, tB = tB, tA end
-  local s = table.remove(tA)
-  if s then tB[#tB + 1] = s end
-  return s or "!"   -- (older than this session: the others loaded the zoo with it in, they have no such step and must not take back another one)
+  local hA, hB = HD.tHist, HD.tHistU
+  if bRedo then tA, tB, hA, hB = tB, tA, hB, hA end
+  local e
+  if not bRedo and HD.tAcc then e, HD.tAcc = HD.tAcc, nil else e = table.remove(hA) if e then hB[#hB + 1] = e end end
+  for _ = 1, e and e.n or 0 do local s = table.remove(tA) if s then tB[#tB + 1] = s end end
+  if not e then return "!" end   -- (older than this session: the others loaded the zoo with it in, they have no such step and must not take back another one)
+  return #e.t > 0 and table.concat(e.t, "\30") or "?", e
+end
+HD.sayUndo = function(bRedo)
+  local t = api.time.GetTotalTimeUnscaled()
+  if HD.tSaidUndo and t - HD.tSaidUndo < 4 then return end
+  HD.tSaidUndo = t
+  L("undo: this player's last step has others' steps on top of it, nothing is taken back")
+  if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Annuler : un autre joueur a construit depuis votre dernière action, elle ne peut plus être annulée. Rien n'a changé.",
+    "Undo: somebody else has built since your last change, so it can't be undone any more. Nothing was changed.", true) end
 end
 HD.can = function(k) local f = api.undo[k] return type(f) ~= "function" or f() ~= false end   -- (nothing to take back here: nothing to say)
-HD.stepSame = function(bRedo, sTheirs)
-  local t = bRedo and HD.tUndone or HD.tSteps
-  local s = t[#t] or "?"
-  if sTheirs == "!" then return false, s end
-  if s:sub(1, 1) == "D" and sTheirs and sTheirs:sub(1, 1) == "D" and s ~= sTheirs then   -- (a place read in each game: nearly the same)
-    local n1, x1, y1, z1 = s:match("^(%S+) (%S+) (%S+) (%S+)$")
-    local n2, x2, y2, z2 = sTheirs:match("^(%S+) (%S+) (%S+) (%S+)$")
-    if not n1 or not n2 then return s:match("^%S+") == sTheirs:match("^%S+"), s end
-    return n1 == n2 and math.abs(x1 - x2) < 0.1 and math.abs(y1 - y2) < 0.1 and math.abs(z1 - z2) < 0.1, s
-  end
-  return s == "?" or sTheirs == nil or sTheirs == "" or sTheirs == "?" or s == sTheirs, s
-end
+HD.lastName = function(bRedo) local e = HD.top(bRedo) return e and (e.who == 0 and "mine " or "") .. (#e.t > 0 and e.t[#e.t] or "?") or "?" end
 HD.tMoved = {}   -- host: part -> who moved it last, and when (see forward)
 local undo = api.undo
 local fnAfterCommit
@@ -1644,13 +1747,30 @@ end
 -- taken in hand (two PCs, 25/12/2026, the host leaving during a series of edits). It is closed once it is made (never
 -- before, see acquire), by a task of its own: the session is over, or another has begun in the same zoo.
 HD.tPrev0 = { prevPreview, prevCommit }
+HD.bRemote = function() return bRemote end
+-- What one player did is marked as a step before another one's change begins: the two were one step, and undo took both back. The tool of this player marks
+-- its own a moment after its change: waited for, half a second at most (a stroke of the brush is marked when the button is released: not waited for).
+HD.cut = function()
+  local e = HD.tAcc
+  if not e or e.who == HD.who() then return true end
+  if undo.IsBusy() then return false end
+  if e.who == 0 and not bTerOpen then e.nWait = (e.nWait or 0) + 1 if e.nWait < 15 then return false end end
+  HD.bCut = true
+  local ok, err = pcall(HD.fnMark, {})
+  HD.bCut = nil
+  if not ok then L("a step could not be marked: " .. tostring(err)) end
+  nTerOpen = 0
+  return true
+end
 prevPreview = function(...)
+  if not HD.cut() then return nil, nil end
   local wt, pt = HD.tPrev0[1](...)
   if bRemote and pt ~= nil then HD.tPeer = { wt = wt, pt = pt } end
   return wt, pt
 end
 prevCommit = function(pt, ...)
   if HD.tPeer and HD.tPeer.pt == pt then HD.tPeer = nil end
+  HD.accOf(HD.who())
   return HD.tPrev0[2](pt, ...)
 end
 HD.peerLeft = function()
@@ -1737,6 +1857,9 @@ HD.gone = function(sl, bDemand)   -- bDemand: a tool asks for a preview now
 end
 HD.ticketWatch = function()
   local sl = tLoc
+  -- (what was placed late, after another player's action, and whose tool had marked its step before: marked now, or the next change was in the same step)
+  local e = HD.tAcc
+  if e and e.nLate and e.who == 0 and not sl and not bSusp and not bTerOpen and MPZ.nTicks - e.nLate > 15 and not api.undo.IsBusy() then HD.fnMark({}) end
   -- (a tool that waits for its preview while nothing is being done: the wait is over, whatever was forgotten)
   if sl and not sl.ptReal and not sl.bDropped and bSusp and not MPZ.Coop.bBusy and not (MPZ.bFrozen and MPZ.Link and MPZ.Link.bInHub) then
     sl.tIdle = sl.tIdle or api.time.GetTotalTimeUnscaled()
@@ -1755,7 +1878,7 @@ HD.ticketWatch = function()
     local pt = sl.ptReal
     sl.ptReal = nil
     tLoc = nil
-    if b then prevCommit(pt) HD.step(sl.sStep or "?")
+    if b then HD.nWho = 0 pcall(prevCommit, pt) HD.nWho = nil HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks end
     else HD.cancel(pt) uncovered("what this player placed, and the others were told of, could not be placed any more", nil, false) end
     return
   end
@@ -1840,6 +1963,7 @@ rawset(undo, "PreviewChangeList", function(cl, ...)
     HD.bPutDown = true
     return nil, nil
   end
+  if HD.tAcc and HD.tAcc.nLate and HD.tAcc.who == 0 and not bTerOpen and not undo.IsBusy() then HD.fnMark({}) end   -- (what was placed late: a step of its own)
   HD.clLast = cl
   if cl ~= nil then HD.nHandAt = MPZ.nTicks end
   local wt, pt = prevPreview(cl, ...)
@@ -2053,9 +2177,10 @@ local function release()
   if sl and not sl.ptReal and not sl.bDropped then
     L("local tool: its preview is given back")
     sl.bRedo = nil
-    local wt, pt = prevPreview(sl.cl)
+    local function mine(f, ...) HD.nWho = 0 local ok, wt, pt = pcall(f, ...) HD.nWho = nil if not ok then error(wt, 0) end return wt, pt end
+    local wt, pt = mine(prevPreview, sl.cl)
     local n = 0
-    while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end
+    while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = mine(prevPreview, sl.cl) end
     HD.ptRemote = nil   -- (this one is this player's: taken for the peer's, it was cancelled under the tool when the session ended)
     if pt ~= nil and tLoc == sl then
       sl.ptReal = pt
@@ -2071,8 +2196,8 @@ local function release()
         n = 0
         while b == nil and n < 300 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
         if b then
-          wt = prevCommit(pt)
-          HD.step(sl.sStep or "?")
+          wt = mine(prevCommit, pt)
+          HD.step(sl.sStep or "?", true) if HD.accOf then local e = HD.accOf(0) e.ids, e.nLate = sl.ids, sl.bMarked and MPZ.nTicks - 99 or MPZ.nTicks end
           HD.tAgain = sl.tSent
           n = 0
           while wt and not api.undo.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
@@ -2348,7 +2473,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
     MPZ.bInCommit = true
-    HD.sStep, HD.tSentNow, HD.clLast = nil, {}, nil
+    HD.sStep, HD.tSentNow, HD.clLast, HD.tNewIds = nil, {}, nil, {}
     HD.nCommits = HD.nCommits + 1
     if MPZ.Link and MPZ.Link.StillBuilding then MPZ.Link.StillBuilding() end
     local ok, err = pcall(function()
@@ -2564,6 +2689,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         for _, p in ipairs(rec.tObjs) do
           local id = p.obj:GetPlacementPartID()
           if p.sKind ~= "PLACE" and not known(id) then bAll = false break end
+          if p.sKind == "PLACE" and HD.tNewIds then HD.tNewIds[#HD.tNewIds + 1] = { id = id, sName = p.sName } else HD.tNewIds = nil end
           local s = p.sKind == "PLACE" and "PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) or "MOVE|\3" .. tostring(id) .. "\4"
           local nT = tTerAct[p.obj]
           if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
@@ -2592,6 +2718,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local t, tNew = {}, HD.newIds(rec)
         for _, p in ipairs(rec.tObjs) do
           local id = p.obj:GetPlacementPartID()
+          if p.sKind == "PLACE" and HD.tNewIds then HD.tNewIds[#HD.tNewIds + 1] = { id = id, sName = p.sName } else HD.tNewIds = nil end
           local s = p.sKind == "PLACE" and "PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) or "MOVE|\3" .. tostring(id) .. "\4"
           local nT = tTerAct[p.obj]
           if nT == nil and rec.comp ~= nil then nT = tTerAct[rec.comp] end
@@ -2607,6 +2734,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local nT1 = tTerAct[p.obj]
         if nT1 == nil and rec.comp ~= nil then nT1 = tTerAct[rec.comp] end   -- (the tool that moves a selection tells the group)
         local sT = HD.lastField(nT1, id, HD.newIds(rec))
+        if p.sKind == "PLACE" and HD.tNewIds then HD.tNewIds[#HD.tNewIds + 1] = { id = id, sName = p.sName } end
         if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p) .. sT)
         elseif known(id) then
           local sAt = xform(p.obj)
@@ -2672,8 +2800,8 @@ rawset(undo, "CommitPreview", function(pt, ...)
     wtLater = not tPost[pt] and not fnAfterCommit and HD.commitLater(tAlias[pt]) or nil
     if not tPost[pt] and (HD.sStep or fnAfterCommit) then
       local sl = tAlias[pt]
-      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent = HD.sStep, HD.tSentNow   -- (made later, after the other player's action: see release)
-      else HD.step(HD.sStep or "?") end
+      if sl and (wtLater or not sl.ptReal) then sl.sStep, sl.tSent, sl.ids = HD.sStep, HD.tSentNow, HD.tNewIds   -- (made later, after the other player's action: see release)
+      else HD.step(HD.sStep or "?", true) HD.accOf(0).ids = HD.tNewIds end
     end
     local rec = tOwner[pt]
     if rec then for _, p in ipairs(rec.tObjs) do if p.sKind == "MOVE" then
@@ -2715,9 +2843,12 @@ rawset(ws, "LoadBlueprintFromFile", function(self, sPath, ...)
 end)
 -- A brush stroke is many small edits and one step for undo: the game marks the step when the button is released, and the other
 -- games mark theirs then (they marked one after each small edit: an undo here took the whole stroke away, there a slice of it).
-local prevCheckpoint = undo.Checkpoint
+HD.fnMark0 = undo.Checkpoint
+local prevCheckpoint = function(...) return HD.mark(HD.fnMark0, ...) end
+HD.fnMark = prevCheckpoint
 rawset(undo, "Checkpoint", function(...)
   if not bRemote and bTerOpen then bTerOpen = false out("CKPT") end
+  if not bRemote and tLoc and tLoc.bCommit then tLoc.bMarked = true end   -- (the step of what is only placed once another player's action is over)
   if not bRemote then HD.nCkpt = HD.nCkpt + 1 if HD.tHeld then HD.held() end end
   HD.nCkptAll = (HD.nCkptAll or 0) + 1
   nTerOpen = 0   -- (any step marked here, by this player or for another, closes what was open)
@@ -2739,7 +2870,7 @@ HD.saving = function() return not bRemote and MPZ.Link and MPZ.Link.Saving and M
 -- and must do nothing there. Asked in the middle of an action of another player, it is done once everything that was received
 -- is applied (HD.undoNow, from the task that receives): the message says "undo the last step", and with actions still waiting
 -- here the last step is not the same one in the other games. Given up after 5 s: the tool of the player waits for it.
-HD.tUndoAsk = {}
+HD.tUndoAsk, HD.tOwn = {}, {}
 HD.undoNow = function()
   local x = HD.tUndoAsk[1]
   if not x or bSusp or not x.bGone and api.undo.IsBusy() then return end
@@ -2754,15 +2885,27 @@ end
 local function undoRedo(sWhat, prev)
   local function go(...)
     if HD.saving() then return nil end
-    if not HD.can(sWhat == "UNDO" and "CanUndo" or "CanRedo") then return prev(...) end
-    if sWhat == "UNDO" and bTerOpen then bTerOpen = false out("CKPT") end
+    local bRedo = sWhat == "REDO"
+    if not HD.can(bRedo and "CanRedo" or "CanUndo") then return prev(...) end
+    if not bRedo and bTerOpen then bTerOpen = false out("CKPT") end
+    if bRedo or not (HD.tAcc and HD.tAcc.who == 0) then
+      if HD.tAcc and not HD.cut() then return nil end   -- (what another player is painting, not marked yet)
+      local e, bOk = HD.top(bRedo)
+      if e and e.who ~= 0 or not bOk or e and e.nStroke then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
+        if e and e.who == 0 and HD.count(0, nil, bRedo) == 1 then
+        else
+          if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|" .. sWhat end
+          return nil
+        end
+      end
+    end
     local wt = prev(...)
     if wt ~= nil then
       HD.nRide = (HD.nRide or 0) + 1
-      -- (the message names the step: a game whose last step is another one refuses it, see HD.tSteps)
-      local s = HD.stepBack(sWhat == "REDO")
-      out(sWhat .. "|" .. s)
-      HD.afterUndo(sWhat == "UNDO" and s or nil)
+      -- (the message names the step: taken back by the others only if this player made it there too)
+      local s, e = HD.stepBack(bRedo)
+      if not (e and e.bEmpty) then out(sWhat .. "|" .. s) end
+      HD.afterUndo(not bRedo and s or nil)
     end
     return wt
   end
@@ -3089,6 +3232,7 @@ end
 local placementAPI = api.world.GetWorldAPIs().placement
 local function exists(id) return id ~= nil and placementAPI:GetPartResourceName(id) ~= nil end
 MPZ.Coop.Exists = exists
+HD.tLastMove = {}   -- part -> the last move another player told
 H.MOVE = function(a)
   if not exists(tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
   -- The host's last word about a part two players moved is this player's own move, and nothing touched the part since: done again, it was a
@@ -3096,6 +3240,15 @@ H.MOVE = function(a)
   local sMine = HD.tMyMove[tonumber(a[2])]
   HD.tMyMove[tonumber(a[2])] = nil
   if sMine and sMine == table.concat(a, "|", 3, math.min(12, #a)) then return "OK|MOVE|" .. a[2] .. "|SAME" end
+  -- (told twice, when its player let go of the piece during another action: a second step here for one there, and an undo changed nothing here)
+  local sAll, tL = table.concat(a, "|", 3), HD.tLastMove[tonumber(a[2])]
+  if tL and tL.s == sAll and tL.who == HD.who() then
+    local ok, d = pcall(function()
+      local p = TRF:CalculateWorldPosition(api.world.GetWorldAPIs().scenery_puppets:PlacementIDToEntityID(tonumber(a[2])))
+      return math.max(math.abs(p:GetX() - tonumber(a[3])), math.abs(p:GetY() - tonumber(a[4])), math.abs(p:GetZ() - tonumber(a[5])))
+    end)
+    if ok and d < 0.01 then return "OK|MOVE|" .. a[2] .. "|SAME" end
+  end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
   local c = clh:EditExistingPart(tonumber(a[2]), 0, tok)
   wait(function() return api.entity.HaveRequestsCompleted(tok) end)
@@ -3107,7 +3260,9 @@ H.MOVE = function(a)
   local tG = {}
   HD.groupIn(clh, obj, a, tG)
   if next(tG) ~= nil then HD.groupsEnd(clh) end
-  return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
+  if not commit(clh, vPos) then return "REFUSED|MOVE|" .. a[2] end
+  HD.tLastMove[tonumber(a[2])] = { s = sAll, who = HD.who() }
+  return "OK|MOVE|" .. a[2]
 end
 for _, c in ipairs({ "PLACE", "PARTS", "MOVE" }) do H[c] = HD.onGround(H[c]) end
 -- DELETE|id,id,...
@@ -3830,7 +3985,7 @@ local function strokeEnd()
   return false
 end
 MPZ.Coop.StrokeEnd = strokeEnd
-H.CKPT = function() acquire() wait(idle0) strokeEnd() return "OK|CKPT" end
+H.CKPT = function() acquire() wait(idle0) strokeEnd() local k = HD.who() HD.nStroke[k] = (HD.nStroke[k] or 0) + 1 return "OK|CKPT" end
 -- A slow PC needs as long to make the edits of another player's brush stroke as to make its own (90 ms each on the second PC
 -- of the tests, 30 ms on the first): a long stroke was finished seconds later there. What takes that time is the change
 -- (preview, wait, commit), not the brush: the edits of one player that already wait here are put in one change, eight at most.
@@ -4938,18 +5093,63 @@ H.GIVESTEP = function(a)   -- (never sent: from undoRefused only)
   return "OK|GIVESTEP"
 end
 HD.lakesAsk = function(k) HD.lakesLater()() end   -- (the lakes are compared once the zoo is quiet)
-H.UNDO = function(a)
-  if HD.undoRide() and not HD.leaveTrack() then return "REFUSED|UNDO" end   -- (a track editor that stays open on what would be taken back)
-  HD.nRide = HD.nRide + 1 acquire() wait(idle) strokeEnd()
-  local bSame, sMine = HD.stepSame(false, a and a[2])
-  if not bSame then return HD.undoByPlace(a) or "REFUSED|UNDO|the last step here is " .. sMine .. ", not " .. tostring(a[2]) .. "|" .. tostring(a[2]) end
-  if not api.undo.CanUndo() then return "REFUSED|UNDO" end local t = prevUndo() if t == nil then return "REFUSED|UNDO" end HD.stepBack() HD.tMyMove = {} wait(function() return api.undo.IsOperationComplete(t) end) return "OK|UNDO" end
-H.REDO = function(a)
-  if not HD.leaveTrack() then return "REFUSED|REDO" end
-  HD.nRide = HD.nRide + 1 acquire() wait(idle) strokeEnd()
-  local bSame, sMine = HD.stepSame(true, a and a[2])
-  if not bSame then return HD.undoByPlace(a, true) or "REFUSED|REDO|the next step here is " .. sMine .. ", not " .. tostring(a[2]) .. "|" .. tostring(a[2]) end
-  if not api.undo.CanRedo() then return "REFUSED|REDO" end local t = prevRedo() if t == nil then return "REFUSED|REDO" end HD.stepBack(true) HD.tMyMove = {} wait(function() return api.undo.IsOperationComplete(t) end) return "OK|REDO" end
+-- n steps taken back or done again, one after the other
+HD.backBy = function(n, bRedo)
+  local tN = {}
+  for _ = 1, n do
+    wait(idle)
+    if not HD.can(bRedo and "CanRedo" or "CanUndo") then return nil end
+    local t if bRedo then t = prevRedo() else t = prevUndo() end
+    if t == nil then return nil end
+    local s, e = HD.stepBack(bRedo)
+    if e and e.bEmpty then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
+    wait(function() return api.undo.IsOperationComplete(t) end)
+  end
+  HD.tMyMove = {}
+  if tN[1] == "?TERRAIN" and tN[#tN] == "?TERRAIN" then return "?TERRAIN" end   -- (a stroke: one name for all its pieces)
+  return table.concat(tN, "\30")
+end
+for _, sWhat in ipairs({ "UNDO", "REDO" }) do
+  local bRedo = sWhat == "REDO"
+  H[sWhat] = function(a)
+    if (bRedo or HD.undoRide()) and not HD.leaveTrack() then return "REFUSED|" .. sWhat end   -- (a track editor that stays open on what would be taken back)
+    HD.nRide = HD.nRide + 1 acquire() wait(idle) strokeEnd() wait(HD.cut)
+    local sName = tostring(a and a[2] or "?")
+    local n = sName ~= "!" and HD.count(HD.who(), sName, bRedo)
+    if not n then return not sName:find("\30", 1, true) and HD.undoByPlace(a, bRedo) or "REFUSED|" .. sWhat .. "|the " .. (bRedo and "next" or "last") .. " step here is " .. HD.lastName(bRedo) .. ", not " .. sName .. "|" .. sName end
+    if not HD.backBy(n, bRedo) then return "REFUSED|" .. sWhat end
+    return "OK|" .. sWhat
+  end
+end
+-- UNDOOWN|UNDO or REDO: this player's own Ctrl+Z, when the last step here is not that player's, or is a stroke in several pieces. (never sent)
+H.UNDOOWN = function(a)
+  if not table.remove(HD.tOwn) then return "OK|UNDOOWN" end
+  local bRedo = a[2] == "REDO"
+  acquire() wait(idle) wait(HD.cut)
+  local n = HD.count(0, nil, bRedo)
+  if n then
+    local s = HD.backBy(n, bRedo)
+    if s then out(a[2] .. "|" .. s) HD.afterUndo(not bRedo and s or nil) end
+    return "OK|UNDOOWN"
+  end
+  if bRedo then return "OK|UNDOOWN" end
+  local e for i = #HD.tHist, 1, -1 do if HD.tHist[i].who == 0 and not HD.tHist[i].bOver and not HD.tHist[i].bEmpty then e = HD.tHist[i] break end end
+  local tHere, tThere = {}, {}
+  for _, x in ipairs(e and #e.t == 1 and e.ids or {}) do
+    if PL:GetPartResourceName(x.id) == x.sName and exists(x.id) and known(x.id) then tHere[#tHere + 1] = x.id .. "~" .. x.sName tThere[#tThere + 1] = pid(x.id) .. "~" .. x.sName end
+  end
+  if not e or #tHere == 0 or #tHere < #e.ids then HD.sayUndo() return "OK|UNDOOWN" end
+  HD.nWho = -1   -- (taken away as a change of its own, which no undo takes back)
+  local ok, r = pcall(H.DELETE, { "DELETE", table.concat(tHere, ",") })
+  HD.nWho = nil
+  if not ok then error(r, 0) end
+  if tostring(r):sub(1, 3) ~= "OK|" then HD.sayUndo() return "OK|UNDOOWN" end
+  e.bOver = true
+  L("undo: what this player placed before the others' steps is taken away by itself (" .. #tHere .. ")")
+  HD.nHist0 = 0 HD.step("?DELETE")
+  out("DELETE|" .. table.concat(tThere, ","))
+  return "OK|UNDOOWN"
+end
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -5230,7 +5430,7 @@ HD.atTools(function()
               end
               return r
             end)
-            if ok and tostring(r):sub(1, 3) == "OK|" then for _ = 1, #ba.tA do HD.step("?") end end   -- (the player who made them counts one for each)
+            if ok and tostring(r):sub(1, 3) == "OK|" then for _ = 1, #ba.tA do HD.step("?TERRAIN") end end   -- (the player who made them counts one for each)
             HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
         end
         if s and tLinkCmd[s:match("^[^|]*")] then
@@ -5328,13 +5528,13 @@ HD.atTools(function()
               -- no log could tell at which one)
               if HD.tBorn and api.time.GetTotalTimeUnscaled() - HD.tBorn < 20 then L("begins " .. tostring(a[1]) .. " " .. tostring(a[2]):sub(1, 40)) end
               local ok, r = pcall(function()
-                HD.nCkpt0 = HD.nCkptAll
+                HD.nCkpt0, HD.nHist0 = HD.nCkptAll, MPZ.nHistId or 0
                 if HD.tBuild[a[1]] then if a[1] ~= "TERRAIN" then acquire() end sStep = HD.stepName(table.concat(a, "|")) end
                 local r = h(a)
                 return HD.again(h, a, r)
               end)
               if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not (a[1] == "TERRAIN" and a[8] == "+") then HD.step(sStep) end
-              if ok and HD.tRideStep[a[1]] and tostring(r):sub(1, 3) == "OK|" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("?") end
+              if ok and HD.tRideStep[a[1]] and tostring(r):sub(1, 3) == "OK|" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("?" .. a[1]) end
               HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
           else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
         end
@@ -5454,7 +5654,7 @@ MPZ.Coop.Uninstall = function()
   for k2, p in pairs(tPkgMade) do pcall(function() p:ReleaseContents() end) tPkgMade[k2] = nil end   -- (a stroke another player had not ended)
   for k2, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[k2] = nil end
   rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
-  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "Checkpoint", prevCheckpoint)
+  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "Checkpoint", HD.fnMark0)
   if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)

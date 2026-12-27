@@ -1,0 +1,129 @@
+"""Offline test: Ctrl+Z takes back only what that player made. On 27/12/2026 a guest kept it pressed for seven seconds: 31 steps, among them six walls of the
+host and six rocks of the other guest. Three players with the real link.lua, coop.lua, driftsync.lua and heal.lua.    python undo_test.py"""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.argv = sys.argv[:1]
+src = open(os.path.join(HERE, 'partfix_test.py'), encoding='utf-8').read().split('DRIFT = open(')[0]
+exec(src)
+CODE = [open(os.path.join(DEV, f + '.lua'), encoding='utf-8').read() for f in ('driftsync', 'heal')]
+# a brush of the terrain tool: each dab is a thing that stands there, so that the zoos can be compared
+MOCK += '''
+W.gameterrain = any()
+rawset(W.gameterrain, "AddAttractBrushToChangeList", function(_, h, x, z)
+  h.t[#h.t + 1] = { kind = "P", s = "dab", id = newId(), v = V:new(x, 0, z) }
+end)
+rawset(W.editors, "CreateTerrainUndoOperationsHierarchy", W.editors.CreateUndoOperationsHierarchy)
+'''
+def drill(G, frames, loads):
+    for L in G.values():
+        L.execute('MPZ.bAutoLoad = nil MPZ.Lobby.SAID = {}')
+        for c in CODE: L.execute(c)
+        # one change by hand, as the game's tool makes it: "P" place, "M" move, "D" delete
+        L.execute('''function make(sKind, sName, x, z, id)
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local W, u = api.world.GetWorldAPIs(), api.undo
+    local h = W.editors:CreateUndoOperationsHierarchy()
+    local V3 = require("Vector3")
+    if sKind == "D" then h:DestroyExistingPart(id) else
+      local c = sKind == "P" and h:CreateNewPart(sName, 0) or h:EditExistingPart(id, 0, 0)
+      h:StartEditingPart_Scenery(c):SetTransform({ q = { GetF = function() return V3:new(0, 0, 1) end, GetU = function() return V3:new(0, 1, 0) end }, v = V3:new(x, 0, z) })
+    end
+    local cl = h:GetFullUndoChangeList()
+    local wt, pt = u.PreviewChangeList(cl)
+    while pt == nil do coroutine.yield() wt, pt = u.PreviewChangeList(cl) end
+    while not u.IsOperationComplete(wt) do coroutine.yield() end
+    while u.CanCommitPreview(pt) == nil do coroutine.yield() end
+    wt = u.CommitPreview(pt)
+    while not u.IsOperationComplete(wt) do coroutine.yield() end
+    u.Checkpoint({})
+  end)
+end
+function stroke(x0, n)   -- the button held for n dabs: one step for undo
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local W, u = api.world.GetWorldAPIs(), api.undo
+    for i = 0, n - 1 do
+      local h = W.editors:CreateTerrainUndoOperationsHierarchy()
+      W.gameterrain:AddAttractBrushToChangeList(h, x0 + i, 5)
+      local cl = h:GetFullUndoChangeList()
+      local wt, pt = u.PreviewChangeList(cl)
+      while pt == nil do coroutine.yield() wt, pt = u.PreviewChangeList(cl) end
+      while not u.IsOperationComplete(wt) do coroutine.yield() end
+      while u.CanCommitPreview(pt) == nil do coroutine.yield() end
+      wt = u.CommitPreview(pt)
+      while not u.IsOperationComplete(wt) do coroutine.yield() end
+      for _ = 1, 3 do coroutine.yield() end
+    end
+    u.Checkpoint({})
+  end)
+end
+PRESSED = 0   -- (as the game's tools: the presses are counted, each is done and waited for)
+function press(s)
+  PRESSED = PRESSED + 1
+  if PRESSED > 1 then return end
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while PRESSED > 0 do
+      while api.undo.IsBusy() or api.undo.IsPreviewingChangeList() do coroutine.yield() end
+      local wt = api.undo[s]()
+      while not api.undo.IsOperationComplete(wt) do coroutine.yield() end
+      coroutine.yield()
+      PRESSED = PRESSED - 1
+    end
+  end)
+end''')
+    zoo = lambda k: G[k].eval('zoo()').split()
+    said = lambda k: [str(s) for s in G[k].globals().MPZ.Lobby.SAID.values()]
+    same = lambda: zoo(0) == zoo(1) == zoo(2)
+    has = lambda x: [any(';%d.0000;' % x in p for p in zoo(k)) for k in G]
+    def put(k, *a): G[k].globals().make(*a); frames(60)
+    def press(k, n=1, s='Undo', gap=3):
+        for _ in range(n): G[k].globals().press(s); frames(gap)
+        frames(200)
+    l0 = loads(); frames(300); z0 = zoo(0)
+    put(2, 'P', 'tree', 501, 1)
+    for i in range(6): put(0, 'P', 'lamp', 510 + i, 1)
+    for i in range(6): put(1, 'P', 'rock', 520 + i, 1)
+    check('all of it stands in the three zoos', same() and len(zoo(0)) == len(z0) + 13)
+    press(2, 40)
+    check('a guest keeps Ctrl+Z pressed: nothing of the others goes', all(has(x) == [True] * 3 for x in list(range(510, 516)) + list(range(520, 526))) and len(zoo(0)) == len(z0) + 12, len(zoo(0)) - len(z0))
+    check('... its own piece goes, in the three zoos', has(501) == [False] * 3 and same())
+    check('... and it is told why nothing more is taken back', any('Undo' in s for s in said(2)), said(2))
+    press(0, 40)
+    check('the host does the same: only the six lamps go', all(has(x) == [False] * 3 for x in range(510, 516)) and all(has(x) == [True] * 3 for x in range(520, 526)) and same())
+    press(1, 2); check('the last one who built takes back two', [has(x)[0] for x in range(520, 526)] == [True] * 4 + [False] * 2 and same())
+    R4 = [True] * 4 + [False] * 2; rocks = lambda: [has(x)[0] for x in range(520, 526)]
+    press(1, 1, 'Redo'); check('... which redo does not bring back (each was taken away by itself), and nothing else happens', rocks() == R4 and same())
+    put(1, 'P', 'rock', 530, 1); press(1, 1); a = has(530); press(1, 1, 'Redo'); check('undo and redo of the last change work as ever', a == [False] * 3 and has(530) == [True] * 3 and same())
+    press(1, 1); press(0, 5, 'Redo'); check('redo of another player does not bring it back', has(530) == [False] * 3 and same())
+    # a move under a piece of somebody else: it can't be taken back, and nothing else goes instead
+    i0 = G[2].eval('(function() for id, s in pairs(PARK.parts) do if s:find("bench") then return id end end end)()')
+    n0 = len(zoo(0)); put(2, 'M', None, 540, 1, i0); put(0, 'P', 'lamp', 541, 1); press(2, 6)
+    check('a move with somebody\'s piece on top of it stays, and so does the piece', has(540) == [True] * 3 and has(541) == [True] * 3 and same())
+    put(2, 'P', 'tree', 542, 1); press(2, 1); check('... the next change of that player is taken back as usual', has(542) == [False] * 3 and has(541) == [True] * 3 and same())
+    put(2, 'M', None, 543, 1, i0); press(2, 1); check('a move is taken back when nothing came after it', has(543) == [False] * 3 and has(540) == [True] * 3 and same())
+    # the brush
+    dabs = lambda a, b: [sum(has(x)[k] for x in range(a, b)) for k in (0, 1, 2)]
+    G[2].globals().stroke(700, 12); frames(400); check('a stroke of twelve dabs arrives', dabs(700, 712) == [12] * 3 and same(), dabs(700, 712))
+    press(2, 1); check('... and one undo takes all of it back, everywhere', dabs(700, 712) == [0] * 3 and same(), dabs(700, 712))
+    press(2, 1, 'Redo'); check('... and redo brings it back', dabs(700, 712) == [12] * 3 and same(), dabs(700, 712))
+    G[2].globals().stroke(720, 12); frames(30); put(0, 'P', 'lamp', 740, 1); put(1, 'P', 'rock', 741, 1); frames(500)
+    check('two others build in the middle of a stroke', dabs(720, 732) == [12] * 3 and has(740) == has(741) == [True] * 3 and same())
+    press(2, 10); check('... its player keeps Ctrl+Z pressed: the lamp and the rock stay', has(740) == has(741) == [True] * 3)
+    frames(3000); check('... the zoos are the same', same(), [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
+    put(0, 'P', 'lamp', 742, 1); G[2].globals().stroke(750, 8); frames(400); G[1].globals().stroke(760, 8); frames(400); put(0, 'P', 'lamp', 743, 1)
+    press(2, 31); check('the evening of 27/12: strokes and lamps, 31 undos of a guest, the lamps stay', has(742) == has(743) == [True] * 3 and dabs(760, 768) == [8] * 3 and same(), (has(742), has(743), dabs(760, 768)))
+    G[1].globals().stroke(770, 10); G[2].globals().stroke(790, 10); frames(900); check('two paint at once', dabs(770, 780) == dabs(790, 800) == [10] * 3, (dabs(770, 780), dabs(790, 800)))
+    press(1, 5); press(2, 5); frames(3000); check('... and both undo: the three zoos are the same, nothing else is gone', same() and has(743) == [True] * 3, [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
+    # two at the same moment
+    for i in range(12):
+        G[0].globals().make('P', 'lamp', 560 + i, 1); G[2].globals().make('P', 'tree', 580 + i, 1); frames(25)
+        G[2].globals().press('Undo'); frames(12)
+        G[0].globals().make('P', 'lamp', 600 + i, 1); G[1].globals().press('Undo'); frames(60)
+    frames(3000)
+    check('undo pressed while the others place: no lamp of the host is missing', all(has(x) == [True] * 3 for x in list(range(560, 572)) + list(range(600, 612))), [x for x in list(range(560, 572)) + list(range(600, 612)) if has(x) != [True] * 3])
+    check('... the three zoos are the same', same(), [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
+    check('nobody loaded, nobody was told to synchronise', loads() == l0 and not any('ynchronis' in s for k in G for s in said(k)), (l0, loads()))
+    check('no crash', not any(list(L.globals().CRASHES.values()) for L in G.values()), [list(L.globals().CRASHES.values()) for L in G.values()])
+M0 = MOCK
+for sMode, extra in (('the game keeps the owner with the step', ''), ('... and marks empty steps too', 'local mark1 = U.Checkpoint U.Checkpoint = function(t) if not OPENSTEP then OPENSTEP = {} end mark1(t) end\n'),
+                     ('the game does not give it back', 'U.GetCheckpointData = function() end U.GetUndoneCheckpointData = function() end\n')):
+    print('--', sMode); MOCK = M0 + extra; run(1, 0, 0, 0, 0)
+print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
