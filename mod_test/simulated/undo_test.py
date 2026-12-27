@@ -115,6 +115,13 @@ end''')
     press(2, 31); check('the evening of 27/12: strokes and lamps, 31 undos of a guest, the lamps stay', has(742) == has(743) == [True] * 3 and dabs(760, 768) == [8] * 3 and same(), (has(742), has(743), dabs(760, 768)))
     G[1].globals().stroke(770, 10); G[2].globals().stroke(790, 10); frames(900); check('two paint at once', dabs(770, 780) == dabs(790, 800) == [10] * 3, (dabs(770, 780), dabs(790, 800)))
     press(1, 5); press(2, 5); frames(3000); check('... and both undo: the three zoos are the same, nothing else is gone', same() and has(743) == [True] * 3, [set(zoo(0)) ^ set(zoo(k)) for k in (1, 2)])
+    # something put right in the background on top of a player's last change (as the guest's game takes it: a step nobody made)
+    fix = lambda k: (G[k].execute('''MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      local HD, u = MPZ.Coop.HD, api.undo
+      HD.nWho = 1 HD.accOf(1) OPENSTEP = {} HD.fnMark({}) HD.step("~") HD.nWho = nil end)'''), frames(30))
+    put(2, 'P', 'tree', 545, 1); fix(2); fix(2); press(2, 1); check('a repair on top of a player\'s last change: one undo takes the change back', has(545) == [False] * 3 and same(), has(545))
+    press(2, 1, 'Redo'); check('... one redo brings it back', has(545) == [True] * 3 and same(), has(545))
+    put(0, 'P', 'lamp', 546, 1); fix(1); press(0, 1); check('... on top of another player\'s, at a guest: that player\'s undo is done there too', has(546) == [False] * 3 and has(545) == [True] * 3 and same(), has(546))
     # two at the same moment
     for i in range(12):
         G[0].globals().make('P', 'lamp', 560 + i, 1); G[2].globals().make('P', 'tree', 580 + i, 1); frames(25)

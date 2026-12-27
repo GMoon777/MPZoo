@@ -1616,6 +1616,9 @@ HD.stepName = function(s)
   return "?" .. tostring(c)
 end
 HD.lastReal = function() local t, i = HD.tHist, #HD.tHist while t[i] and t[i].bGhost do i = i - 1 end return t[i] end
+-- nobody's step: with nothing in it, one the game added, or something put right in the background. It goes with the step under it (a repair that came
+-- in on top of a player's last change blocked that player's undo, "somebody else has built"; what is different then is put right again)
+HD.loose = function(e) return e.bEmpty or e.bFix and #e.t == 0 end
 HD.isStep = function(s) local c = s:match("^[^|]*") return HD.tBuild[c] or HD.tRideStep[c] or false end
 HD.step = function(s, bMine)   -- (bMine: made by this player)
   HD.tUndone = {}
@@ -1625,7 +1628,7 @@ HD.step = function(s, bMine)   -- (bMine: made by this player)
   local e = bMine and HD.accOf(0) or HD.tAcc
   if not e then e = HD.lastReal() if not e or e.id <= (HD.nHist0 or 0) then return end end   -- (nothing was marked by this action)
   e.n = e.n + 1
-  for x in (s .. "\30"):gmatch("(.-)\30") do if x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
+  for x in (s .. "\30"):gmatch("(.-)\30") do if x == "~" then e.bFix = true elseif x:sub(1, 1) ~= "?" or e.t[#e.t] ~= x then e.t[#e.t + 1] = x end end
 end
 -- WHOSE STEP IS IT? The game has one list of steps for undo, and whatever the others build here goes in it. Ctrl+Z took back the last one whoever
 -- had made it, and its message fitted any step at the others: one player kept it pressed for seven seconds and took away six walls of the host and six rocks
@@ -1714,7 +1717,7 @@ HD.count = function(who, sNames, bRedo)
   local t = bRedo and HD.tHistU or HD.tHist
   if not eTop or not bOk then return nil end
   local j, i, tN = #t, 0, {}
-  local function skip() while t[j] and t[j].bEmpty do j = j - 1 end end   -- (marked with nothing in it)
+  local function skip() while t[j] and HD.loose(t[j]) do j = j - 1 end end
   skip()
   if not t[j] then return nil end
   if sNames then for x in (sNames .. "\30"):gmatch("(.-)\30") do tN[#tN + 1] = x end else tN = t[j].t end
@@ -1733,10 +1736,14 @@ HD.count = function(who, sNames, bRedo)
       end
     end
     j = j - 1
-    while nStroke and t[j] and t[j].who == who and t[j].nStroke == nStroke do j = j - 1 end
+    while nStroke do
+      local m = j
+      while t[m] and HD.loose(t[m]) do m = m - 1 end
+      if t[m] and t[m].who == who and t[m].nStroke == nStroke then j = m - 1 else break end
+    end
   until i >= #tN
   if nStroke then for m = j, 1, -1 do if t[m].who == who and t[m].nStroke == nStroke then return nil end end end   -- (somebody built in the middle of it)
-  while bRedo and t[j] and t[j].bGhost do j = j - 1 end
+  while bRedo and t[j] and (t[j].bGhost or t[j].bFix and #t[j].t == 0) do j = j - 1 end
   return #t - j
 end
 HD.stepBack = function(bRedo)   -- the last step was taken back (or made again): its name
@@ -3142,7 +3149,7 @@ local function undoRedo(sWhat, prev)
       if HD.tAcc and not HD.cut() then return nil end   -- (what another player is painting, not marked yet)
       local e, bOk = HD.top(bRedo)
       local tU = HD.tHistU
-      local bTwo = e and (e.bGhost or bRedo and tU[#tU - 1] and tU[#tU - 1].bGhost)
+      local bTwo = e and (e.bGhost or bRedo and tU[#tU - 1] and HD.loose(tU[#tU - 1]))
       if e and e.who ~= 0 or not bOk or e and e.nStroke or bTwo then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
         if e and e.who == 0 and HD.count(0, nil, bRedo) == 1 then
         else
@@ -3156,7 +3163,7 @@ local function undoRedo(sWhat, prev)
       HD.nRide = (HD.nRide or 0) + 1
       -- (the message names the step: taken back by the others only if this player made it there too)
       local s, e = HD.stepBack(bRedo)
-      if not (e and e.bEmpty) then out(sWhat .. "|" .. s) end
+      if not (e and HD.loose(e)) then out(sWhat .. "|" .. s) end
       HD.afterUndo(not bRedo and s or nil)
     end
     return wt
@@ -6026,11 +6033,12 @@ HD.backBy = function(n, bRedo)
       wait(idle)
       if not HD.can("CanRedo") or HD.topTag() == nil then U[#U] = nil goto next end
     end
+    if bRedo and i > 1 and U[#U] and HD.loose(U[#U]) and not HD.can("CanRedo") then U[#U] = nil goto next end
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return nil end
     local t if bRedo then t = prevRedo() else t = prevUndo() end
     if t == nil then return nil end
     local s, e = HD.stepBack(bRedo)
-    if e and e.bEmpty then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
+    if e and HD.loose(e) then elseif bRedo then tN[#tN + 1] = s else table.insert(tN, 1, s) end
     wait(function() return api.undo.IsOperationComplete(t) end)
     ::next::
   end
