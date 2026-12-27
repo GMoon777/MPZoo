@@ -33,6 +33,7 @@ def mend(name, zoo, posts):
     check(name, r.startswith('OK|FENCEMEND') and h.broken() == 0 and h.state().count('P') == posts and not list(h.BAD.values()), (r, h.state(), list(h.BAD.values())))
     if m: G.execute('clear() ' + zoo); x = g.take(m); check('... at a guest that has the same: too', x.startswith('OK|') and g.state() == h.state() and g.broken() == 0, (x, g.state()))
 mend('two panels that shared the post that is gone', 'put(0, 0, 4, 0, "Wood") put(4, 0, 8, 0, "Wood") put(8, 0, 12, 0, "Wood") unpost(4, 0)', 4)
+mend('... in the zoo where it was lost: the panel still names it', 'put(0, 0, 4, 0, "Wood") put(4, 0, 8, 0, "Wood") outpost(4, 0)', 3)
 mend('one that lost both', 'put(0, 0, 4, 0, "Wood") unpost(4, 0) unpost(0, 0)', 2); mend('nothing broken: nothing done', SQUARE, 4)
 H.execute('clear() ' + SQUARE); G.execute('clear() ' + SQUARE)
 for bad in ('FENCEFIX|x\x1dy\x1dz|', 'FENCEFIX|x|a>b', 'FENCEFIX', 'FENCEFIX|||x,y', 'FENCEFIX|||1,2,3|tvPos=sx'):

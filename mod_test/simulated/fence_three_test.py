@@ -142,6 +142,7 @@ function put(x1, z1, x2, z2, s, gate)   -- a panel of its own, nobody is told
 end
 function lone(x, z) local b = newBcl() newPost(b, N(x, 0, z), "Wood") commitNow(b, "put") end
 function high(x1, z1, n) for _, q in ipairs(panels()) do if q.d.vBasePosStart.x == x1 and q.d.vBasePosStart.z == z1 then q.d.nWorldHeightEnd = n end end end
+function outpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil end   -- (its panels still name it)
 function unpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil for _, q in ipairs(panels()) do if q.d.vBasePosStart.x == x and q.d.vBasePosStart.z == z then q.d.oStartControlPost = nil end if q.d.vBasePosEnd.x == x and q.d.vBasePosEnd.z == z then q.d.oEndControlPost = nil end end end
 function clear() ALL, SENT, LOG, BAD, ERR = {}, {}, {}, {}, {} MPZ.Coop.tFences = {} end
 function truth(sPos) SENT, WAS = {}, { {}, {}, {} } HD.fenceAsk(nil, sPos) recv(1, "OK|X") for _, x in ipairs(SENT) do if x[2]:sub(1, 8) == "FENCEFIX" then return x[2] end end end

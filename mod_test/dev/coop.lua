@@ -4696,7 +4696,7 @@ HD.joinedTo = function(o)
   local function add(x)
     local d = x:GetAllData()
     local t = d.vBasePosStart and tSel.tPanels or not d.sPropName and d.vPos and tSel.tControlPosts   -- (no gates: as the game's own does)
-    if d.vBasePosStart and (d.oStartControlPost == nil or d.oEndControlPost == nil) then bWhole = false end
+    if d.vBasePosStart and not (HD.postIn(d.oStartControlPost) and HD.postIn(d.oEndControlPost)) then bWhole = false end
     if not t or t[x] then return false end
     t[x] = true
     for _, n in ipairs({ d.nLeftHabitatID or 0, d.nRightHabitatID or 0 }) do if n > 0 then tHab[n] = true end end
@@ -5469,9 +5469,16 @@ HD.fenceSame = function(x, y)
   return true
 end
 -- PANELS THAT HAVE LOST A POST, saved in a zoo played with an older version: whoever changed a fence joined to one of them stopped the game, the
--- game's own fence tool too (27/12/2026). The host makes them again with a post at each end, once, when nothing else is going on. A message like any
+-- game's own fence tool too (27/12/2026). The host looks for them once a minute, when nothing else is going on, and makes them again with a post at each end. A message like any
 -- other fence, passed on to the guests: every other way tried in the game (the panel changed, deleted by the game's own function, or the posts next
 -- to it worked out again) stopped it.
+-- (in the zoo where it happened the panel still names its post, one that is not in the zoo any more: only a loaded zoo has none)
+HD.postIn = function(o)
+  if o == nil then return false end
+  if type(hb.IsCommittedControlPost) ~= "function" then return true end
+  local ok, b = pcall(hb.IsCommittedControlPost, hb, o)
+  return not ok or b ~= false
+end
 HD.brokenFences = function()
   local V, r, tSeen = require("Vector3"), {}, {}
   for _, e in ipairs(SPA:CylinderQuery(V:new(0, -200, 0), V:new(0, 500, 0), 3000, SPA.Flag_HabitatBoundary, 0, 65536) or {}) do
@@ -5480,17 +5487,18 @@ HD.brokenFences = function()
       local d = o:GetAllData()
       if d.vBasePosStart and d.nEntityID and not tSeen[d.nEntityID] then
         tSeen[d.nEntityID] = true
-        if not d.oStartControlPost or not d.oEndControlPost then r[#r + 1] = { o = o, d = d } end
+        if not HD.postIn(d.oStartControlPost) or not HD.postIn(d.oEndControlPost) then r[#r + 1] = { o = o, d = d } end
       end
     end
   end
   return r
 end
 HD.mendTick = function()
-  if HD.bMended or MPZ.sCoopPeer or HD.bSettling or api.undo.IsPreviewingChangeList() or api.undo.IsBusy() then return end
+  local now = api.time.GetTotalTimeUnscaled()
+  if HD.bMendNo or now < (HD.tMend or 0) or MPZ.sCoopPeer or HD.bSettling or api.undo.IsPreviewingChangeList() or api.undo.IsBusy() then return end
   local K = MPZ.Link
   if K and K.sRole and (K.sState ~= "idle" or K.bHold or K.bQuiet) or MPZ.bFrozen then return end
-  HD.bMended = true
+  HD.tMend = now + 60
   if #HD.brokenFences() > 0 then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "FENCEMEND" end
 end
 H.FENCEMEND = function()
@@ -5506,7 +5514,8 @@ H.FENCEMEND = function()
     else
       local s = HD.fenceData(x.o, nil)
       for _, k in ipairs({ "Start", "End" }) do
-        if not d["o" .. k .. "ControlPost"] then
+        if not HD.postIn(d["o" .. k .. "ControlPost"]) then
+          s = s:gsub("ido" .. k .. "ControlPost=[^;]*;?", "")
           local v = d["vBasePos" .. k]
           local sAt = v3(v)
           if not tAt[sAt] then
@@ -5517,22 +5526,23 @@ H.FENCEMEND = function()
               tPosts[#tPosts + 1] = enc({ nEntityID = tAt[sAt], vPos = v, vDir = d["vDir" .. k], nWorldHeight = d["nWorldHeight" .. k], sBoundaryType = d.sBoundaryType })
             end
           end
-          s = s .. ";ido" .. k .. "ControlPost=i" .. string.format("%d", tAt[sAt])
+          s = s:gsub(";$", "") .. ";ido" .. k .. "ControlPost=i" .. string.format("%d", tAt[sAt])
         end
       end
       tPanels[#tPanels + 1] = s
       tOld[#tOld + 1] = enc("Q" .. v3(d.vBasePosStart) .. ">" .. v3(d.vBasePosEnd))
     end
   end
-  if #tPanels == 0 then return "OK|FENCEMEND|0" end
+  if #tPanels == 0 then HD.bMendNo = #t > 0 return "OK|FENCEMEND|0" end
   local sMsg = "BARRIER|" .. table.concat(tPosts, "~") .. "|" .. table.concat(tPanels, "~") .. "||" .. table.concat(tOld, "~") .. "||"
   L("fences: " .. #tPanels .. " panel(s) without a post are made again: " .. sMsg)
   local a = {} for x in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
   HD.nWho = -1   -- (a change of its own, which no undo takes back)
   local ok, r = pcall(applyBarrier, a, false)
   HD.nWho = nil
+  HD.bMendNo = not ok or tostring(r):sub(1, 3) ~= "OK|"   -- (not tried again and again)
   if not ok then error(r, 0) end
-  if tostring(r):sub(1, 3) == "OK|" then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
+  if not HD.bMendNo then HD.nHist0 = 0 HD.step("?BARRIER") out(sMsg) end
   return (tostring(r):gsub("|BARRIER", "|FENCEMEND", 1))
 end
 H.FENCEFIX = function(a)
@@ -5565,7 +5575,7 @@ H.FENCEFIX = function(a)
   for _, it in ipairs(tItems) do
     local b, q = it.b, it.q
     local x = panelAt(q.vBasePosStart, q.vBasePosEnd)
-    if x and (x.d.oStartControlPost == nil or x.d.oEndControlPost == nil) then away(x, x.d.oAttachedProp ~= nil) x = nil end   -- (a panel that lost a post is made again)
+    if x and not (HD.postIn(x.d.oStartControlPost) and HD.postIn(x.d.oEndControlPost)) then away(x, x.d.oAttachedProp ~= nil) x = nil end   -- (a panel that lost a post is made again)
     local bGate, g = (b[4] or "") ~= "", x and x.d.oAttachedProp
     for i, v in ipairs({ q.vBasePosStart, q.vBasePosEnd }) do
       tEnds[#tEnds + 1] = v

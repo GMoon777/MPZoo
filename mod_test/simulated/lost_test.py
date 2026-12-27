@@ -16,7 +16,7 @@ function panel(a, b, bGate) local o = obj({ vBasePosStart = a.d.vPos, vBasePosEn
 local hb = { GetPanelsConnectedToControlPost = function(_, p) CALLS = CALLS + 1 return JOIN[p] or {} end,
   GetAllConnectedBoundaryObjects = function() error("the game would leave the session here") end,
   GetPanelForAttachableProp = function(_, g) for _, t in pairs(JOIN) do for _, o in ipairs(t) do if o.d.oAttachedProp == g then return o end end end end, GetBoundaryObjectsForHabitat = function(_, n) return { tRoofs = { [n * 10] = true }, tRoofPillars = {} } end }
-''' + cut('HD.joined = function', 'if type(hb.GetAllConnectedBoundaryObjects) == "function" then') + r'''
+''' + cut('HD.postIn = function', 'HD.brokenFences') + cut('HD.joined = function', 'if type(hb.GetAllConnectedBoundaryObjects) == "function" then') + r'''
 function walk(o, tSeen) local r, t = {}, {} local function add(x) local n = x.d.nEntityID if t[n] then return false end t[n] = true r[#r + 1] = n return true end local b = HD.joined(o, add, tSeen) return #r, b end
 function count(o) local t, r = HD.joinedTo(o), {} for _, k in ipairs({ "tPanels", "tControlPosts", "tAttachableProps", "tRoofs" }) do local n = 0 for _ in pairs(t[k]) do n = n + 1 end r[#r + 1] = n end return table.concat(r, " ") end
 ''')
