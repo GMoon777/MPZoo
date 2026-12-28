@@ -272,7 +272,10 @@ T.Step = function()
         if j.k then sOut[j.k] = (sOut[j.k] and sOut[j.k] .. ";" or "") .. record(j.g, e, T.tRec[j.g]) end
         drop(j)
       else
-        local n = tLib.put(i - 1, j.sGenes, math.floor(j.nAge + (now() - j.t0)), j.sTail, math.floor(ageOf(e)), T.tEx[e] and "" or bits(A:GetAppearancePatternValue(e)) .. bits(A:GetAppearanceColourValue(e)))
+        -- (two animals of the exhibits that look the same: which record is whose cannot be told)
+        local bTwo = false
+        for e2, v in pairs(T.tEx[e] and T.tEx or {}) do if e2 ~= e and v.sex ~= 2 then local okS, s2 = pcall(shown, e2) if okS and s2 == sNow then bTwo = true end end end
+        local n = bTwo and 0 or tLib.put(i - 1, j.sGenes, math.floor(j.nAge + (now() - j.t0)), j.sTail, math.floor(ageOf(e)), T.tEx[e] and "" or bits(A:GetAppearancePatternValue(e)) .. bits(A:GetAppearanceColourValue(e)))
         local sAfter = shown(e)
         if n and n > 0 and sAfter and sameGenes(sAfter, j.sGenes) then
           T.nWritten = T.nWritten + 1

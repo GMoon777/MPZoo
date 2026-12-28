@@ -54,6 +54,7 @@ local function add(d)
   for _, v in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do if v == x then bIs = true end end
   if not x or not bIs then return nil, "no exhibit there" end
   if not known(d.sp) then return nil, "no such species" end   -- (it must not reach the game)
+  if ((X:IsColonySpecies(d.sp)) == true) ~= (d.sex == 2) then return nil, "a colony or not" end
   local nT = X:GetExhibitTerrainType(x)
   if nT == nil or not X:ExhibitTerrainTypeSupportsSpecies(nT, d.sp) then return nil, "not an exhibit for it" end
   local e
@@ -97,6 +98,20 @@ local function make(tDo, bNew)
         L(x.d.g:sub(1, 12) .. " (" .. x.d.sp .. ") of " .. (bNew and "a guest's" or "the host's") .. " made here, no load")
       end
     end
+  end
+  -- (one another player brought, that is not given: it goes as soon as it can be named)
+  if bNew and #tNew > 0 then
+    MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      for _ = 1, 3600 do
+        if #tNew == 0 or api.task.YieldFrame() or MPZ.nExhibitGen ~= nGen then return end
+        local tIs = {}
+        each(function(a) tIs[a.nEntityID] = true end)
+        for i = #tNew, 1, -1 do
+          local uid = tIs[tNew[i].e] and X:ExhibitAnimalEntityIDToUID(tNew[i].e) or nil
+          if uid ~= nil and tostring(uid) ~= "" then L("one that came too late goes again") M.Destroy(uid) table.remove(tNew, i) end
+        end
+      end
+    end)
   end
   M.nMade = M.nMade + n
   return n

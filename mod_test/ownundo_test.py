@@ -63,7 +63,7 @@ function ACT(what, t, x, c, key)
     end
     out((what == "delete" and "DELETE|" or "PARTS|") .. table.concat(r, what == "delete" and "," or "\30"), k)
   end
-  if DROP then local t = {} for _, l in ipairs({ tNow, tDel }) do for _, p in ipairs(l) do t[#t + 1] = p.id end end MPZ.OwnUndo.Drop(k, t) else MPZ.OwnUndo.Record(k, tNow, tDel) end
+  if DROP then local t = {} for _, l in ipairs({ tNow, tDel }) do for _, p in ipairs(l) do t[#t + 1] = p.id end end MPZ.OwnUndo.Drop(k, t) else for _, p in ipairs(tNow) do p.s = p.s:gsub("^fac_", "FAC_") end MPZ.OwnUndo.Record(k, tNow, tDel) end
   commit(tC, { k }) return k
 end
 local function step(w) if not engine(w) then return nil end return took(w) or {} end
@@ -200,4 +200,18 @@ A, B = [[run(1000 + s, 2, True, o, True) for s in range(200)] for o in (True, Fa
 print('   avec du retard, zoos pareils sur 200 et annulations refusees : avant %s, maintenant %s' % (f(A), f(B))); check('... avec du retard : pas plus d\'ecarts qu\'avant, aucune erreur', f(B)[0] >= f(A)[0] - 6 and f(B)[1] <= f(A)[1] and not [e for x in B for e in x[4]], (f(A), f(B)))
 R = [run(2000 + s, 2 + s % 2, False, fast=0.6) for s in range(40)]; check('40 parties ou l\'on appuie encore apres l\'avertissement : les zoos restent pareils, aucun refus', not [b for x in R for b in x[0]] and not [e for x in R for e in x[4]] and sum(x[3] for x in R) == 0, ([b for x in R for b in x[0]][:2], sum(x[3] for x in R)))
 B = [run(3000 + s, 2, True, False, True, 0.6) for s in range(100)]; A = [run(3000 + s, 2, True, True, True, 0.6) for s in range(100)]; print('   ... avec du retard, sur 100 : avant %s, maintenant %s' % (f(A), f(B)))
+n = Net(); n.act(0, 'place', 'fac_toilet', '1'); n.act(1, 'place', 'lamp', '2'); r = n.press(0)
+check('un batiment, qui porte un autre nom au moment ou il est pose : repris a part aussi', n.same() and n.g[0].zoo() == 'lamp 2 red', (r, n.g[0].zoo()))
+# waiting for the others before several steps are undone (the real HD.clear)
+m = co[co.index('HD.tSeen, HD.nSeen = {}, 0'):]
+def clear(status, answers, host=True):
+    L = lupa.LuaRuntime(); L.execute('ST, OUT, T = {}, "", nil HD = { tell = function() end } MPZ = { nTicks = 0, tTasks = {}, sCoopPeer = %s, Link = { Status = function(k) return ST[k] end } } function peers() return { 1, 2 } end function L() end api = { task = { Spawn = function(f) T = coroutine.create(f) end, YieldFrame = coroutine.yield } } ' % ('nil' if host else '"x"') + m[:m.index('\nend\n') + 5])
+    for k, x in status.items(): L.execute('ST[%d] = "%s"' % (k, x))
+    L.execute('HD.clear(400, function() OUT = "done" end, function() OUT = "told" end)')
+    for k in answers: L.execute('HD.tSeen[%d] = HD.nSeen' % k)
+    n = 0
+    while L.eval('OUT') == '' and n < 1000: L.execute('coroutine.resume(T) MPZ.nTicks = MPZ.nTicks + 1'); n += 1
+    return L.eval('OUT'), n < 5
+r = [clear({}, (1, 2)), clear({2: 'h'}, (1,)), clear({2: 'l'}, (1,)), clear({2: 'p'}, (1,)), clear({2: 's'}, (1,)), clear({2: 'h'}, (1,), False)]
+check('un joueur au hub ou qui charge le zoo n\'est pas attendu ; un joueur qui ne repond pas : rien n\'est annule, et c\'est dit', r == [('done', True)] * 3 + [('told', False)] * 3, r)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

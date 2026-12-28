@@ -157,8 +157,10 @@ M.Can = function(st)
     local id = idNow(o, i.id)
     local sHere = PL:GetPartResourceName(id)
     if i.sKind == "DELETE" then if sHere ~= nil then return nil, "there again" end
-    elseif sHere ~= i.s then return nil, "gone"
-    elseif o.tBy[id] ~= sKey then return nil, "changed since" end
+    -- (a building goes by another name for a moment: FAC_Guest_Toilet is placed, fac_guest_toilet stands there a few frames later)
+    elseif not sHere or sHere:lower() ~= i.s:lower() then return nil, "gone"
+    elseif o.tBy[id] ~= sKey then return nil, "changed since"
+    else i.s = sHere end
   end
   return x, sKey
 end
@@ -186,7 +188,14 @@ local function later(s, bAll)   -- (bAll: once nothing is on its way between the
   local w = { n = MPZ.nTicks }
   local function put() if M.tWait == w then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = s } end end
   M.tWait = w
-  if bAll then C().clear(400, put) else put() end
+  if bAll then
+    C().clear(400, put, function()
+      if M.tWait ~= w then return end
+      w.bDone = true
+      say("Ctrl+Z : un autre joueur ne répond pas pour l'instant (dans le hub, ou en retard). Rien n'a été annulé, réessayez dans un moment.",
+        "Ctrl+Z: another player does not answer for now (in the hub, or behind). Nothing was undone, try again in a moment.")
+    end)
+  else put() end
   return { fnDone = function() return w.bDone or M.tWait ~= w or MPZ.nTicks - w.n > 600 or MPZ.OwnUndo ~= M end }
 end
 M.Ask = function()

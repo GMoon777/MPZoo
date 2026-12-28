@@ -1394,7 +1394,10 @@ HD.movesOf = function(s)   -- the parts moved, turned or painted by a message (n
 end
 -- f is called once every other game has answered: what this one told before is done there, and what they told before that is done here
 HD.tSeen, HD.nSeen = {}, 0
-HD.clear = function(nMost, f)
+-- A guest in the hub or loading the zoo changes nothing and reads what it is told later, in order: it is not waited for. fNo: called when one did
+-- not answer in time.
+HD.clear = function(nMost, f, fNo)
+  local function off(k) local s = not MPZ.sCoopPeer and MPZ.Link and MPZ.Link.Status and MPZ.Link.Status(k) return s == "h" or s == "l" end
   HD.nSeen = HD.nSeen + 1
   local n, tk, n0 = HD.nSeen, peers(), MPZ.nTicks
   for _, k in ipairs(tk) do HD.tell(k, "SEEN|" .. n) end
@@ -1402,11 +1405,12 @@ HD.clear = function(nMost, f)
     while MPZ.nTicks - n0 < nMost do
       local b, tNow = true, {}
       for _, k in ipairs(peers()) do tNow[k] = true end
-      for _, k in ipairs(tk) do if tNow[k] and (HD.tSeen[k] or 0) < n then b = false end end
+      for _, k in ipairs(tk) do if tNow[k] and (HD.tSeen[k] or 0) < n and not off(k) then b = false end end
       if b then f() return end
       if api.task.YieldFrame() or bStop then return end
     end
     L("no answer from every player in time: nothing done")
+    if fNo then fNo() end
   end)
 end
 HD.kind = function(sKey, s)
@@ -1893,7 +1897,7 @@ HD.took = function(sWhat)
   if t and MPZ.PartSet and MPZ.PartSet.Back then MPZ.PartSet.Back(sDone, tAll) end
   for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and tAll or {}) do
     for _, x in ipairs(HD.US.tMend[k] or {}) do
-      local bHere = PL:GetPartResourceName(x.id) == x.s
+      local bHere = tostring(PL:GetPartResourceName(x.id)):lower() == tostring(x.s):lower()   -- (see ownundo.lua: a building goes by two names)
       if MPZ.sCoopPeer then if bHere then MPZ.Mend.Want(x.id, x.s) elseif x.tAt then MPZ.Mend.Want(x.id, x.s, x.tAt) end
       else for _, p in ipairs(peers()) do MPZ.Mend.Force(p, bHere and { x.id } or {}) end end
     end
@@ -2109,6 +2113,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         end
         if okT and sMsg and #sMsg < 200000 then
           out(sMsg)
+          if rec.tTrack.sKind == "RIDEDEL" then HD.tRideGone[tostring(sMsg:match("^RIDEDEL|([^|]*)"))] = true end
           if rec.tTrack.sKind ~= "RIDEDEL" then fnAfterCommit = HD.trackLater(rec.tTrack.track) end
           return
         end
@@ -2810,15 +2815,18 @@ H.PARTS = function(a)
 end
 -- guest k refused to change these parts (its numbers): they are told again once, then the zoo is sent, as for anything that cannot be done
 HD.tRefused = {}
+HD.partsSaid = function(k) for x, o in pairs(HD.tRefused) do if x:match("^(%d+)/") == tostring(k) then o.bSaid = true end end end   -- (player k has read them again)
 HD.partsRefused = function(k, s)
   local tR, tIds, t, bAgain = {}, {}, api.time.GetTotalTimeUnscaled(), false
   for id, n in pairs(idsOf(k)) do if n then tR[n] = id end end
   for sId in s:gmatch("%d+") do
     local id = tR[math.tointeger(tonumber(sId))]
-    if id then
+    if id and PL:GetPartResourceName(id) then   -- (gone here too: nothing is wrong)
       local x = k .. "/" .. id
-      if HD.tRefused[x] and t - HD.tRefused[x] < 300 then bAgain = true end
-      HD.tRefused[x] = t
+      local o = HD.tRefused[x]
+      -- (refused again before that player has answered to what it was told: changes that were on their way already, not a repair that failed)
+      if o and t - o.t < (o.bSaid and 300 or 60) then if o.bSaid then bAgain = true end else o = nil end
+      HD.tRefused[x] = o or { t = t }
       tIds[#tIds + 1] = id
     end
   end
@@ -2865,7 +2873,7 @@ H.DELETE = function(a)
       bGone = true
       goto nextPart
     end
-    if sName ~= "" and placementAPI:GetPartResourceName(id) ~= sName then return "REFUSED|DELETE|" .. sId .. "|is " .. tostring(placementAPI:GetPartResourceName(id)) .. " here, not " .. sName end
+    if sName ~= "" and tostring(placementAPI:GetPartResourceName(id)):lower() ~= sName:lower() then return "REFUSED|DELETE|" .. sId .. "|is " .. tostring(placementAPI:GetPartResourceName(id)) .. " here, not " .. sName end
     ids[#ids + 1] = id
     ::nextPart::
   end
@@ -4565,17 +4573,23 @@ for sK, sF in pairs({ TRACK = "Track", RIDE = "Ride", RIDEDEL = "Remove", RIDEMO
       acquire() wait(idle)
       local okD, bD = pcall(MPZ.TrackMsg.FixDone, a)
       if okD and bD then return "OK|RFIX" end   -- (the same already: the editor of this player stays open)
+      -- (its preview goes back to the editor before it is closed: held here, the editor waited for it, and this for the editor)
+      release()
+      if not HD.leaveTrack(tostring(a[2])) then return "REFUSED|RFIX|a tool holds this ride|" .. tostring(a[2]) end
+      if (HD.tRideMine[sR] or 0) ~= nMine then HD.tRideRef[sR] = HD.tRideMine[sR] return "REFUSED|RFIX|later|" .. tostring(a[2]) end   -- (a last piece went down as it closed)
     end
-    if (sK == "TRACK" or sK == "RIDEDEL" or sK == "RIDEMOVE" or sK == "RFIX") and not HD.leaveTrack(tostring(a[2])) then return "REFUSED|" .. sK .. "|a tool holds this ride" end
+    if (sK == "TRACK" or sK == "RIDEDEL" or sK == "RIDEMOVE") and not HD.leaveTrack(tostring(a[2])) then return "REFUSED|" .. sK .. "|a tool holds this ride" end
     if sK ~= "RPRINT" then HD.rideDone(sK ~= "GATE" and sK ~= "RIDE" and a[2] or nil) end
     acquire() wait(idle) strokeEnd()
     if sK == "RPRINT" then for _ = 1, 4 do coroutine.yield() end wait(idle) end
     if sK == "RFIX" then HD.tFixed[HD.rideId(a[2])] = true end
+    local sGone = sK == "RIDEDEL" and HD.rideId(a[2])
     local res = MPZ.TrackMsg[sF](a, { newHier = newHier, commit = commit, setXform = setXform, rigid = HD.rigid, wait = wait, move = api.track.MoveTrack, applyMove = HD.applyMove, ground = HD.rideGround })
+    if sGone and res:sub(1, 2) == "OK" then HD.tRideGone[sGone], HD.tRideGone[tostring(a[2])] = true, true end
     -- (which ride: the game that told the change puts it right, HD.rideFix)
-    if (sK == "TRACK" or sK == "RPRINT") and res:sub(1, 7) == "REFUSED" then
+    if (sK == "TRACK" or sK == "RPRINT" or sK == "RFIX") and res:sub(1, 7) == "REFUSED" then
       local sR = HD.rideId(a[2])
-      HD.tRideRef[sR] = HD.tRideMine[sR] or 0
+      if sK ~= "RFIX" then HD.tRideRef[sR] = HD.tRideMine[sR] or 0 end
       res = "REFUSED|" .. sK .. "|" .. (res:match("^REFUSED|%u+|(.*)$") or "") .. "|" .. tostring(a[2]) end
     -- (two players may have put each other right at the same moment: the host's word is the last)
     if sK == "RFIX" and res == "OK|RFIX" and not MPZ.sCoopPeer then
@@ -4590,6 +4604,9 @@ end
 -- (trackmsg.lua, M.Fix). False: not possible, or five times in five minutes already
 HD.tRideMine, HD.tRideRef = {}, {}   -- ride -> how many changes this player made to its track; the same when one of another game was refused
 HD.rideId = function(sKey) local ok, k = pcall(function() local e = MPZ.SetSync.RideAt(tostring(sKey)) return e and MPZ.SetSync.RideKey(e) end) return ok and k or tostring(sKey) end   -- (two games may round its place differently)
+-- (a ride demolished here or there while the message about its track was on its way: nothing is wrong)
+HD.tRideGone = {}
+HD.rideGone = function(sKey) return sKey ~= nil and HD.tRideGone[tostring(sKey)] == true and not MPZ.SetSync.RideAt(tostring(sKey)) end
 HD.tFixSent, HD.tFixed = {}, {}   -- (tFixSent: "player/ride" -> { bWait = not answered yet, the times })
 HD.fixOut = function(k, sKey) local t = HD.tFixSent[k .. "/" .. HD.rideId(sKey)] return t and t.bWait and api.time.GetTotalTimeUnscaled() - t[#t] < 30 or false end
 HD.fixAnswered = function(k) for x, t in pairs(HD.tFixSent) do if x:match("^(%d+)/") == tostring(k) then t.bWait = false end end end
@@ -4907,7 +4924,9 @@ HD.atTools(function()
             -- (not CloseAttraction: the tool that has just placed a ride closes its station before the others have it)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "SET" and HD.tRideSet[a[3]] then uncovered("a setting of a ride the other game could not change: " .. s:sub(1, 80)) end
             if a[2] == "SEEN" then HD.tSeen[k] = tonumber(a[3]) end
+            if a[1] == "OK" and a[2] == "MENDL" and a[3] ~= "later" and not MPZ.sCoopPeer then HD.partsSaid(k) end
             if a[1] == "REFUSED" and a[2] == "MOVE" and not MPZ.sCoopPeer and tostring(a[3]):match("^%d+$") then HD.partsRefused(k, a[3]) end
+            if a[1] == "REFUSED" and (a[2] == "TRACK" or a[2] == "RPRINT" or a[2] == "RFIX") and HD.rideGone(a[4]) then if a[2] == "RFIX" then HD.fixAnswered(k) end a[2] = "gone" end
             if a[2] == "RFIX" and a[3] == "later" then if HD.rideFix(k, a[4], true) then a[3] = "the host's first" end end
             if a[2] == "RFIX" and a[3] ~= "the host's first" then HD.fixAnswered(k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TRAINS" or a[2] == "TRACK" or a[2] == "RIDE" or a[2] == "RIDEDEL" or a[2] == "RIDEMOVE" or a[2] == "GATE" or a[2] == "RIDECOL" or a[2] == "RPRINT" or a[2] == "RFIX") and a[3] ~= "the host's first"

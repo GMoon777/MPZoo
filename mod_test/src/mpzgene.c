@@ -22,7 +22,7 @@
 #define LIVE 174
 #define GBLOCK (1 << 20)
 #define EDGE 256
-typedef struct { int ex; unsigned key, id, pat, col; unsigned pats[HITS]; float left[HITS]; unsigned char g[GENES]; int nA, nB; unsigned char *a[HITS], *b[HITS]; unsigned char ga[HITS][GENES], gb[HITS][GENES]; float age[HITS], live[HITS]; } job;
+typedef struct { int ex, off; unsigned key, id, pat, col; unsigned pats[HITS]; float left[HITS]; unsigned char g[GENES]; int nA, nB; unsigned char *a[HITS], *b[HITS]; unsigned char ga[HITS][GENES], gb[HITS][GENES]; float age[HITS], live[HITS]; } job;
 static job g_job[JOBS]; static int g_jobs;
 static volatile LONG g_geneState;          // 0 nothing asked, 1 looking, 2 done
 static double g_geneMb; static DWORD g_geneMs;
@@ -40,8 +40,8 @@ static void geneLook(const unsigned char* p, unsigned char* real) {   // p: a va
     for (j = 0; j < g_jobs; j++) {
         job* J = &g_job[j];
         if (J->ex) {   // (only the record; q: its first gene)
-            int d = J->col ? 8 : 0; const unsigned char* q = p + d;
-            if (v == J->key && J->nA < HITS && *(const unsigned*)(q - 8) == J->col && geneSame(q, J->g) && upTo3(q)) {
+            int d = J->col ? 8 : -J->off; const unsigned char* q = p + d;
+            if (J->key && v == J->key && J->nA < HITS && *(const unsigned*)(q - 8) == J->col && geneSame(q, J->g) && upTo3(q)) {
                 float age = *(const float*)(q + AGE), left = *(const float*)(q + AGE + 4);
                 if (age >= 0 && age < 1e7f && left > -1e7f && left < 1e8f) { memcpy(J->ga[J->nA], q, GENES); J->age[J->nA] = age; J->left[J->nA] = left; J->pats[J->nA] = *(const unsigned*)(q - 12); J->a[J->nA++] = real + d; }
             }
@@ -57,7 +57,7 @@ static void geneLook(const unsigned char* p, unsigned char* real) {   // p: a va
 static DWORD WINAPI geneScan(LPVOID unused) {
     MEMORY_BASIC_INFORMATION mi; unsigned char *at = NULL; DWORD t0 = GetTickCount(); int j, nk = 0; __m128i key[2 * JOBS]; double bytes = 0;
     unsigned char* w = (unsigned char*)(((size_t)g_geneBuf + 15) & ~(size_t)15);
-    for (j = 0; j < g_jobs; j++) { key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].pat)); key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].id)); }
+    for (j = 0; j < g_jobs; j++) if (!g_job[j].ex || g_job[j].key) { key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].pat)); key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].id)); }
     while (VirtualQuery(at, &mi, sizeof mi)) {
         unsigned char *b = (unsigned char*)mi.BaseAddress, *e = b + mi.RegionSize, *p;
         if (mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE && (mi.Protect & 0xFF) == PAGE_READWRITE && !(mi.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)))
@@ -97,8 +97,9 @@ __declspec(dllexport) int mpz_gene_find(void* L) {
         for (k = 0; k < 27; k++) { int x = hexval(s[i + k]); if (k % 9 == 8) { if (s[i + k] != ',') return ret_int(L, 0); } else if (x < 0) return ret_int(L, 0); else v[k / 9] = v[k / 9] << 4 | (unsigned)x; }
         if (!v[0] || !genes(s + i + 27, g_job[m].g) || s[i + one - 1] != ';') return ret_int(L, 0);
         g_job[m].id = v[0]; g_job[m].pat = v[1]; g_job[m].col = v[2]; g_job[m].ex = v[1] == 0xFFFFFFFF;
-        g_job[m].key = v[2]; if (!v[2]) memcpy(&g_job[m].key, g_job[m].g, 4);   // (a colour of 0 is everywhere: its first genes are looked for then)
-        if (g_job[m].ex && !g_job[m].key) return ret_int(L, 0);
+        // (a colour of 0 is everywhere: four of its genes that are not all 0 are looked for then. None: this one is not looked for, the others are)
+        g_job[m].key = v[2];
+        for (k = 0; k < 60 && !g_job[m].key; k += 4) if (k < 24 || k >= 36) { memcpy(&g_job[m].key, g_job[m].g + k, 4); g_job[m].off = k; }
     }
     g_jobs = m; InterlockedExchange(&g_geneState, 1);
     h = CreateThread(NULL, 0, geneScan, NULL, 0, NULL);
@@ -146,10 +147,11 @@ __declspec(dllexport) int mpz_gene_put(void* L) {
     if (t && nt == 24) for (i = 0; i < 12; i++) { int p = hexval(t[2 * i]), q = hexval(t[2 * i + 1]); if (p < 0 || q < 0) return ret_int(L, 0); tail[i] = (unsigned char)(p << 4 | q); }
     if (k && nk == 16) for (i = 0; i < 16; i++) { int p = hexval(k[i]); if (p < 0) return ret_int(L, 0); look2[i / 8] = look2[i / 8] << 4 | (unsigned)p; }
     if (J->ex) {   // tail: the 12 bytes mpz_gene_text gives for it. The record as old as the game says must still be there; its old copies are left alone
-        float all = 0, f = (float)age, left; unsigned col = 0;
+        float all = 0, f = (float)age, left, pat = 0, colour = 0; unsigned col = 0;
         if (nt != 24 || age < 0) return ret_int(L, 0);
-        memcpy(&all, tail + 4, 4); memcpy(&col, tail + 8, 4); left = all - f;
-        if (!(all > 0 && all < 1e8f)) return ret_int(L, 0);
+        memcpy(&pat, tail, 4); memcpy(&all, tail + 4, 4); memcpy(&col, tail + 8, 4); memcpy(&colour, tail + 8, 4); left = all - f;
+        if (!(all > 0 && all < 1e8f) || !(pat > -1e6f && pat < 1e6f) || !(colour > -1e6f && colour < 1e6f)) return ret_int(L, 0);   // (it comes from another player)
+        if (left < 1) left = 1;
         for (i = 0; i < J->nA; i++) {
             float o = -1;
             if (!peek(J->a[i] - 12, x, 12 + AGE + 8) || *(unsigned*)(x + 4) != J->col || !geneSame(x + 12, J->g)) continue;

@@ -22,7 +22,7 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   and nothing happens: press again to undo the last action, even if it is another player's. (idea of GMoon777)
 - **Ctrl+Z of the host on something built before a guest joined** no longer sends the zoo again when only objects are concerned.
 - **Births, deaths and sales in the host's exhibits come without a load too**, with the same genes, colours, age and
-  lifespan.
+  lifespan. Colonies have none of those that the game shows: they are made as the game makes them.
 - **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
   game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
   sent when that did not help. (GMoon777)

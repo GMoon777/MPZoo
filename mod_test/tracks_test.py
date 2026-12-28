@@ -128,15 +128,20 @@ HD = { nLater = 0, leaveTrack = function() note("close") return true end, rideDo
 local at = { ["10.12,2,7"] = 1, ["10.13,2,7"] = 1 }   -- (the same ride, rounded otherwise in the other game)
 MPZ = { Coop = { tInject = {} }, SetSync = { RideAt = function(s) return at[s] end, RideKey = function(e) return e and "10.12,2,7" end }, TrackMsg = { FixDone = function() return SAME end, Whole = function(s) return "RFIX|" .. s end } }
 for _, k in ipairs({ "Track", "Ride", "Remove", "Move", "Gate", "Colour", "Same", "Fix" }) do MPZ.TrackMsg[k] = function() note(k) return RES[k] or "OK|" .. (k == "Fix" and "RFIX" or k) end end
-function acquire() end function wait() end function idle() end function strokeEnd() end function L() end
+function acquire() note("take") end function release() note("give") end function wait() end function idle() end function strokeEnd() end function L() end
 function SEEN() local s = table.concat(LOG, ",") LOG = {} return s end ''' + co[i:j])
 A2 = 'RFIX|10.13,2,7|x|1,1|0,0|0'.split('|'); rfix = lambda: L.eval('function(...) return H.RFIX({ ... }) end')(*A2); seen = lambda: L.eval('SEEN()')
 L.execute('RES.Track = "REFUSED|TRACK|pieces" H.TRACK({ "TRACK", "10.13,2,7", "x" }) RES.Track = nil HD.tRideMine["10.12,2,7"] = 1 SEEN()'); r = [rfix(), seen(), rfix(), seen()]
-check('RFIX : un morceau pose depuis le refus n\'est pas retire, l\'autre redit sa voie ensuite', r[0] == 'REFUSED|RFIX|later|10.13,2,7' and r[1] == '' and r[2] == 'OK|RFIX' and r[3] == 'close,Fix,print', r)
-L.execute('SAME = true'); r = [rfix(), seen()]; check('... la voie est deja la meme : l\'editeur reste ouvert', r == ['OK|RFIX', ''], r); L.execute('SAME = false')
+check('RFIX : un morceau pose depuis le refus n\'est pas retire, l\'autre redit sa voie ensuite', r[0] == 'REFUSED|RFIX|later|10.13,2,7' and r[1] == '' and r[2] == 'OK|RFIX' and r[3] == 'take,give,close,take,Fix,print', r)   # (closed with its preview given back: held, the editor and this waited for each other)
+L.execute('SAME = true'); r = [rfix(), seen()]; check('... la voie est deja la meme : l\'editeur reste ouvert', r == ['OK|RFIX', 'take'], r); L.execute('SAME = false')
 r = [L.eval('HD.rideFix(1, "10.13,2,7")'), rfix(), L.eval('HD.fixOut(1, "10.12,2,7")')]; check('... deux reparations qui se croisent : celle de l\'hote, meme si la place est arrondie autrement', r == [True, "REFUSED|RFIX|the host's first", True], r)
 r = [[L.eval('HD.rideFix(1, "10.13,2,7", true)') for _ in range(12)], L.eval('(HD.fixAnswered(1))')]; q = []
 for _ in range(6): q.append(L.eval('HD.rideFix(1, "10.13,2,7")')); L.execute('HD.fixAnswered(1)')
 check('... "plus tard" ne compte pas comme un echec, cinq echecs oui', all(r[0]) and q == [True] * 4 + [False] * 2, (r, q))
 L.execute('SEEN() nFrom = 0 H.RFIXTELL({ "RFIXTELL", "1", "nowhere" })'); check('... le manege a ete demoli entre-temps : rien', seen() == '')
+L.execute('nFrom = 1 HD.tFixSent = {} REAL = HD.leaveTrack HD.leaveTrack = function() HD.tRideMine["10.12,2,7"] = 9 return true end'); r = rfix(); L.execute('HD.leaveTrack = REAL SEEN()'); check('... une derniere piece se pose quand l\'editeur se ferme : plus tard', r == 'REFUSED|RFIX|later|10.13,2,7', r)
+L.execute('RES.Fix = "REFUSED|RFIX|no such ride"'); r = rfix(); L.execute('RES.Fix = nil'); check('... un refus dit de quel manege', r == 'REFUSED|RFIX|no such ride|10.13,2,7', r)
+rule = next(l for l in co.split('\n') if 'HD.rideGone(a[4]) then' in l); ANS = L.eval('function(k, w) local a = { "REFUSED", k, w, "10.13,2,7" } %s return a[2] end' % rule.strip())
+r = [ANS('RFIX', 'later')]; L.execute('H.RIDEDEL({ "RIDEDEL", "10.13,2,7" })'); r.append(ANS('RFIX', 'later')); L.execute('RideAt0 = MPZ.SetSync.RideAt MPZ.SetSync.RideAt = function() end'); r += [ANS('RFIX', 'later'), ANS('TRACK', 'x')]; L.execute('HD.tRideGone = {}'); r.append(ANS('RFIX', 'later'))
+check('... un manege demoli pendant que sa reparation etait en route : le zoo n\'est pas envoye ; inconnu sans demolition : il l\'est', r == ['RFIX', 'RFIX', 'gone', 'gone', 'RFIX'], r)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
