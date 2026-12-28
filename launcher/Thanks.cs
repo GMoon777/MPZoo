@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace MPZoo
@@ -13,12 +14,15 @@ namespace MPZoo
         public const string GitHub = "https://github.com/dkdknight/MPZoo";
         public const string Issues = "https://github.com/dkdknight/MPZoo/issues";
 
+        /// <summary>One issue of the project, and nothing after its number.</summary>
+        public static bool IsIssue(string url) => url != null && Regex.IsMatch(url, @"^https://github\.com/dkdknight/MPZoo/issues/[0-9]{1,9}\z");
+        /// <summary>The addresses above, an issue, or the form of a new one with its text (Reporter.IssueUrl).</summary>
+        static bool Known(string url) => url == KoFi || url == Discord || url == GitHub || url == Issues || IsIssue(url) || (url != null && Regex.IsMatch(url, @"^https://github\.com/dkdknight/MPZoo/issues/new\?title=[^\s""<>#\\]*\z"));
+
         /// <summary>Opens one of the addresses above in the player's browser, and nothing else.</summary>
         public static void Open(string url)
         {
-            if (url == null) return;
-            bool known = url.StartsWith("https://github.com/dkdknight/MPZoo", StringComparison.OrdinalIgnoreCase) || url == KoFi || url == Discord;
-            try { if (known) Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+            try { if (Known(url)) Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
         }
     }
 

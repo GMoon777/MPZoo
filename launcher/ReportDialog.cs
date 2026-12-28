@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -8,7 +10,8 @@ using System.Windows.Forms;
 namespace MPZoo
 {
     /// <summary>The window of a problem report: gathers the logs (or finds them gathered by the game's button), says what goes
-    /// in, asks what happened, and sends. Nothing leaves this PC before the player clicks.</summary>
+    /// in, asks what happened, and sends. Nothing leaves this PC before the player clicks; what goes to the report service
+    /// becomes public at once, so the player first ticks that he knows it.</summary>
     sealed class ReportDialog : Form
     {
         readonly string gameDir, data, service;
@@ -16,8 +19,14 @@ namespace MPZoo
         readonly TextBox what = new TextBox { Multiline = true, BorderStyle = BorderStyle.None, MaxLength = 3000 };
         readonly ModernButton send = new ModernButton(ButtonKind.Primary), look = new ModernButton(ButtonKind.Ghost), close = new ModernButton(ButtonKind.Secondary);
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
+        readonly TickBox agree = new TickBox();
+        readonly List<Control> notes = new List<Control>();   // what is said before the sending; the answer takes the room
         DateTime askedAt;
         bool asked, taken, ready, busy, done;
+        Reporter.Sending sending;
+        Action finish;                                        // the sending by hand, when the player has to choose it
+        // where a page and a file are shown (replaced by the tests)
+        internal Action<string> OpenPage = Links.Open, ShowFile = Reporter.ShowFile;
 
         /// <summary>Closed while the game still gathers: the report that comes is not wanted any more.</summary>
         public bool Abandoned => asked && taken && !ready;
@@ -43,9 +52,9 @@ namespace MPZoo
             var icon = Theme.AppIcon();
             if (icon != null) Icon = icon;
             HandleCreated += (s, e) => Theme.DarkTitleBar(Handle);
-            ClientSize = new Size(S(660), S(452));
+            ClientSize = new Size(S(660), S(470));
 
-            var card = new Card { Left = S(14), Top = S(14), Width = S(632), Height = S(424) };
+            var card = new Card { Left = S(14), Top = S(14), Width = S(632), Height = S(442) };
             Controls.Add(card);
             Func<string, int, int, Font, Color, Label> lbl = (text, y, h, font, color) =>
             {
@@ -65,23 +74,38 @@ namespace MPZoo
             card.Controls.Add(frame);
             status.Left = S(22); status.Top = S(218); status.Width = S(588); status.Height = S(44); status.Font = Theme.Ui(9.75f); status.ForeColor = Theme.Text;
             card.Controls.Add(status);
-            lbl(T("Le rapport contient le journal du mod de chaque joueur, la version du jeu et celle de Windows. Les adresses IP, les identifiants Steam, les noms de compte et la discussion en sont retirés. Il sera public, sur GitHub : n'écrivez rien de personnel ci-dessus.",
-                  "The report holds every player's mod log, the game's version and Windows' version. IP addresses, Steam IDs, account names and the chat are taken out. It will be public, on GitHub: write nothing personal above."), 266, 56, Theme.Ui(9f), Theme.Muted);
+            string holds = T("Le rapport contient le journal du mod de chaque joueur, la version du jeu et celle de Windows. Les adresses IP, les identifiants Steam, les noms de compte et la discussion en sont retirés, pas les noms des joueurs.",
+                "The report holds every player's mod log, the game's version and Windows' version. IP addresses, Steam IDs, account names and the chat are taken out, not the players' names.");
             if (service == "")
-                lbl(T("Votre navigateur ouvrira le message, déjà rédigé : glissez-y le fichier affiché, puis envoyez-le.",
-                      "Your browser opens the message, already written: drop the file shown into it, then send it."), 330, 22, Theme.Ui(9f), Theme.Muted);
+            {
+                notes.Add(lbl(holds + T(" Il sera public, sur GitHub : n'écrivez rien de personnel ci-dessus.", " It will be public, on GitHub: write nothing personal above."), 266, 56, Theme.Ui(9f), Theme.Muted));
+                notes.Add(lbl(T("Votre navigateur ouvrira le message, déjà rédigé : glissez-y le fichier affiché, puis envoyez-le.",
+                      "Your browser opens the message, already written: drop the file shown into it, then send it."), 330, 22, Theme.Ui(9f), Theme.Muted));
+            }
+            else
+            {
+                notes.Add(lbl(holds + T(" N'écrivez rien de personnel ci-dessus.", " Write nothing personal above."), 266, 52, Theme.Ui(9f), Theme.Muted));
+                agree.Text = T("J'accepte que ce rapport soit public : sur GitHub, tout le monde pourra lire mon message et les noms des joueurs, et télécharger les journaux de tous les joueurs pendant 60 jours.",
+                    "I agree that this report is public: on GitHub, anyone will be able to read my message and the players' names, and to download every player's logs for 60 days.");
+                agree.SetBounds(S(22), S(323), S(588), S(54));
+                agree.Font = Theme.Ui(9.5f);
+                agree.CheckedChanged += (s, e) => Buttons();
+                card.Controls.Add(agree);
+                notes.Add(agree);
+            }
 
             send.Text = service != "" ? T("Envoyer le rapport", "Send the report") : T("Préparer le rapport", "Prepare the report");
             look.Text = T("Voir le contenu", "See what is in it");
             close.Text = T("Annuler", "Cancel");
-            foreach (var b in new[] { send, look, close }) { b.Top = S(370); b.Height = S(34); b.Fit(); card.Controls.Add(b); }
+            foreach (var b in new[] { send, look, close }) { b.Top = S(388); b.Height = S(34); b.Fit(); card.Controls.Add(b); }
             send.Left = S(22);
             look.Left = send.Right + S(8);
             close.Left = card.Width - S(22) - close.Width;
             send.Click += (s, e) => Send();
-            look.Click += (s, e) => { try { Reporter.ShowFile(MakeZip()); } catch (Exception x) { Fail(x.Message); } };
-            close.Click += (s, e) => Close();
+            look.Click += (s, e) => { try { ShowFile(MakeZip()); } catch (Exception x) { Fail(x.Message); } };
+            close.Click += (s, e) => { if (busy) StopSending(); else Close(); };
             CancelButton = close;
+            close.DialogResult = DialogResult.None;   // (CancelButton sets it: "Cancel" would close the window over the answer)
 
             if (gathered || !live) ready = true;
             else if (Core.GameRunning() && Reporter.Ask(data))
@@ -91,17 +115,26 @@ namespace MPZoo
                 status.Text = T("Je demande les journaux des autres joueurs…", "Asking for the other players' logs…");
             }
             else { Reporter.Forget(data); ready = true; }
-            send.Enabled = look.Enabled = ready;
+            Buttons();
             if (ready) ShowReady();
             timer.Tick += (s, e) => Poll();
             if (live) timer.Start();
             FormClosing += (s, e) =>
             {
-                if (busy) { e.Cancel = true; return; }
+                // a sending is stopped first, and what became of it said; Windows shutting down does not wait for that
+                if (busy && (e.CloseReason == CloseReason.UserClosing || e.CloseReason == CloseReason.None)) { e.Cancel = true; StopSending(); return; }
+                sending?.Stop();
                 timer.Stop();
                 if (asked && !taken) Reporter.AskForget(data);
                 if (live && ready) Reporter.Forget(data);
             };
+        }
+
+        void Buttons()
+        {
+            look.Enabled = ready && !busy && !done && finish == null;
+            send.Enabled = ready && !busy && !done && (service == "" || agree.Checked);
+            agree.Enabled = !busy;
         }
 
         void Poll()
@@ -113,7 +146,7 @@ namespace MPZoo
             else if (!taken && sec > 8) { Reporter.AskForget(data); ready = true; }   // the game runs without the mod, or it is stuck: this player's log only
             else if (sec > 150 || !Core.GameRunning()) ready = true;
             else if (taken) status.Text = T("Je rassemble les journaux de tous les joueurs… ", "Gathering every player's log… ") + (int)sec + " s";
-            if (ready) { send.Enabled = look.Enabled = true; ShowReady(); }
+            if (ready) { Buttons(); ShowReady(); }
         }
 
         void ShowReady()
@@ -155,60 +188,131 @@ namespace MPZoo
 
         void Send()
         {
-            if (busy || done) return;
+            if (busy || done || !send.Enabled) return;
+            if (finish != null) { finish(); return; }
             string zip, title, body;
-            try { zip = MakeZip(); body = Reporter.Body(gameDir, data, what.Text); title = Reporter.Title(Reporter.Clean(what.Text, new string[0])); }
+            try { zip = MakeZip(); body = Reporter.Body(gameDir, data, what.Text); title = Reporter.Title(data, what.Text); }
             catch (Exception e) { Fail(e.Message); return; }
             if (service == "") { ByHand(zip, title, body, null); return; }
             busy = true;
-            send.Enabled = look.Enabled = close.Enabled = false;
+            Buttons();
+            var run = sending = new Reporter.Sending();
+            uncertain = why => Maybe(why, () => ByHand(zip, title, body, null));
             status.ForeColor = Theme.Text;
             status.Text = T("Envoi du rapport…", "Sending the report…");
             new Thread(() =>
             {
                 Reporter.Answer a = null;
                 string error = null;
-                try { a = Reporter.Upload(service, zip, title, body); } catch (Exception e) { error = e.Message; }
-                try { BeginInvoke((Action)(() => Answered(a, error, zip, title, body))); } catch { }
+                bool maybe = false;
+                try { a = Reporter.Send(service, zip, title, body, run); } catch (Exception e) { error = e.Message; maybe = e is Reporter.Refused r && r.Maybe; }
+                try { BeginInvoke((Action)(() => { if (sending == run) Answered(a, error, maybe, zip, title, body); })); } catch { }
             }) { IsBackground = true, Name = "Report" }.Start();
         }
 
-        void Answered(Reporter.Answer a, string error, string zip, string title, string body)
+        Action<string> uncertain;
+
+        /// <summary>"Cancel" while the report leaves: what is already on its way may arrive.</summary>
+        void StopSending()
+        {
+            var run = sending;
+            sending = null;   // its answer is not waited for any more
+            busy = false;
+            if (run.Stop()) { uncertain(T("l'envoi a été interrompu", "the sending was stopped")); return; }
+            status.ForeColor = Theme.Text;
+            status.Text = T("Envoi annulé : rien n'est parti.", "Sending cancelled: nothing was sent.");
+            Buttons();
+        }
+
+        /// <summary>The report may be there: a second one is the player's choice, after a look at the issues.</summary>
+        void Maybe(string why, Action byHand)
+        {
+            finish = byHand;
+            Say(T("Le rapport est peut-être arrivé : ", "The report may have arrived: ") + why
+                + T(". Regardez d'abord dans la page ouverte dans votre navigateur. S'il n'y est pas, finissez à la main.", ". Look first at the page open in your browser. If it is not there, finish by hand."), Theme.Warning);
+            send.Text = T("Finir à la main", "Finish by hand");
+            close.Text = T("Fermer", "Close");
+            Buttons();
+            OpenPage(Links.Issues);
+        }
+
+        void Answered(Reporter.Answer a, string error, bool maybe, string zip, string title, string body)
         {
             busy = false;
-            close.Enabled = true;
+            sending = null;
             if (a != null && a.Issue != "")
             {
                 Sent(T("Rapport envoyé, merci ! La page qui s'ouvre permet de le suivre.", "Report sent, thank you! The page that opens lets you follow it."));
-                Links.Open(a.Issue);
+                OpenPage(a.Issue);
             }
-            else if (a != null && a.File != "")
+            else if (a != null)
             {
-                Sent(T("Fichier envoyé. Il reste à envoyer le message qui s'ouvre dans votre navigateur.", "File sent. Now send the message that opens in your browser."));
-                Links.Open(Reporter.IssueUrl(title, body, "\n### Logs\n" + a.File + "\n"));
+                Action link = () =>
+                {
+                    Sent(T("Les journaux sont sur le service", "The logs are on the service") + (a.NoIssue ? T(", mais il n'a pas pu ouvrir l'issue (", ", but it could not open the issue (") + a.Note + ")" : "")
+                        + T(". Il reste à envoyer le message ouvert dans votre navigateur : le lien des journaux y est déjà.", ". Now send the message open in your browser: the link to the logs is already in it."), Theme.Warning);
+                    OpenPage(Reporter.IssueUrl(title, body, "\n### Logs\n" + a.File + "\n"));
+                };
+                if (a.NoIssue) link(); else Maybe(T("le service ne sait pas si l'issue est ouverte", "the service does not know whether the issue is open"), link);
             }
-            else ByHand(zip, title, body, error ?? "?");
+            else if (maybe) uncertain(error);
+            else ByHand(zip, title, body, error);
         }
 
         void ByHand(string zip, string title, string body, string error)
         {
-            Links.Open(Reporter.IssueUrl(title, body, "\n### Logs\n_(drop the file " + Path.GetFileName(zip) + " here)_\n"));
-            Reporter.ShowFile(zip);
-            Sent((error == null ? "" : T("Le service de rapports n'a pas répondu (", "The report service did not answer (") + error + "). ")
+            OpenPage(Reporter.IssueUrl(title, body, "\n### Logs\n_(drop the file " + Path.GetFileName(zip) + " here)_\n"));
+            ShowFile(zip);
+            Sent((error == null ? "" : T("Le rapport n'est pas parti : ", "The report was not sent: ") + error + T(". Pour finir à la main :\n", ". To finish by hand:\n"))
                 + T("Glissez le fichier affiché (", "Drop the file shown (") + Path.GetFileName(zip)
-                + T(") dans le message ouvert dans votre navigateur, puis envoyez-le. Merci !", ") into the message open in your browser, then send it. Thank you!"));
+                + T(") dans le message ouvert dans votre navigateur, puis envoyez-le. Merci !", ") into the message open in your browser, then send it. Thank you!"), error == null ? Theme.Success : Theme.Warning);
         }
 
-        void Sent(string text)
+        /// <summary>The answer, in the room of what was said before the sending.</summary>
+        void Say(string text, Color color)
+        {
+            foreach (var c in notes) c.Visible = false;
+            status.Height = S(140);
+            status.ForeColor = color;
+            status.Text = text;
+        }
+
+        void Sent(string text) => Sent(text, Theme.Success);
+        void Sent(string text, Color color)
         {
             done = true;
-            status.ForeColor = Theme.Success;
-            status.Text = text;
-            send.Enabled = look.Enabled = false;
+            Say(text, color);
+            Buttons();
             close.Text = T("Fermer", "Close");
         }
 
         /// <summary>For the pictures of the layout (--shot).</summary>
         internal void Sample(string text, string state) { what.Text = text; status.Text = state; }
+    }
+
+    /// <summary>A tick box in the theme's colours, its text on several lines.</summary>
+    sealed class TickBox : CheckBox
+    {
+        public TickBox()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AutoSize = false;
+            UseMnemonic = false;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.BackOf(this));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float a = Theme.S(18);
+            using (var path = Theme.Round(new RectangleF(0.5f, 1.5f, a, a), Theme.S(4)))
+            using (var fill = new SolidBrush(!Checked ? Theme.Raised : Enabled ? Theme.Accent : Theme.Faint))
+            using (var pen = new Pen(Checked || (Focused && ShowFocusCues) ? Theme.Accent : Theme.Muted)) { g.FillPath(fill, path); g.DrawPath(pen, path); }
+            if (Checked) using (var pen = new Pen(Theme.OnAccent, Theme.S(2))) g.DrawLines(pen, new[] { new PointF(a * 0.26f, a * 0.60f), new PointF(a * 0.45f, a * 0.78f), new PointF(a * 0.80f, a * 0.36f) });
+            int x = Theme.S(28);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Width - x, Height), Enabled ? Theme.Text : Theme.Faint, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
     }
 }
