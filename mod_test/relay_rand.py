@@ -18,11 +18,17 @@ table.sort(r) return table.concat(r, ';') end)()"""
 import re as _re
 _t = open(os.path.join(HERE, 'rides2_test.py'), encoding='utf8').read().replace('\r\n', '\n'); _n = {}; exec(_t[_t.index('W = "local W'):_t.index('def same(')], _n); RIDES = _n['STATE']; FIRST_ = _t[_t.index('FIRST = '):].split('\n')[0]; exec(FIRST_, _n); RW = _n['W'] + _n['FIRST']
 _t = open(os.path.join(HERE, 'rides3_test.py'), encoding='utf8').read().replace('\r\n', '\n'); _n = {}; exec(_t[_t.index('PRINT = '):].split('\n')[0], _n); TRACKS = _n['PRINT']
+def sure(fn):   # (a game that is busy answers late: asked again)
+    for _ in range(5):
+        v = fn()
+        if isinstance(v, list): break
+        time.sleep(2)
+    return v
 def state():
     s = {'parts': str(val(1, ALL_PARTS, 10)).split(';'), 'fences': [x for x in str(val(1, ' '.join(FENCES.split('\n')), 12)).split(';') if x], 'grid': {}, 'line': {}}
     s['rides'] = [str(val(1, RIDES, 8)), str(val(1, TRACKS, 8))]
-    for x in (100, 140, 180, 220): s['grid'][str(x)] = grid(1, (x - 18, -430, x + 18, -290), 3.0)
-    for x in (90, 96, 100, 104, 120, 136, 140, 144, 160, 176, 180, 184, 200, 216, 220, 224, 230): s['line'][str(x)] = line(1, x, -435, x, -285)
+    for x in (100, 140, 180, 220): s['grid'][str(x)] = sure(lambda: grid(1, (x - 18, -430, x + 18, -290), 3.0))
+    for x in (90, 96, 100, 104, 120, 136, 140, 144, 160, 176, 180, 184, 200, 216, 220, 224, 230): s['line'][str(x)] = sure(lambda: line(1, x, -435, x, -285))
     return s
 def unlike(pa, pb):   # what is in one and not in the other (15 cm)
     pa, pb = list(pa), list(pb)
