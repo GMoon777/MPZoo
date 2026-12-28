@@ -30,7 +30,10 @@ class Fake:
                 (n,) = struct.unpack('<I', self.buf[:4])
                 if len(self.buf) < 4 + n: break
                 f, self.buf = self.buf[4:4 + n], self.buf[4 + n:]
-                if f[:1] == bytes([MARK]): self.files += len(f) - 1; continue
+                if f[:1] == bytes([MARK]):
+                    self.files += len(f) - 1
+                    if getattr(self, 'keep', None) is not None: self.keep.write(f[1:])
+                    continue
                 self.on(f.decode('utf-8', 'replace'))
     def on(self, f):
         a = f.split('|'); c = a[0]

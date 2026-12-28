@@ -1283,3 +1283,5 @@ __declspec(dllexport) int mpz_report(void* L) {
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
+
+#include "mpzgene.c"

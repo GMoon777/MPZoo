@@ -32,7 +32,7 @@ local function keyOf(e)
   local x = tKeyOf[e]
   if x and now() - x.t < 20 then return x.s end
   local ok, s = pcall(function()
-    if A:HasAnimalBrain(e) then local g = A:EntityIDToAnimalGUID(e) return g and "a" .. tostring(g) end
+    if A:HasAnimalBrain(e) then local g = MPZ.GuidOf(e) return g and "a" .. tostring(g) end
     if X and X:EntityIsExhibitAnimal(e) then local u = X:ExhibitAnimalEntityIDToUID(e) return u and "u" .. tostring(u) end
     local k = MPZ.SetSync and MPZ.SetSync.PeekKey(e)
     return k and "p" .. k
@@ -49,7 +49,7 @@ local function atKey(s)
     if s:sub(1, 1) == "p" then return MPZ.SetSync and MPZ.SetSync.PeekFind(s:sub(2)) end
     if now() - tAnimalsAt > 5 then   -- (looked for among the animals there are: the game stops on an unknown GUID)
       tAnimals, tAnimalsAt = {}, now()
-      for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do tAnimals["a" .. tostring(A:EntityIDToAnimalGUID(id))] = id end
+      for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do tAnimals["a" .. tostring(MPZ.GuidOf(id))] = id end
       for _, h in pairs(X and W.facilities:GetAllExhibitEntityIDs() or {}) do
         for _, x in pairs(X:GetAnimalsInExhibit(h) or {}) do if type(x) == "table" and x.nEntityID then tAnimals["u" .. tostring(X:ExhibitAnimalEntityIDToUID(x.nEntityID))] = x.nEntityID end end
       end

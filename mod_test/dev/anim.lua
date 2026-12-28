@@ -16,14 +16,14 @@ local function scan()
     local bAqua = H:IsAquarium(h)
     for _, id in ipairs(H:GetAnimalsInHabitat(h) or {}) do
       -- an animal in a transport box still counts in its habitat: it is neither followed nor steered
-      if not A:IsAnimalBoxed(id) then t[tostring(A:EntityIDToAnimalGUID(id))] = { id = id, vis = A:GetAnimalVisual(id), bAqua = bAqua, sSpecies = A:GetSpecies(id) } end
+      if not A:IsAnimalBoxed(id) then t[tostring(MPZ.GuidOf(id))] = { id = id, vis = A:GetAnimalVisual(id), bAqua = bAqua, sSpecies = A:GetSpecies(id) } end
     end
   end
   -- an animal that got out belongs to no habitat any more
   for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do
-    if A:IsAlive(id) and A:IsEscaped(id) then tOut[#tOut + 1] = tostring(A:EntityIDToAnimalGUID(id)) .. (A:IsAnimalBoxed(id) and "=b" or "=o") end
+    if A:IsAlive(id) and A:IsEscaped(id) then tOut[#tOut + 1] = tostring(MPZ.GuidOf(id)) .. (A:IsAnimalBoxed(id) and "=b" or "=o") end
     if A:IsAlive(id) and A:IsEscaped(id) and not A:IsAnimalBoxed(id) then
-      local g = tostring(A:EntityIDToAnimalGUID(id))
+      local g = tostring(MPZ.GuidOf(id))
       if not t[g] then t[g] = { id = id, vis = A:GetAnimalVisual(id), bAqua = false, bOut = true, sSpecies = A:GetSpecies(id) } end
     end
   end

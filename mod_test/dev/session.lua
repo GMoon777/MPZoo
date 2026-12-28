@@ -16,6 +16,8 @@ if MPZ.Coop and not bLink then pcall(MPZ.Coop.N.close) end
 local sRole = MPZ.sCoopPeer and ("guest of " .. MPZ.sCoopPeer) or "host"
 MPZ.log("SESSION start role=" .. sRole .. " version=" .. tostring(dofile(base .. "version.lua")) .. " park=" .. tostring(W.park:GetParkName()))
 local r1 = dofile(base .. "coop.lua")
+local okTw, rTw = pcall(dofile, base .. "twin.lua")   -- (first: the modules below name the animals with it)
+MPZ.log("SESSION twin module -> " .. tostring(okTw) .. " " .. tostring(rTw))
 local r2 = dofile(base .. "anim.lua")
 MPZ.Anim.bRun = true
 local okS, r3 = pcall(dofile, base .. "speed.lua")
@@ -85,7 +87,7 @@ MPZ.log("SESSION careersync module -> " .. tostring(okC) .. " " .. tostring(rC))
 MPZ.SessionStop = function()
   MPZ.nSess = (MPZ.nSess or 0) + 1
   local function stop(sName, t, sFn) if t and t[sFn] then local ok, err = pcall(t[sFn]) if not ok then MPZ.log("SESSION stop " .. sName .. " error " .. tostring(err)) end end end
-  stop("careersync", MPZ.Career, "Uninstall") stop("driftsync", MPZ.Drift, "Uninstall") stop("healthsync", MPZ.HealthSync, "Uninstall") stop("skysync", MPZ.SkySync, "Uninstall") stop("plumbsync", MPZ.PlumbSync, "Uninstall") stop("guestsync", MPZ.GuestSync, "Uninstall") stop("fencesync", MPZ.FenceSync, "Uninstall") stop("gamesync", MPZ.GameSync, "Uninstall") stop("toursync", MPZ.TourSync, "Uninstall") stop("zonesync", MPZ.ZoneSync, "Uninstall") stop("setsync", MPZ.SetSync, "Uninstall") stop("animalsync", MPZ.AnimalSync, "Uninstall") stop("ratingsync", MPZ.RatingSync, "Uninstall")
+  stop("careersync", MPZ.Career, "Uninstall") stop("driftsync", MPZ.Drift, "Uninstall") stop("twin", MPZ.Twin, "Uninstall") stop("healthsync", MPZ.HealthSync, "Uninstall") stop("skysync", MPZ.SkySync, "Uninstall") stop("plumbsync", MPZ.PlumbSync, "Uninstall") stop("guestsync", MPZ.GuestSync, "Uninstall") stop("fencesync", MPZ.FenceSync, "Uninstall") stop("gamesync", MPZ.GameSync, "Uninstall") stop("toursync", MPZ.TourSync, "Uninstall") stop("zonesync", MPZ.ZoneSync, "Uninstall") stop("setsync", MPZ.SetSync, "Uninstall") stop("animalsync", MPZ.AnimalSync, "Uninstall") stop("ratingsync", MPZ.RatingSync, "Uninstall")
   stop("staffsync", MPZ.StaffSync, "Uninstall") stop("simsync", MPZ.SimSync, "Stop")
   if MPZ.Anim then MPZ.Anim.bSend = false MPZ.Anim.nGen = (MPZ.Anim.nGen or 0) + 1 end
   if MPZ.Speed then MPZ.Speed.nGen = (MPZ.Speed.nGen or 0) + 1 MPZ.Speed.hud = nil end

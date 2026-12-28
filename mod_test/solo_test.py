@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap']; DO = [x for x in sys.argv[1:] if x in ALL] or ALL
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -19,6 +19,8 @@ class Guest(Fake):
                 if x.startswith(prefix): return x
         return None
 g = Guest('Script'); key = [0]
+os.makedirs(os.path.join(HERE, 'logs'), exist_ok=True)
+g.keep = open(os.path.join(HERE, 'logs', 'solo_zoo.bin'), 'wb') if 'record' in sys.argv else None   # (record: the zoo and what a host says at the start, for guest_test.py)
 def tell(s): key[0] += 1; n = len(g.got); g.send('%s\x1fabc:%d' % (s, key[0])); return n, 'abc:%d' % key[0]
 def told(s): return s.split('\x1f')[0]
 def name(s): return s.split('\x1f')[1] if '\x1f' in s else None
@@ -29,6 +31,9 @@ MPZ.Solo.new = function(a, b) local r, n = {}, 0 for id, x in pairs(b) do if not
 MPZ.Solo.far = function(a, b) local n, w = 0, 0 for _, x in pairs(a) do local best = 99 for _, y in pairs(b) do if x[1] == y[1] then local d = math.max(math.abs(x[2] - y[2]), math.abs(x[3] - y[3]), math.abs(x[4] - y[4])) if d < best then best = d end end end
   if best > 0.1 then n = n + 1 end if best > w then w = best end end return n .. ' ' .. string.format('%.2f', w) end return 1"""
 SYNCS = "MPZ.Link.nSyncs"
+def fps(sec=3):
+    a = val(1, "MPZ.nTicks..' '..api.time.GetTotalTimeUnscaled()", 2).split(); g.pump(sec); b = val(1, "MPZ.nTicks..' '..api.time.GetTotalTimeUnscaled()", 2).split()
+    return (int(b[0]) - int(a[0])) / max(0.1, float(b[1]) - float(a[1]))
 def settle(sec=4): g.pump(sec)
 def undo(): lua(1, "api.undo.Undo() return 1", 3); settle(5)
 def errors(): return val(1, "MPZ.Coop.tStats.nError .. '/' .. tostring(MPZ.Link.bHostSyncing)")
@@ -37,6 +42,7 @@ lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(
 page(1, ('start',)); t = time.time(); dt, r = wait(1, "MPZ.Link.State()", 'state=idle session=true', 240, g)
 check('la partie demarre, le joueur ecrit a recu le zoo', dt is not None and g.files > 1000000, r)
 if dt is None: sys.exit('no session')
+if g.keep: g.keep.close(); open(os.path.join(HERE, 'logs', 'solo_start.txt'), 'w', encoding='utf8').write('\n'.join(g.got))
 settle(8); lua(1, SNAP, 3); n0 = val(1, SYNCS); e0 = errors()
 if 'start' in DO:
     log = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read()
@@ -127,6 +133,31 @@ if 'overlap' in DO:
             k, kb = tell(first); r1 = g.wait('OK|PATH', 20, k); settle(4); k, kc = tell(told(m)); r2 = g.wait('OK|PATH', 20, k); settle(6); g2 = grid(1, BOX)
             n = differ(g1, g2); check('... et l\'autre joueur, qui recoit l\'un puis l\'autre, a le meme sol et le meme chemin', r1 and r2 and n == 0, (n, r1, r2, [i for i, (x, y) in enumerate(zip(g1, g2)) if x != y][:12]))
             g.send('UNDO|%s~1,%s~1' % (kc, kb)); settle(6)
+if 'twin' in DO:
+    # an animal of this zoo described as a guest asks for it, then made from that text as a guest does (here beside the first one), with its genes and its age
+    print('  ', val(1, 'MPZ.Twin.State()'))
+    a = val(1, "(function() local r = {} for _, h in ipairs(api.world.GetWorldAPIs().habitat:GetHabitats() or {}) do for _, e in ipairs(api.world.GetWorldAPIs().habitat:GetAnimalsInHabitat(h) or {}) do r[#r + 1] = MPZ.GuidOf(e) end end return table.concat(r, ',') end)()").split(',')
+    k = len(g.got); g.send('TWINQ|' + ','.join(a[:5])); r = g.wait('TWINA|', 15, k) or ''; D1 = [x for x in told(r).split('|')[1].split(';') if x] if r else []
+    print('  ', r[:700]); check('les animaux du zoo sont decrits', len(D1) >= 1, (len(a), len(D1)))
+    q = [x.split('~')[0] for x in D1]; k = len(g.got); f1 = fps(); g.send('GENEQ|' + ','.join(q)); r = g.wait('GENEA|', 40, k); f2 = fps(); G = {x.split('~')[0]: x.split('~') for x in told(r).split('|')[1].split(';')} if r else {}
+    print('  ', 'images/s avant %.0f, pendant la recherche %.0f' % (f1, f2), val(1, 'MPZ.Twin.State()')); check('... et leurs genes trouves', len(G) >= 1, (r or '')[:300])
+    if D1 and G:
+        s0 = next(x for x in D1 if x.split('~')[0] in G); g0 = s0.split('~')[0]; f0 = 'aaaaaaaa-0000-0000-0000-000000000001'
+        lua(1, "MPZ.sTw=nil MPZ.Coop.AtTools(function() local e, s = MPZ.Twin.Make([[%s]]) MPZ.eTw = e MPZ.sTw = tostring(e) .. ' ' .. tostring(s) end) return 1" % s0.replace(g0, f0), 3)
+        t = time.time(); r = ''
+        while time.time() - t < 30 and r in ('', 'nil'): g.pump(1); r = val(1, 'tostring(MPZ.sTw)')
+        ok = r.split(' ')[0].isdigit(); check('un jumeau est fabrique dans le jeu', ok, r)
+        if ok:
+            see = "(function() local A = api.world.GetWorldAPIs().animals local e = %s return table.concat({ tostring(MPZ.Twin.Shown(e)), string.format('%%.2f', (tonumber(tostring(A:GetAge(e))) or 0)), tostring(A:GetName(e)), tostring(A:GetSpecies(e)), tostring(A:GetGender(e)), string.format('%%.4f %%.4f', A:GetAppearanceColourValue(e), A:GetAppearancePatternValue(e)), MPZ.GuidOf(e) }, ';') end)()"
+            orig = "(function() for _, e in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do if MPZ.GuidOf(e) == '%s' then return e end end end)()" % g0
+            eo = val(1, 'tostring(%s)' % orig); before = val(1, see % 'MPZ.eTw'); print('   original', val(1, see % eo)); print('   jumeau  ', before)
+            lua(1, "MPZ.Twin.Job({ g = '%s', sKind = 'write', sGenes = '%s', nAge = %s, t0 = api.time.GetTotalTimeUnscaled(), sTail = '%s' }) return 1" % (f0, G[g0][1], G[g0][2], G[g0][3]), 3)
+            t = time.time()
+            while time.time() - t < 45 and val(1, "tostring(MPZ.Twin.tDone['%s'])" % f0) != 'true': g.pump(1)
+            x, y = val(1, see % eo).split(';'), val(1, see % 'MPZ.eTw').split(';'); print('   ensuite ', ';'.join(y), val(1, 'MPZ.Twin.State()'))
+            check('... genes, nom, espece, sexe et couleurs de l\'original', x[0] == y[0] and x[2:6] == y[2:6], (x, y)); check('... et son age', abs(float(x[1]) - float(y[1])) < 0.1, (x[1], y[1])); check('... il porte le nom de l\'autre jeu', y[6] == f0, y[6])
+            settle(15); check('... il vit : quinze secondes plus tard rien n\'a change', val(1, see % 'MPZ.eTw').split(';')[0] == x[0] and alive(1))
+            lua(1, "local A = api.world.GetWorldAPIs().animals ;(MPZ.AnimalSync.tPrev['animals:RemoveAnimal'] or A.RemoveAnimal)(A, MPZ.eTw) return 1", 3); settle(2)
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)

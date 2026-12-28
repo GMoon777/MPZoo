@@ -27,6 +27,7 @@ MPZ.N.js_init, MPZ.N.js_set, MPZ.N.js_stat = lib("mpz_js_init"), lib("mpz_js_set
 MPZ.N.js_push, MPZ.N.js_take, MPZ.N.big_word, MPZ.N.steam = lib("mpz_js_push"), lib("mpz_js_take"), lib("mpz_big_word"), lib("mpz_steam")
 MPZ.N.steamnet = lib("mpz_steamnet")
 MPZ.N.report = lib("mpz_report")
+for _, f in global.ipairs({ "find", "state", "text", "word", "put" }) do MPZ.N["gene_" .. f] = lib("mpz_gene_" .. f) end
 MPZ.log("boot.lua start, thread " .. tostring(tid()) .. ", _VERSION=" .. tostring(global._VERSION) .. ", base=" .. MPZ.sBase .. ", game=" .. MPZ.sGame)
 local fnVer = global.loadfile(MPZ.sBase .. "version.lua")
 MPZ.sVersion = fnVer and fnVer() or "?"

@@ -69,7 +69,8 @@ for sApi, t in pairs(tCalls) do
   for sFn, sKind in pairs(t) do
     wrap(sApi, sFn, function(n, x, ...)
       local g = x
-      if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
+      if sKind == "e" or sKind == "et" then g = MPZ.GuidOf(x) end
+      if sKind == "m" and sApi == "animals" and x ~= nil then g = MPZ.GuidShared(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
       if sKind == "c" then g = "-" end
       if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
@@ -137,7 +138,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     x = nil
     -- the GUID travels as text; find the animal whose GUID reads the same
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
-      if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then x = id break end
+      if tostring(MPZ.GuidOf(id)) == sGuid then x = id break end
     end
     if not x and sKind == "et" then
       x = M.FromExhibit(sGuid) bMixed = x ~= nil
@@ -166,7 +167,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     if sApi == "animals" then   -- the GUID travels as text: the game's own value is found in its list of dead animals
       x = nil
       local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A, M.sMemSort, true, {})
-      if okL and type(tL) == "table" then for _, g in pairs(tL) do if tostring(g) == sGuid then x = g break end end end
+      if okL and type(tL) == "table" then for _, g in pairs(tL) do if MPZ.GuidShared(g) == sGuid then x = g break end end end
       if x == nil then return "REFUSED|ANIMAL|" .. sFn .. "|unknown dead animal " .. tostring(sGuid) end
     else
       local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
@@ -208,7 +209,7 @@ end
 -- for the tests: the GUIDs of the animals in the habitats, sorted
 M.List = function()
   local r = {}
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(A:EntityIDToAnimalGUID(id)) end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(MPZ.GuidOf(id)) end
   table.sort(r)
   return #r .. ":" .. table.concat(r, ",")
 end
