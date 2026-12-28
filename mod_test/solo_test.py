@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -213,8 +213,21 @@ if 'mend' in DO:
             elif len(part) == 1: odd.append((part[0][0].split('\x1d')[2], a))
     check('... refaits ici d\'apres ces mots : meme objet, meme sens, meme taille, memes couleurs', made > 5 and same >= made * 0.95, odd[:3]); print('   %d refaits, %d pareils' % (made, same), [str(x)[:200] for x in odd[:4]])
     print('  ', val(1, 'MPZ.Mend.State()'))
+if 'own' in DO:
+    # Ctrl+Z of the host when the other player built something since: its own comes off, the other's stays (ownundo.lua)
+    ALOE = 'Plant_Candelabra_Aloe_Medium_01'; HAS = "tostring((api.world.GetWorldAPIs().placement:GetPartResourceName(%s)))"; POS = "(function() local W = api.world.GetWorldAPIs() local p = W.transform:CalculateWorldPosition(W.scenery_puppets:PlacementIDToEntityID(%s)) return string.format('%%.1f %%.1f', p:GetX(), p:GetZ()) end)()"
+    def ctrl(w): k = len(g.got); lua(1, 'api.undo.%s() return 1' % w, 3); settle(4); return [told(x) for x in g.got[k:] if x.startswith(('UNDO|', 'REDO|', 'DELETE|', 'PARTS|', 'RESYNC'))]
+    def theirs(n): k, _ = tell('PARTS|' + '\x1d'.join(['PLACE', str(970000 + n), ALOE, str(24 + 2 * n), '2.25', '-410', '0', '0', '1', '0', '1', '0', '1'])); r = g.wait('OK|PARTS', 15, k) or g.wait('REFUSED|PARTS', 1, k); settle(1); return told(r).split(':')[-1] if r and ':' in r else '0'
+    act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-410" % ALOE); settle(2); a = val(1, 'MPZ.nLanPart'); b = theirs(0)
+    r = ctrl('Undo'); check('un autre joueur a pose un objet depuis : Ctrl+Z retire le mien', val(1, HAS % a) == 'nil' and val(1, HAS % b) == ALOE and any(x.startswith('DELETE|') for x in r), (a, b, r, val(1, HAS % a), val(1, HAS % b)))
+    r = ctrl('Redo'); check('... Ctrl+Y le remet', val(1, HAS % a) == ALOE and val(1, HAS % b) == ALOE and any(x.startswith('UNDO|') for x in r), r); r = ctrl('Redo'); check('... Ctrl+Y encore : rien', val(1, HAS % a) == ALOE and not r, r)
+    p0 = val(1, POS % a); act(1, "sOp='MOVE',x=20,y=2.25,z=-416", 'MPZ.nLanPart=%s' % a); settle(2); p1 = val(1, POS % a); c = theirs(1); r = ctrl('Undo'); check('un deplacement est repris de meme', p1 != p0 and val(1, POS % a) == p0 and val(1, HAS % c) == ALOE, (p0, p1, val(1, POS % a), r))
+    act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a); settle(2); d = theirs(2); n = val(1, "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) == '%s' then n = n + 1 end end return n end)()" % ALOE); r = ctrl('Undo')
+    n2 = val(1, "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) == '%s' then n = n + 1 end end return n end)()" % ALOE); new = [x.split('\x1d')[1] for x in r if x.startswith('PARTS|PLACE')]; check('... une demolition aussi : l\'objet est refait a sa place', int(n2) == int(n) + 1 and new and val(1, POS % new[0]) == p0 and val(1, HAS % d) == ALOE, (n, n2, r))
+    r = ctrl('Undo'); r2 = ctrl('Undo'); print('  ', val(1, 'MPZ.OwnUndo.State()'), r, r2); check('le zoo n\'est pas renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (val(1, SYNCS), errors()))
 if 'old' in DO:
     # the host takes back something it built before this guest loaded the zoo: the guest has nothing to undo, its parts are compared
+    if g.keep: g.keep.close(); g.keep = None   # (the zoo sent again below is not the one to keep)
     k = len(g.got); act(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',x=20,y=2.25,z=-404"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); k = len(g.got)
     lua(1, "MPZ.Link.Resync() return 1", 3); r = g.wait('FILE|END', 60, k); settle(8); n0 = val(1, SYNCS); check('le zoo est envoye de nouveau', m and r, (m, r)); wait(1, "MPZ.Link.State()", 'state=idle session=true', 60, g)
     k = len(g.got); lua(1, "api.undo.Undo() return 1", 3); u = g.wait('UNDO|', 15, k); u and g.send('REFUSED|UNDO|' + told(u)[5:]); r = g.wait('MENDN', 10, k); settle(22)

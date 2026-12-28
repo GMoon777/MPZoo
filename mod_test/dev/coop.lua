@@ -37,11 +37,11 @@ local function onCall(rec, name, a1, r1, r2)
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
     rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1), nFrom = a1 }
-  elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" }
-  elseif name == "DestroyExistingPart" then rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
+  elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" } if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, false) end
+  elseif name == "DestroyExistingPart" then if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, true) end rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
   elseif name == "DestroyExistingParts" then
     local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
-    if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) end
+    if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) if MPZ.OwnUndo and #rec.tDel <= 200 then MPZ.OwnUndo.Before(id, true) end end
     else rec.tDel[#rec.tDel + 1] = "?" .. tostring(ids) end
   elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
     -- (its movement is followed from here, as for path chunks and rides)
@@ -50,7 +50,12 @@ local function onCall(rec, name, a1, r1, r2)
     local p = rec.tPending[a1]
     if p and r1 ~= nil then started(rec, p, r1) end
   -- a selection of several parts, the brush: lists of objects, in the same order
-  elseif name == "EditExistingParts" then for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
+  elseif name == "EditExistingParts" then
+    if MPZ.OwnUndo then
+      local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
+      if ok and type(ids) == "table" and #ids <= 200 then for _, id in pairs(ids) do MPZ.OwnUndo.Before(id, false) end end
+    end
+    for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
   elseif name == "CloneExistingParts" then
     for _, c in pairs(type(r1) == "table" and r1 or {}) do
       rec.tPending[c] = { sKind = "PLACE", bClone = true, tFrom = type(r2) == "table" and r2 or nil }   -- (r2: copy -> the part it is a copy of)
@@ -1863,6 +1868,7 @@ HD.tMended = {}   -- those of the change that is being made
 -- others under their name: those parts are compared once more
 HD.took = function(sWhat)
   local t = HD.US:Took(sWhat)
+  if t and MPZ.OwnUndo then MPZ.OwnUndo.Took(sWhat, t) end
   for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and t or {}) do
     for _, x in ipairs(HD.US.tMend[k] or {}) do
       local bHere = PL:GetPartResourceName(x.id) == x.s
@@ -2380,6 +2386,15 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and (HD.nMendable or 0) == nMend0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
+    if MPZ.OwnUndo and rec and not sWhy and not HD.tMended[1] then
+      local okO, errO = pcall(function()
+        local tNow, tDel = {}, {}
+        for _, p in ipairs(rec.tObjs) do local id = p.obj:GetPlacementPartID() tNow[#tNow + 1] = { sKind = p.sKind, id = id, s = p.sKind == "PLACE" and p.sName or PL:GetPartResourceName(id), tSets = p.tSets } end
+        for _, id in ipairs(rec.tDel) do tDel[#tDel + 1] = { id = id, s = rec.tDelName[id] } end
+        MPZ.OwnUndo.Record(sName, tNow, tDel)
+      end)
+      if not okO then L("own undo: " .. tostring(errO)) end
+    end
     if HD.tMended[1] then HD.US.tMend[sName] = HD.tMended HD.tMended = {} end
     if sWhy then uncovered(sWhy)
     elseif tStats.nSent == nSent0 and not fnAfterCommit then
@@ -2449,6 +2464,18 @@ HD.undoNow = function()
 end
 local function undoRedo(sWhat, prev)
   local function go(...)
+    -- Ctrl+Z takes back what this player did, Ctrl+Y does it again, whatever another player did since (ownundo.lua)
+    if MPZ.OwnUndo and #peers() > 0 then
+      HD.undoCheck()
+      local ok, r
+      if sWhat == "UNDO" then ok, r = pcall(MPZ.OwnUndo.Ask) else ok, r = pcall(MPZ.OwnUndo.Redo) end
+      if not ok then L("own undo: " .. tostring(r))
+      elseif r == "undo" then return HD.undoGo(...)
+      elseif r ~= "game" then return r end
+    end
+    return HD.stepGo(sWhat, prev, ...)
+  end
+  HD.stepGo = HD.stepGo or function(sWhat, prev, ...)
     if sWhat == "UNDO" and bTerOpen then bTerOpen = false out("CKPT") end
     -- another player is in the middle of a stroke: what of it is here is in no step yet, and the game would take it away for good
     -- whichever is asked. A redo waits for the end of the stroke; an undo takes that part away as a step.
@@ -2470,6 +2497,7 @@ local function undoRedo(sWhat, prev)
     end
     return wt
   end
+  if sWhat == "UNDO" then HD.undoGo = function(...) return HD.stepGo("UNDO", prev, ...) end end
   return function(...)
     if bRemote then return prev(...) end
     -- (bBusy: an action of another player is under way, even while it waits for an object before it takes the undo system)
@@ -2485,6 +2513,7 @@ local function undoRedo(sWhat, prev)
         x.bGone = true
         L("undo asked during a peer action: given up, too much is still waiting")
       end
+      if type(x.wt) == "table" and x.wt.fnDone then return x.wt.fnDone() end
       return x.wt == nil or tUndoPrev.IsOperationComplete(x.wt)
     end }
   end
@@ -2576,6 +2605,7 @@ MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, NextName = HD.ne
 MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, uncovered = HD.uncovered, hands = function() acquire() wait(function() return not api.undo.IsBusy() end) end,
   -- something built here is not told, or not answered, yet
   busy = function(k) return tQueue[k] ~= nil or HD.nLater > 0 or not tMapped[k] or next(tPend[k] or {}) ~= nil or #bpq(tBpMineOf, k) > 0 end }
+MPZ.Coop.Own = { US = function() return HD.US end, pid = pid, hands = MPZ.Coop.Mend.hands, keys = function(k) HD.tKeys = { k } end, out = function(s, k) HD.sKey = k out(s) HD.sKey = nil end }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -4727,7 +4757,7 @@ HD.atTools(function()
             if not tostring(a[1]):find("Q$") then tStats.nAct = (tStats.nAct or 0) + 1 end   -- (questions change nothing: driftsync.lua)
             coFrom, coA, coBat = k, a, nil
             HD.tKeys = { a.sKey }
-            if a.sKey then HD.US:Heard(a.sKey) if tForward[a[1]] then HD.kind(a.sKey, s) end end
+            if a.sKey then HD.US:Heard(a.sKey) if tForward[a[1]] then HD.kind(a.sKey, s) if MPZ.OwnUndo then MPZ.OwnUndo.Theirs(a.sKey, HD.movesOf(s)) end end end
             a.bBat = true
             MPZ.Coop.bBusy = true
             co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)

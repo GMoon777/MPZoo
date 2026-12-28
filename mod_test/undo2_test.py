@@ -37,6 +37,7 @@ def same(name, want=None):
     return check(name, ok, 'parts %s %s%s, ground %s' % (c[0], c[1], '' if want is None else ' (%s expected)' % want, g[0]))
 t0 = time.time(); s0 = syncs(); quiet(); n0 = int(val(1, COUNT)); r0 = both('MPZ.Coop.tStats.nRefused')
 same('before', n0)
+two(*[lambda pc=pc: lua(pc, 'MPZ.bNoOwnUndo = true return 1', 3) for pc in (1, 2)])   # (the last step of the game, whoever made it: what the names of the steps are for)
 for pc in (1, 2):
     o = 3 - pc
     crossed(lambda: plants(1, 0, 3), lambda: plants(2, 4, 5)); same('plants of both players that crossed', n0 + 8)
@@ -57,5 +58,14 @@ for pc in (1, 2):
         if val(1, COUNT) == str(n0) and diff(line(1, X + 3, Z - 20, X + 3, Z + 20), line(2, X + 3, Z - 20, X + 3, Z + 20))[0] == 0: break
         ask(1, 'Undo'); time.sleep(0.4); quiet()
     same('everything undone', n0)
+two(*[lambda pc=pc: lua(pc, 'MPZ.bNoOwnUndo = nil return 1', 3) for pc in (1, 2)])
+# Ctrl+Z takes back what this player did, whatever the other one built since (ownundo.lua)
+for pc in (1, 2):
+    o = 3 - pc
+    def one(who, k): ask(who, k); time.sleep(1); quiet()
+    plants(pc, 0, 3); time.sleep(1); quiet(); plants(o, 4, 5); time.sleep(1); quiet(); same('PC%d plants, then PC%d' % (pc, o), n0 + 8)
+    one(pc, 'Undo'); same('... Ctrl+Z by PC%d takes its own away' % pc, n0 + 5); one(pc, 'Redo'); same('... Ctrl+Y brings them back', n0 + 8); one(pc, 'Undo'); same('... and away', n0 + 5)
+    one(pc, 'Undo'); same('... nothing of its own is left: the other loses nothing', n0 + 5); one(o, 'Undo'); same('... PC%d takes back its own' % o, n0)
+crossed(lambda: plants(1, 0, 3), lambda: plants(2, 4, 5)); crossed(lambda: ask(1, 'Undo'), lambda: ask(2, 'Undo')); same('both plant, then both undo, at the same moment', n0)
 check('the zoo was never sent', syncs() == s0, '%s -> %s' % (s0, syncs())); r = both('MPZ.Coop.tStats.nRefused'); check('nothing refused', r == r0, '%s -> %s' % (r0, r))
 check('both games hold', alive(1) and alive(2)); sys.exit(0 if summary(t0) else 1)

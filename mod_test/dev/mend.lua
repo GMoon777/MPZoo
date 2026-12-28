@@ -362,7 +362,7 @@ M.Describe = function(id, bMove, tMemo)
   local p = { obj = { GetPlacementPartID = function() return id end } }
   if MPZ.PartSet then MPZ.PartSet.FromCopy(p, id) end
   local sHead = bMove and "MOVE|\3" .. id .. "\4" or "PLACE|" .. id .. "|" .. s
-  return ((sHead .. "|" .. table.concat(r, "|") .. C().text(p) .. C().group(nil, id, tMemo)):gsub("|", "\29"))
+  return ((sHead .. "|" .. table.concat(r, "|") .. C().text(p) .. C().group(nil, id, tMemo)):gsub("|", "\29")), nil, p
 end
 MPZ.Coop.H.MENDW = function(a)
   if not (MPZ.Link and MPZ.Link.sRole == "host") then return "REFUSED|MENDW|only a guest asks" end
