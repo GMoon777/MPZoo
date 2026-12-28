@@ -31,6 +31,7 @@ if FAR:
     atexit.register(slow()); orchestrate.Games({'mine': {'1': [], '2': []}}).session(addr='127.0.0.1:47811')
     print('   round trip of a message: %s' % val(2, 'tostring(MPZ.Link.sPeer)..":"..tostring(MPZ.Link.nPort)'), flush=True)
 HERD = "local W=api.world.GetWorldAPIs() local A,L=W.animals,{} for _,h in ipairs(W.habitat:GetHabitats() or {}) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) and not A:IsAnimalBoxed(e) and not A:IsEscaped(e) then L[#L+1]={e,h} end end end local K,S={},{} for _,q in ipairs(L) do local s=A:GetSpecies(q[1]) if not K[s] then K[s]={} S[#S+1]=s end table.insert(K[s],q) end table.sort(S) local i=%d local p=S[1] and K[S[i%%#S+1]] p=p and p[i%%#p+1] "
+for pc in (1, 2): lua(pc, 'MPZ.bSteps=true return 1', 2)   # (a path is told step by step in the log: a game that stops shows where)
 def live():
     """one event of a zoo that lives"""
     k, i, pc = rnd.random(), rnd.randint(0, 99), rnd.choice((1, 2)); many = int(val(1, ANIMALS)) if val(1, ANIMALS).isdigit() else 0
@@ -96,6 +97,8 @@ while time.time() - t0 < MIN * 60:
         if syncs() != s0: print('     the zoo was sent: %s -> %s' % (s0, syncs()), flush=True)
         if nBad >= (1 if STOP else 3): break
 check('both games hold', alive(1) and alive(2))
+for pc in (1, 2):   # (a change another game refused: undone in the game that made it, or the zoo sent)
+    if alive(pc): print('     PC%d: %s change(s) taken back alone' % (pc, val(pc, 'MPZ.Coop.TakenBack()')), flush=True)
 if alive(1) and alive(2): compare(n); check('the zoo was never sent again', syncs() == s0, '%s -> %s' % (s0, syncs()))
 if LIFE: h = (time.time() - t0) / 3600; print('   %d reload(s) in %.0f min: %.1f per hour' % (len(reloads()), h * 60, len(reloads()) / h)); print('\n'.join('     ' + x for x in reloads()))
 summary(t0); sys.exit(0 if all(r[1] for r in RES) else 1)

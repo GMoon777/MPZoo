@@ -4873,7 +4873,7 @@ HD.wasBack = function(k, sKey)
   for _, v in ipairs(HD.tBackOf[k] or {}) do if v.sKey == sKey then return true end end
   return false
 end
-MPZ.Coop.ForgetBack = function() HD.tBackOf = {} end   -- (tests)
+MPZ.Coop.ForgetBack = function() HD.tBackOf = {} end MPZ.Coop.TakenBack = function() return HD.nTakenBack or 0 end   -- (tests)
 -- n: how many steps went, what was built after it goes with it
 HD.sayBack = function(n)
   if not (MPZ.Lobby and MPZ.Lobby.Announce) then return end
