@@ -166,8 +166,17 @@ SUITES = {
 
 # A shared zoo is kept for up to SHARE tests in a row: starting two games takes longer than most tests. A test that fails in a zoo other
 # tests used is tried once more in a new one before it is said to fail; a game that stopped is a failure at once.
-SHARE = 6
+SHARE = 9
 ALONE = re.compile(r'plant|lag\d|long|sync30|safety|watch2|placing|leave2|escape|health2')   # these leave a tool in hand, load zoos, or measure
+def grouped(steps, tests=None):
+    """the same tests, in the order that starts the games least: those that share a zoo in groups, each closed by one that nothing can follow"""
+    tests = tests or TESTS
+    S = [n for n in steps if tests[n]['needs'] == 'session' and not tests[n]['old']]; last = [n for n in S if ALONE.match(n)]; share = [n for n in S if n not in last]
+    k = max(-(-len(share) // SHARE), min(len(last), len(share))); out = []
+    for i in range(k): out += share[i * len(share) // k:(i + 1) * len(share) // k] + last[i:i + 1]
+    out += last[k:]
+    at = next((i for i, n in enumerate(steps) if n in S), 0); rest_ = [n for n in steps if n not in S]; i = len([n for n in steps[:at] if n not in S])
+    return rest_[:i] + out + rest_[i:]
 
 class Paused(Exception): pass
 class Refused(Exception): pass
@@ -359,7 +368,7 @@ def go(st, G=None, tests=TESTS):
                         while idle_minutes() < st['idle']: rest(5)
                         st['status'] = 'running'; save(st)
                     if t['needs'] == 'own': G.close(); G.ready(); st['used'] = True; st['release_installed'] = True; save(st)
-                    elif t['needs'] == 'session' and before == 'session' and name not in again and used < SHARE and (t['chain'] or not (st.get('apart') or t['old'] or ALONE.match(name))) and not G.foreign() and G.shared(): used += 1
+                    elif t['needs'] == 'session' and before == 'session' and name not in again and used < SHARE + bool(ALONE.match(name)) and (t['chain'] or not (st.get('apart') or t['old'])) and not G.foreign() and G.shared(): used += 1
                     else:
                         G.start(); used = 1 if t['needs'] == 'session' else 0
                         if t['needs'] == 'session': G.session(t['old'])
@@ -419,11 +428,12 @@ def main(a):
     if cmd == 'plan':
         for what in a or ['changed']:
             names, why = impact.choose(what, TESTS, since); print('\n'.join(why)); m = impact.minutes(); k = starts = 0
+            names = names if apart else grouped(names)
             for n in names:
                 t = TESTS[n]
                 if t['needs'] == 'own': k = 0
                 elif t['needs']:
-                    if t['needs'] == 'session' and 0 < k < SHARE and not (apart or t['old'] or ALONE.match(n)): k += 1
+                    if t['needs'] == 'session' and 0 < k < SHARE + bool(ALONE.match(n)) and not (apart or t['old']): k = 0 if ALONE.match(n) else k + 1
                     else: starts += 1; k = 1 if t['needs'] == 'session' and not (t['old'] or ALONE.match(n)) else 0
             print('%d tests on the two PCs, about %d minutes (the games started %d times)' % (sum(1 for n in names if TESTS[n]['needs']), sum(m.get(n, 5) for n in names) + 1.9 * starts + 1, starts))
         return 0
@@ -454,6 +464,7 @@ def main(a):
             st['results'] = {n: r for n, r in st['results'].items() if r['ok']}   # what failed is run again
         else:
             old = st; st = new_state(a or ['quick'], idle or 0, stop, since); st['apart'] = apart
+            if not apart: st['steps'] = grouped(st['steps'])
             if old: st['mine'], st['used'], st['release_installed'] = old['mine'], old['used'], old['release_installed']   # left by an interrupted run
         return go(st)
     print(__doc__); return 0 if cmd == 'help' else 1
