@@ -84,6 +84,7 @@ if 'soak' in sys.argv or 'relay' in sys.argv:
     h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 if 'out' in sys.argv:
     # ---- an animal out in the host's zoo, with every barrier whole here: no way out, the copy is put where the host's is
+    from water_test import ground
     WA = "local W=api.world.GetWorldAPIs() local A=W.animals "
     def fn(s): return "(function() %s end)()" % (WA + s)
     EACH = "for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do "
