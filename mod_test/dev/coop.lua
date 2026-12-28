@@ -2825,7 +2825,8 @@ HD.partsRefused = function(k, s)
       local x = k .. "/" .. id
       local o = HD.tRefused[x]
       -- (refused again before that player has answered to what it was told: changes that were on their way already, not a repair that failed)
-      if o and t - o.t < (o.bSaid and 300 or 60) then if o.bSaid then bAgain = true end else o = nil end
+      -- (a minute without that answer: the repair is not coming)
+      if o and t - o.t < 300 then if o.bSaid or t - o.t > 60 then bAgain = true end else o = nil end
       HD.tRefused[x] = o or { t = t }
       tIds[#tIds + 1] = id
     end
