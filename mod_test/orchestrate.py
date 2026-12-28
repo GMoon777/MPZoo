@@ -2,18 +2,23 @@
 games and writes a report. It can be paused at any time (the games are closed at once) and resumed where it stopped.
 
   python orchestrate.py run [suite or test ...]   default suite: quick
+  python orchestrate.py run changed               the tests without a game, then only the two-PC tests of what changed since the last release
+  python orchestrate.py run update                before an update: the same, the short regression if a shared part changed, then the release
+  python orchestrate.py plan changed|update       says what they would run, why, and for how long; runs nothing  (--since <commit>)
   python orchestrate.py pause                     from another terminal: stops now, closes the games, keeps the progress
   python orchestrate.py resume                    goes on: what already passed is not run again
   python orchestrate.py status                    where it is, what passed, what failed
   python orchestrate.py list                      the suites and the tests
   options of run / resume:
     --idle N       a test that needs the games only starts once nobody has used this PC for N minutes
+    --apart        starts the games again before every test (by default the shared zoo is kept for the next tests, see SHARE)
     --keep-going   (default) goes on after a failure;  --stop-on-fail  stops at the first one
 
 It never publishes, pushes or commits anything. It only closes the games it started itself: when a game it did not start is
 running on one of the PCs (somebody plays), it refuses to go on. Crash reports are closed without being sent.
 Everything is kept in logs/orchestrator/<date>/ (one log per test, both games' logs when a test fails, report.md)."""
-import ctypes, json, os, re, subprocess, sys, time
+import concurrent.futures, ctypes, json, os, re, subprocess, sys, time
+import impact
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 LOGS = os.path.join(HERE, 'logs', 'orchestrator')
 STATE, PAUSE = os.path.join(LOGS, 'state.json'), os.path.join(LOGS, 'pause')
@@ -152,6 +157,11 @@ SUITES = {
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
 }
+
+# A shared zoo is kept for up to SHARE tests in a row: starting two games takes longer than most tests. A test that fails in a zoo other
+# tests used is tried once more in a new one before it is said to fail; a game that stopped is a failure at once.
+SHARE = 6
+ALONE = re.compile(r'plant|lag\d|long|sync30|safety|watch2|placing|leave2|escape|health2')   # these leave a tool in hand, load zoos, or measure
 
 class Paused(Exception): pass
 class Refused(Exception): pass
@@ -313,8 +323,24 @@ def go(st, G=None, tests=TESTS):
     G = G or Games(st); st['pid'] = os.getpid(); st['status'] = 'running'; save(st)
     os.makedirs(st['folder'], exist_ok=True)
     before = None   # what the last test left: 'session' when a shared zoo still runs
+    used, again, first = 0, set(), {}
     try:
-        for name in st['steps']:
+        # the tests without a game, several at once
+        free = [n for n in st['steps'] if not tests[n]['needs'] and not tests[n]['after'] and n != 'build' and not st['results'].get(n, {}).get('ok')]
+        if len(free) > 1 and not st['stop_on_fail']:
+            if tests is TESTS: m = impact.minutes(); free.sort(key=lambda n: -m.get(n, 1))   # (the longest first)
+            def one(n):
+                t0 = time.time(); log = os.path.join(st['folder'], n + '.log'); ok, detail, fails = verdict(log, child(tests[n]['cmd'], log, tests[n]['minutes']))
+                return n, dict(ok=bool(ok), detail=detail, fails=fails, minutes=(time.time() - t0) / 60)
+            with concurrent.futures.ThreadPoolExecutor(6) as ex:
+                stop = None
+                for f in concurrent.futures.as_completed([ex.submit(one, n) for n in free]):
+                    try: n, r = f.result()
+                    except Paused as e: stop = e; continue
+                    st['results'][n] = r; save(st); say('%s: %s (%s)' % (n, 'PASSED' if r['ok'] else 'FAILED', r['detail']))
+                if stop: raise stop
+        for name in [x for n in st['steps'] for x in (n, n)]:   # (twice: a test that failed in a used zoo comes again in a new one)
+            if name in st['results'] and name not in again: continue
             if st['results'].get(name, {}).get('ok'): continue
             t = tests[name]; st['current'] = name; save(st); check_pause()
             if t['after'] in st['steps'] and not st['results'].get(t['after'], {}).get('ok'):
@@ -327,8 +353,9 @@ def go(st, G=None, tests=TESTS):
                         while idle_minutes() < st['idle']: rest(5)
                         st['status'] = 'running'; save(st)
                     if t['needs'] == 'own': G.close(); G.ready(); st['used'] = True; st['release_installed'] = True; save(st)
-                    elif not (t['chain'] and before == 'session' and not G.foreign() and G.shared()):
-                        G.start()
+                    elif t['needs'] == 'session' and before == 'session' and name not in again and used < SHARE and (t['chain'] or not (st.get('apart') or t['old'] or ALONE.match(name))) and not G.foreign() and G.shared(): used += 1
+                    else:
+                        G.start(); used = 1 if t['needs'] == 'session' else 0
                         if t['needs'] == 'session': G.session(t['old'])
                 say('%s: %s' % (name, t['what'])); t0 = time.time()
                 end = child(t['cmd'], log, t['minutes'])
@@ -339,11 +366,18 @@ def go(st, G=None, tests=TESTS):
             if t['needs']:
                 c = G.crashes()
                 if c: ok, detail = False, detail + '; crash on PC ' + ', '.join(sorted({str(pc) for pc, _ in c}))
-                if not ok and t['needs'] != 'own': G.keep_logs(st['folder'], name)
+                if not ok and t['needs'] != 'own': G.keep_logs(st['folder'], name + ('_used' if used > 1 else ''))
+                if not ok and not c and used > 1 and name not in again:
+                    again.add(name); before = None; say('%s: failed in a zoo other tests used (%s), tried again in a new one' % (name, detail)); first[name] = detail
+                    try: os.replace(log, log[:-4] + '_used.log')
+                    except OSError: pass
+                    continue
+                if name in again: again.discard(name); detail += ' (in a used zoo: %s)' % first[name]
             if t['needs'] == 'own': G.close(); G.restore()
             # (the plant tests leave a plant in a player's hand: chained after one, parts2 failed and a game stopped, 24/12/2026)
-            before = t['needs'] if ok and not name.startswith('plant') else None
+            before = t['needs'] if ok and not (t['old'] or ALONE.match(name)) else None
             st['results'][name] = dict(ok=bool(ok), detail=detail, fails=fails, minutes=(time.time() - t0) / 60); save(st)
+            if ok and t['needs'] and tests is TESTS: impact.remember(name)
             say('%s: %s (%s)' % (name, 'PASSED' if ok else 'FAILED', detail))
             if not ok and st['stop_on_fail']: break
         st['status'] = 'finished'
@@ -359,9 +393,11 @@ def go(st, G=None, tests=TESTS):
     say('%s: %d of %d passed%s' % (st['status'], len(st['steps']) - len(bad), len(st['steps']), ', left: ' + ' '.join(bad) if bad else '')); say('report: ' + p)
     return 0 if st['status'] == 'finished' and not bad else 1
 
-def new_state(asked, idle=0, stop=False):
+def new_state(asked, idle=0, stop=False, since=None):
     steps = []
     for a in asked:
+        if a in ('changed', 'update'):
+            names, why = impact.choose(a, TESTS, since); print('\n'.join(why), flush=True); steps += [n for n in SUITES['quick'] + names if n not in steps]; continue
         for n in SUITES.get(a) or ([a] if a in TESTS else sys.exit('unknown suite or test: %s (see list)' % a)):
             if n not in steps: steps.append(n)
     return dict(asked=asked, steps=steps, results={}, idle=idle, stop_on_fail=stop, started=time.strftime('%Y-%m-%d %H:%M'), folder=os.path.join(LOGS, time.strftime('%Y-%m-%d_%H%M%S')),
@@ -370,8 +406,21 @@ def main(a):
     cmd, a = (a[0] if a else 'help'), a[1:]
     idle, stop = None, '--stop-on-fail' in a
     if '--idle' in a: i = a.index('--idle'); idle = float(a[i + 1]); del a[i:i + 2]
-    a = [x for x in a if x not in ('--stop-on-fail', '--keep-going')]
+    since, apart = None, '--apart' in a
+    if '--since' in a: i = a.index('--since'); since = a[i + 1]; del a[i:i + 2]
+    a = [x for x in a if x not in ('--stop-on-fail', '--keep-going', '--apart')]
     st = load()
+    if cmd == 'plan':
+        for what in a or ['changed']:
+            names, why = impact.choose(what, TESTS, since); print('\n'.join(why)); m = impact.minutes(); k = starts = 0
+            for n in names:
+                t = TESTS[n]
+                if t['needs'] == 'own': k = 0
+                elif t['needs']:
+                    if t['needs'] == 'session' and 0 < k < SHARE and not (apart or t['old'] or ALONE.match(n)): k += 1
+                    else: starts += 1; k = 1 if t['needs'] == 'session' and not (t['old'] or ALONE.match(n)) else 0
+            print('%d tests on the two PCs, about %d minutes (the games started %d times)' % (sum(1 for n in names if TESTS[n]['needs']), sum(m.get(n, 5) for n in names) + 1.9 * starts + 1, starts))
+        return 0
     if cmd == 'list':
         for k, v in SUITES.items(): print('%-9s %s' % (k, ' '.join(v)))
         print()
@@ -398,7 +447,7 @@ def main(a):
             if idle is not None: st['idle'] = idle
             st['results'] = {n: r for n, r in st['results'].items() if r['ok']}   # what failed is run again
         else:
-            old = st; st = new_state(a or ['quick'], idle or 0, stop)
+            old = st; st = new_state(a or ['quick'], idle or 0, stop, since); st['apart'] = apart
             if old: st['mine'], st['used'], st['release_installed'] = old['mine'], old['used'], old['release_installed']   # left by an interrupted run
         return go(st)
     print(__doc__); return 0 if cmd == 'help' else 1

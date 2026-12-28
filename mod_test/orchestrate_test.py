@@ -73,5 +73,28 @@ check('PC utilise : les jeux ne sont pas lances', 'start' not in g.did and st['s
 st = state(['b', 'a'], stop_on_fail=True); O.go(st, Fake(st), tests); check('arret au premier echec', 'a' not in st['results'])
 tests['c'] = T(script('c', GOOD), after='b'); st = state(['b', 'c']); r = O.go(st, Fake(st), tests); check('un test qui depend d\'un echec n\'est pas lance', 'c' not in st['results'] and r == 1)
 check('liste : chaque suite ne nomme que des tests connus, chaque script existe', all(x in O.TESTS for s in O.SUITES.values() for x in s) and all(os.path.exists(os.path.join(O.HERE, t['cmd'][0])) for t in O.TESTS.values()))
+
+# a shared zoo is kept from a test to the next; what fails in a used zoo is tried once more in a new one
+flag = os.path.join(TMP, 'flag').replace('\\', '/')
+tests['s3'] = T(script('s3', GOOD), 'session'); tests['twice'] = T(script('twice', "import os\nif os.path.exists('%s'): print('3 / 3 reussis')\nelse: open('%s', 'w').close(); print('FAIL un reste'); print('2 / 3 reussis')" % (flag, flag)), 'session')
+tests['bad2'] = T(script('bad2', BAD), 'session'); tests['plantx'] = T(script('plantx', GOOD), 'session')
+st = state(['s1', 's3', 'plantx', 's2']); g = Fake(st); r = O.go(st, g, tests); check('zoo garde pour un autre essai, pas apres ni pour un essai qui laisse un outil en main', g.did.count('start') == 3 and r == 0, g.did)
+st = state(['s1', 'twice', 's3']); g = Fake(st); r = O.go(st, g, tests)
+check('echec dans un zoo deja utilise : repris seul, et c\'est dit', r == 0 and g.did.count('start') == 2 and 'in a used zoo: 2 / 3' in st['results']['twice']['detail'], (g.did, st['results']))
+st = state(['s1', 'bad2']); g = Fake(st); r = O.go(st, g, tests); check('... un vrai echec reste un echec', r == 1 and not st['results']['bad2']['ok'] and g.did.count('start') == 2, st['results'])
+st = state(['s1', 's3'], apart=True); g = Fake(st); O.go(st, g, tests); check('--apart : les jeux sont relances', g.did.count('start') == 2, g.did)
+class Crash2(Fake):
+    def crashes(self): return [(2, 1)] if sum(d == 'session' for d in self.did) and len(st['results']) == 1 else []
+st = state(['s1', 's3']); g = Crash2(st); O.go(st, g, tests); check('un jeu arrete n\'est jamais repris', not st['results']['s3']['ok'] and g.did.count('start') == 1, (g.did, st['results']))
+
+# the tests a change calls for
+def sel(*ch): return O.impact.select([(c + ('', '', 9))[:4] if len(c) < 4 else c for c in ch], O.TESTS)
+D = 'mod_test/dev/'
+w, risk, rel = sel((D + 'skysync.lua', '', '', 40)); check('un fichier : son essai seulement, sans regression', list(w) == ['sky2'] and not risk and not rel, w)
+w, risk, rel = sel((D + 'coop.lua', 'H.LAKE', 'x', 2)); check('petit changement d\'une fonction : un seul essai', list(w) == ['lake1'] and not risk, w)
+w, risk, rel = sel((D + 'coop.lua', 'forward', 'x', 9)); check('partie commune : regression demandee', risk and not w, (w, risk))
+w, risk, rel = sel((D + 'coop.lua', 'inconnue', 'x', 9), (D + 'nouveau.lua', '', '', 9)); check('changement qu\'aucune regle ne connait : regression demandee', len(risk) == 2, risk)
+w, risk, rel = sel(('README.md', '', '', 9), ('launcher/Report.cs', '', '', 9)); check('launcher et textes : aucun essai de jeu', not w and not risk and rel, (w, risk, rel))
+check('regles : chaque essai nomme existe', all(t == '*' or t in O.TESTS for x, l in O.impact.FILES + O.impact.COOP for t in l or []) and all(t in O.TESTS for t in O.impact.CORE))
 shutil.rmtree(TMP, ignore_errors=True)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
