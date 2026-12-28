@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.5.11 - fewer reloads for the staff, who is doing what, reports sent in one click
+## 0.5.11 - births and purchases without a reload, who is doing what, reports sent in one click
 
 Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
 them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Thank you!
 
+- **A birth, a death, a sale or a purchase no longer makes anybody load the zoo.** Until now each birth in the host's zoo sent the whole zoo
+  to every guest again. The guests' games now make the new animal themselves: same species, sex, place, name, colours, genes and age. The
+  animals a guest brings from the hub reach the host, then the others, the same way. When a game cannot make one of them, the zoo is sent as
+  before. (idea and search of the genes by GMoon777)
+- **The same for the exhibits.** There the age, the colours and the genes of a new animal are only right after the next load: the game has no
+  way to set them.
 - **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
   game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
   sent when that did not help. (GMoon777)
@@ -27,6 +33,9 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
 - **Fixed: two players who demolish the same thing at the same moment**: the rest of their selection goes all the same, nothing is refused,
   and undone by either of them it comes back for everybody. (idea of GMoon777)
 - **Fixed: a game could stop when several objects were copied at once.** (GMoon777)
+- **Fixed: a path in a player's hand while another player's path or ground arrived across it** was placed on the ground of before: the ground
+  under it was not the same in the two games. It is worked out again before it is placed.
+- **The log tells each time the zoo is sent again, why, and how many times per hour of play**: a problem report now shows what to correct first.
 - The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
 - **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
   and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.

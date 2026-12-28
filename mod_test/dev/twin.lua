@@ -10,11 +10,12 @@
 --   GENEA|guid~72 genes~age in seconds~12 more;...
 -- A guest that brought animals from the hub has the host make them the same way, instead of handing its whole zoo over:
 --   NEWA|number|cash|credits|guid~habitat~...;...   what it spent there, its animals (its own GUIDs)
+--   GENEX|guid                              the host could not give one of them its genes: the guest hands its zoo over
 --   NEWB|number|guid~guid at the host's;...|how many could not be made      it calls them by the host's from then on; one that failed: its zoo is handed over
 if MPZ.Twin and MPZ.Twin.Uninstall then pcall(MPZ.Twin.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
-local T = { tName = {}, tHere = {}, tTry = {}, tWait = {}, tLook = {}, tJobs = {}, tRec = {}, tDone = {}, tAsked = {}, tMade = {}, tFrom = {}, tBills = {}, nMade = 0, nWritten = 0, nRead = 0 }
+local T = { tName = {}, tHere = {}, tTry = {}, tWait = {}, tLook = {}, tJobs = {}, tRec = {}, tDone = {}, tAsked = {}, tMade = {}, tFrom = {}, tLost = {}, tBills = {}, nMade = 0, nWritten = 0, nRead = 0 }
 MPZ.Twin = T
 MPZ.nTwinGen = (MPZ.nTwinGen or 0) + 1
 local nGen = MPZ.nTwinGen
@@ -249,7 +250,27 @@ end
 local function drop(j) for i, x in ipairs(T.tJobs) do if x == j then table.remove(T.tJobs, i) break end end end
 local function again(j, sWhy)
   j.n, j.t = j.n + 1, now() + 5 * (j.n + 1)
-  if j.n >= 4 then L(j.g:sub(1, 8) .. " given up (" .. j.sKind .. "): " .. sWhy) drop(j) end
+  if j.n >= 4 then
+    L(j.g:sub(1, 8) .. " given up (" .. j.sKind .. "): " .. sWhy)
+    drop(j)
+    if j.sKind == "write" then T.Lost(j.g) end
+  end
+end
+-- An animal made here that never got its own genes (a new version of the game may keep them another way): a load puts it right, as before.
+-- A guest asks for the host's zoo, once per half hour; one a guest brought is right in that guest's zoo only, which is handed over.
+T.Lost = function(g)
+  if T.tLost[g] or T.tDone[g] or not live()[g] then return end
+  T.tLost[g] = true
+  if guest() then
+    if MPZ.Drift and MPZ.Drift.Ask and now() - (MPZ.nGenesAsked or -1e9) > 1800 then MPZ.nGenesAsked = now() MPZ.Drift.Ask("animals: the genes of a new one could not be copied") end
+  elseif T.tFrom[g] then MPZ.Coop.N.send_to(T.tFrom[g], "GENEX|" .. g) end
+end
+MPZ.Coop.H.GENEX = function(a)
+  if not guest() or T.bHanded or not live()[tostring(a[2])] then return "OK|GENEX" end
+  T.bHanded = true
+  L("the host could not copy the genes of " .. tostring(a[2]):sub(1, 8) .. ": this zoo is handed over")
+  if MPZ.Link and MPZ.Link.GiveFailed then MPZ.Link.GiveFailed(true) end
+  return "OK|GENEX"
 end
 T.Job = function(j)
   for _, x in ipairs(T.tJobs) do if x.g == j.g and x.sKind == j.sKind then return end end
@@ -339,6 +360,7 @@ T.AskGenes = function()
     if #r < 5 and mine[g] and (guest() or T.tFrom[g] and (not kTo or kTo == T.tFrom[g])) and not T.tDone[g] and (T.tAsked[g] or 0) < 12 then
       local bJob = false
       for _, j in ipairs(T.tJobs) do if j.g == g then bJob = true end end
+      if not bJob and (T.tAsked[g] or 0) == 11 then T.Lost(g) end
       if not bJob then T.tAsked[g] = (T.tAsked[g] or 0) + 1 r[#r + 1] = g kTo = T.tFrom[g] end
     end
   end
@@ -359,6 +381,6 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
 end)
 T.Uninstall = function()
   MPZ.nTwinGen = MPZ.nTwinGen + 1
-  if MPZ.Coop and MPZ.Coop.H then for _, k in ipairs({ "TWINQ", "TWINA", "GENEQ", "GENEA", "NEWA", "NEWB" }) do MPZ.Coop.H[k] = nil end end
+  if MPZ.Coop and MPZ.Coop.H then for _, k in ipairs({ "TWINQ", "TWINA", "GENEQ", "GENEA", "NEWA", "NEWB", "GENEX" }) do MPZ.Coop.H[k] = nil end end
 end
 return "twin ready, genes " .. (bLib and "yes" or "no")

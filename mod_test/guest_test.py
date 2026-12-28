@@ -100,13 +100,15 @@ EXS = fn("local r = {} for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() o
 e = val(1, EXS); print('   vivariums :', e)
 if '~' in e:
     sKey, sp, _ = e.split(';')[0].split('~')
-    if sp in ('nil', ''): sp = val(1, fn("for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, v in pairs(X:GetAnimalDatabaseEntries() or {}) do if not X:IsColonySpecies(v.sSpecies) and X:ExhibitTerrainTypeSupportsSpecies(X:GetExhibitTerrainType(x), v.sSpecies) and (X:GetVacantRestingPointCount(x, v.sSpecies) or 0) > 1 then return v.sSpecies end end end"))
+    PICK = "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do local r = {} for _, v in pairs(X:GetAnimalDatabaseEntries() or {}) do if not X:IsColonySpecies(v.sSpecies) and X:ExhibitTypeSupportsSpecies(X:GetExhibitType(x), v.sSpecies) then r[#r + 1] = v.sSpecies end end table.sort(r) "
+    sp = val(1, fn(PICK + "return r[1] end")); lua(1, W + PICK + "X:SetExhibitInteriorSpecies(x, r[1]) end return 1", 4); time.sleep(6)
+    print('   places :', val(1, fn("for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do return X:GetVacantRestingPointCount(x, '%s') .. ' ' .. tostring(X:GetExhibitTerrainType(x)) .. ' ' .. tostring(X:ExhibitTerrainTypeSupportsSpecies(X:GetExhibitTerrainType(x), '%s')) end" % (sp, sp))))
     print('   espece :', sp)
     EXN = fn("local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ':' .. a.sp .. a.sex .. tostring(X:GetExhibitAnimalName(a.e)) .. tostring(a.con) end table.sort(r) return table.concat(r, ';')")
     x0 = val(1, EXN); k = len(h.got); u = ['ccccccc%d' % i for i in range(2)]
     h.send('EXA|%s||' % ';'.join('%s~%s~%s~%d~%d~Rainette %d' % (u[i], sKey, sp, i, i, i) for i in range(2))); time.sleep(5); x1 = val(1, EXN)
     check('deux naissances en vivarium chez l\'hote : faites chez l\'invite, nom, sexe et contraception', x1 == 'ccccccc0:%s0Rainette 0false;ccccccc1:%s1Rainette 1true' % (sp, sp), (x0, x1))
-    lua(1, "for g in pairs(MPZ.Exhibit.tSince) do MPZ.Exhibit.tSince[g] = -100 end MPZ.Exhibit.Summary(tostring) for g in pairs(MPZ.Exhibit.tSince) do MPZ.Exhibit.tSince[g] = -100 end return 1", 3)
+    lua(1, "MPZ.Exhibit.Summary(tostring) for g in pairs(MPZ.Exhibit.tSince) do MPZ.Exhibit.tSince[g] = -100 end return 1", 3)
     h.send('EXA|%s~%s~%s~1~1~Rainette 1||%s' % (u[1], sKey, sp, u[0])); time.sleep(5); x2 = val(1, EXN); check('l\'un meurt chez l\'hote : il part chez l\'invite, l\'autre reste', x2 == 'ccccccc1:%s1Rainette 1true' % sp, x2)
     lua(1, "for g in pairs(MPZ.Exhibit.tSince) do MPZ.Exhibit.tSince[g] = -100 end return 1", 3); h.send('EXA|||'); time.sleep(5); check('... l\'autre est vendu', val(1, EXN) == '', val(1, EXN)); print('  ', val(1, 'MPZ.Exhibit.State()'))
 # ---- animals this player brought from the hub (those of the zoo stand for them)
