@@ -622,14 +622,26 @@ HD.leaveTrack0 = function(sKey)
   end
   if not open() then return true end
   -- A gate being moved is out of the zoo until it is put down, and closing its tool undoes that: not possible while a change of
-  -- another player is being made (the undo would wait for it, and it for the tool).
-  for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
-    local ok, b = pcall(function()
-      local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
-      return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview")
-    end)
-    if ok and b then return false end
+  -- another player is being made (the undo would wait for it, and it for the tool). It is waited for, twenty seconds at most: refused,
+  -- this change would have the whole zoo sent.
+  local function inHand()
+    for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
+      local ok, b = pcall(function()
+        local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
+        return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview")
+      end)
+      if ok and b then return true end
+    end
+    return false
   end
+  local nHand = 0
+  while inHand() do
+    if nHand == 0 then L("a way in or out of this ride is in this player's hand: waited for") end
+    nHand = nHand + 1
+    if nHand > 1200 then return false end
+    coroutine.yield()
+  end
+  if nHand > 0 and not open() then return true end
   L("the track editor is closed: another player changes this ride")
   BU.SetNewMode("Select")
   local n = 0

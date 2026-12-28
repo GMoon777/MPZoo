@@ -144,4 +144,18 @@ L.execute('RES.Fix = "REFUSED|RFIX|no such ride"'); r = rfix(); L.execute('RES.F
 rule = next(l for l in co.split('\n') if 'HD.rideGone(a[4]) then' in l); ANS = L.eval('function(k, w) local a = { "REFUSED", k, w, "10.13,2,7" } %s return a[2] end' % rule.strip())
 r = [ANS('RFIX', 'later')]; L.execute('H.RIDEDEL({ "RIDEDEL", "10.13,2,7" })'); r.append(ANS('RFIX', 'later')); L.execute('RideAt0 = MPZ.SetSync.RideAt MPZ.SetSync.RideAt = function() end'); r += [ANS('RFIX', 'later'), ANS('TRACK', 'x')]; L.execute('HD.tRideGone = {}'); r.append(ANS('RFIX', 'later'))
 check('... un manege demoli pendant que sa reparation etait en route : le zoo n\'est pas envoye ; inconnu sans demolition : il l\'est', r == ['RFIX', 'RFIX', 'gone', 'gone', 'RFIX'], r)
+# the tool of the ways in and out, with one in hand, on the ride another player changes (the real HD.leaveTrack)
+i = co.index('HD.leaveTrack = function'); j = co.index('\n-- once a change of a track is done', i)
+def hand(nDown, bStays=False):
+    L = lupa.LuaRuntime(unpack_returned_tuples=True); L.execute("""HD, NOW, CLOSED = {}, 0, nil function L() end MODE = { rideStationEntity = 5, bRestoreOldModelOnCancel = true }
+local M = { GetModeHelperEntity = function() return 1 end, SetNewMode = function() if MODE and MODE.rideStationEntity and not MODE.bDidCommitPreview then BAD = true end CLOSED = NOW MODE = nil end } function require() return M end
+api = { world = { GetWorldAPIs = function() return { ModeHelperComponent = { GetCurrentMode = function() return MODE end }, rides = { GetStationsForRide = function() return { 5 } end } } end }, track = { GetTrackEntity = function() end } }
+MPZ = { SetSync = { RideAt = function(s) return s == "here" and 1 or nil end } } """ + co[i:j])
+    L.execute('C = coroutine.create(function() R = tostring(HD.leaveTrack("here")) end)'); f = 0
+    while L.eval('R') is None and f < 3000:
+        if f == nDown: L.execute('MODE = nil' if bStays else 'MODE.bDidCommitPreview = true')
+        L.execute('NOW = NOW + 1 assert(coroutine.resume(C))'); f += 1
+    return L.eval('R'), f, L.eval('BAD')
+r = [hand(200), hand(200, True), hand(99999)]
+check("une entree de manege dans la main du joueur : attendue, puis l'outil est ferme ; vingt secondes au plus", r[0][0] == r[1][0] == 'true' and 200 <= r[0][1] < 210 and 200 <= r[1][1] < 210 and r[2][0] == 'false' and r[2][1] < 1210 and not any(x[2] for x in r), r)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
