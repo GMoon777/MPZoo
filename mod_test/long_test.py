@@ -3,7 +3,7 @@ redo, hour and speed. Every few minutes both stop and the two zoos are compared:
 have been sent again, and the games hold.      python long_test.py [minutes, 180 by default] [seed] [minutes between two comparisons, 8]
 With a fourth argument, it stops at the first difference (to look for its cause in the logs).
 With the word life in the fourth place, the zoo lives too. About once a minute an animal is born, dies or is sold, somebody is hired or a building is placed: what made
-the zoo be sent again in real games. A reload does not stop the test: each one is told with its reason, and how many that makes per hour."""
+the zoo be sent again in real games. With far too, the two players are far from each other (slownet.py) and more happens. A reload does not stop the test: each one is told with its reason, and how many that makes per hour."""
 import os, random, sys, time
 from tlib import *
 from path2_test import MSG, line, diff
@@ -24,22 +24,32 @@ def start(pc):
     elif k < 0.93: s = "if not api.undo.IsBusy() then api.undo.Undo() end return 1"
     else: s = "if not api.undo.IsBusy() and api.undo.CanRedo() then api.undo.Redo() end return 1"
     lua(pc, s, 1)
-LIFE = 'life' in sys.argv
-HERD = "local W=api.world.GetWorldAPIs() local A,L=W.animals,{} for _,h in ipairs(W.habitat:GetHabitats() or {}) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) and not A:IsAnimalBoxed(e) and not A:IsEscaped(e) then L[#L+1]={e,h} end end end local p=L[%d%%#L+1] "
+LIFE, FAR = 'life' in sys.argv, 'far' in sys.argv
+if FAR:
+    import atexit, orchestrate
+    from slownet import slow
+    atexit.register(slow()); orchestrate.Games({'mine': {'1': [], '2': []}}).session(addr='127.0.0.1:47811')
+    print('   round trip of a message: %s' % val(2, 'tostring(MPZ.Link.sPeer)..":"..tostring(MPZ.Link.nPort)'), flush=True)
+HERD = "local W=api.world.GetWorldAPIs() local A,L=W.animals,{} for _,h in ipairs(W.habitat:GetHabitats() or {}) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) and not A:IsAnimalBoxed(e) and not A:IsEscaped(e) then L[#L+1]={e,h} end end end local K,S={},{} for _,q in ipairs(L) do local s=A:GetSpecies(q[1]) if not K[s] then K[s]={} S[#S+1]=s end table.insert(K[s],q) end table.sort(S) local i=%d local p=S[1] and K[S[i%%#S+1]] p=p and p[i%%#p+1] "
 def live():
     """one event of a zoo that lives"""
     k, i, pc = rnd.random(), rnd.randint(0, 99), rnd.choice((1, 2)); many = int(val(1, ANIMALS)) if val(1, ANIMALS).isdigit() else 0
     if k < 0.35 and many < 14:   # (made by a call the mod does not see, like a birth)
         what = 'born', 1, lua(1, HERD % i + "if not p then return 'none' end local v=W.transform:CalculateWorldPosition(A:GetAnimalVisual(p[1])) local r=W.facilities:CreateAnimalInHabitatAtTransform(p[2],%d,1,A:GetSpecies(p[1]),require('TransformQ').FromOrPos(require('Quaternion').Identity,v)) return A:GetSpecies(p[1])..' '..tostring(r and r.nEntityID)" % (i % 2), 4)[0]
     elif k < 0.45 and many > 4: what = 'dead', 1, lua(1, HERD % i + "if not p then return 'none' end A:KillAnimal(p[1]) return A:GetSpecies(p[1])", 4)[0]
-    elif k < 0.65 and many > 4: what = 'sold', pc, lua(pc, HERD % i + "if not p then return 'none' end local s=A:GetSpecies(p[1]) return s..' '..tostring(A:InstantlySellAnimal(p[1]))", 4)[0]
-    elif k < 0.8: what = 'hired', pc, lua(pc, "MPZ.sHireNear=next(MPZ.StaffSync.tByKey) MPZ.sHireType='%s' return dofile('%st_hire.lua')" % (rnd.choice(('Keeper', 'Janitor', 'Mechanic')), D), 4)[0]
+    elif k < 0.65 and many > 4: what = 'sold', pc, lua(pc, HERD % i + "if not p then return 'none' end local s=A:GetSpecies(p[1]) A:InstantlySellAnimal(p[1]) return s", 4)[0]
+    elif k < 0.7: what = 'worn', 1, lua(1, "local n=0 for i,p in ipairs(MPZ.FenceSync.Panels(true)) do if i%%9==%d then MPZ.FenceSync.SetProp(p.o,0.2) n=n+1 end end return n..' barriers'" % (i % 9), 4)[0]
+    elif k < 0.74: what = 'price', pc, lua(pc, "local P=api.world.GetWorldAPIs().park P:SetParkEntranceAdultTicketPrice(%d) return 'ticket'" % (1000 + 100 * i), 4)[0]
+    elif k < 0.8: what = 'named', pc, lua(pc, HERD % i + "if not p then return 'none' end A:SetName(p[1],'Ami %d') return 'Ami %d'" % (i, i), 4)[0]
+    elif k < 0.88: what = 'hired', pc, lua(pc, "MPZ.sHireNear=next(MPZ.StaffSync.tByKey) MPZ.sHireType='%s' return dofile('%st_hire.lua')" % (rnd.choice(('Keeper', 'Janitor', 'Mechanic')), D), 4)[0]
     else: x, z = rnd.choice(range(20, 80, 8)), rnd.choice((-462, -454, -446)); what = 'built', pc, lua(pc, "MPZ.tLan={sOp='PLACE',sName='FAC_Guest_Toilet',x=%d,y=2.25,z=%d} return dofile('%st_lan1.lua')" % (x, z, D), 4)[0]
     print('     %.1f min  PC%d %s: %s' % ((time.time() - t0) / 60, what[1], what[0], what[2][:90]), flush=True)
 def reloads():
     """the reloads the host's game wrote down since the test began, each with its reason"""
     return [x.strip()[15:] for x in open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read().split('\n')[nLog:] if ' RELOAD ' in x and 'for a player who arrives' not in x]
 nLog = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read().count('\n')
+KNOWN = {'price': "api.world.GetWorldAPIs().park:GetParkEntranceAdultTicketPrice()", 'staff': "MPZ.StaffSync.Roster()",
+         'names': "(function() local W=api.world.GetWorldAPIs() local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if W.animals:IsAlive(e) then r[#r+1]=MPZ.GuidOf(e):sub(1,8)..'='..tostring(W.animals:GetName(e)) end end table.sort(r) return table.concat(r,';') end)()"}
 def quiet():
     t = time.time()
     while time.time() - t < 90:
@@ -57,6 +67,9 @@ def compare(n):
         p = both(PARTS); a = both(ANIMALS); m = both("math.floor(api.world.GetWorldAPIs().money:GetCash())")
         if p[0] != p[1]: bad.append('parts %s %s' % p)
         if a[0] != a[1]: bad.append('animals %s %s' % a)
+        for k, x in KNOWN.items() if LIFE else ():
+            q = both(x)
+            if q[0] != q[1]: bad.append(k + ': ' + ' | '.join(sorted(set(q[0].split(';')) ^ set(q[1].split(';')))[:6]))
         k, w = 0, []
         for x in (100, 140, 180, 220):
             g = [grid(pc, (x - 18, -430, x + 18, -290), 3.0) for pc in (1, 2)]; k += max(0, differ(*g))
@@ -74,7 +87,7 @@ t0 = time.time(); s0 = syncs(); n = 0; tCmp = t0; nBad = 0; tLive = t0 + 30; nSa
 while time.time() - t0 < MIN * 60:
     for pc in rnd.sample((1, 2), rnd.choice((1, 2, 2))): start(pc); n += 1
     if rnd.random() < 0.02: lua(1, "pcall(function() api.world.GetScript(api.world.GetActive()):GetHUD():ChangeSimulationSpeedSettings(%d) end) return 1" % rnd.randint(1, 3), 1)
-    if LIFE and time.time() > tLive: live(); tLive = time.time() + rnd.uniform(30, 90)
+    if LIFE and time.time() > tLive: live(); tLive = time.time() + rnd.uniform(30, 90) / (2 if FAR else 1)
     if LIFE and len(reloads()) > nSaid: print('     ' + '\n     '.join(reloads()[nSaid:]), flush=True); nSaid = len(reloads())
     time.sleep(rnd.uniform(0.2, 4))
     if time.time() - tCmp > EVERY * 60:

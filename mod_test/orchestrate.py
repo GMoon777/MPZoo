@@ -153,6 +153,7 @@ TESTS = {
     'transport': T(['transport_test.py', '3'], 'session', 20, True, what='a zoo sent during a transport'),
     'money':     T(['money_test.py'], 'session', 20, what='shared money'),
     'bench1':    T(['autotest.py'], 'session', 12, what='the first bench of the release: parts, clock, money, staff, settings'),
+    'life3':     T(['long_test.py', '28', '11', '7', 'life', 'far'], 'menu', 42, what='the same between two distant players: an answer takes 175 ms, the line is slow, twice as many events'),
     'desktop':   T(['desktop_test.py'], 'session', 8, what='Escape in a zoo, then Exit to desktop by the guest and by the host'),
     'build':     T([os.path.join(ROOT, 'build_release.py')], minutes=10, what='the release archive, with its own tests'),
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
@@ -161,7 +162,7 @@ SUITES = {
     'quick':   ['offline', 'mend', 'ownundo', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'trains', 'tracks', 'forward', 'undosync', 'crossed', 'reload', 'phase', 'terbatch', 'plumb', 'gone', 'gene', 'twin', 'roofs', 'names', 'selmove', 'fence', 'sky', 'guests', 'clock', 'menu', 'lobby', 'keys', 'quit', 'report', 'reportsvc'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
     'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'roster2', 'ids2', 'fence2', 'sky2', 'building2', 'gate2', 'plumb2', 'guests2', 'facility2', 'leave2', 'desktop', 'parc2', 'rides2', 'rides3', 'rides4', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2', 'watch2', 'undo2'],
-    'full':    ['offline', 'mend', 'ownundo', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'trains', 'tracks', 'forward', 'undosync', 'crossed', 'reload', 'phase', 'terbatch', 'plumb', 'gone', 'gene', 'twin', 'roofs', 'names', 'selmove', 'fence', 'sky', 'guests', 'clock', 'menu', 'lobby', 'keys', 'quit', 'report', 'reportsvc', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'roster2', 'ids2', 'fence2', 'sky2', 'building2', 'gate2', 'plumb2', 'guests2', 'facility2', 'leave2', 'life2', 'desktop', 'parc2', 'rides2', 'rides3', 'rides4', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2', 'watch2', 'undo2'],
+    'full':    ['offline', 'mend', 'ownundo', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'trains', 'tracks', 'forward', 'undosync', 'crossed', 'reload', 'phase', 'terbatch', 'plumb', 'gone', 'gene', 'twin', 'roofs', 'names', 'selmove', 'fence', 'sky', 'guests', 'clock', 'menu', 'lobby', 'keys', 'quit', 'report', 'reportsvc', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'roster2', 'ids2', 'fence2', 'sky2', 'building2', 'gate2', 'plumb2', 'guests2', 'facility2', 'leave2', 'life2', 'life3', 'desktop', 'parc2', 'rides2', 'rides3', 'rides4', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2', 'watch2', 'undo2'],
     'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
@@ -271,7 +272,7 @@ class Games:
                 if pc not in up and self.st['mine'][str(pc)] and tlib.val(pc, "tostring(MPZ.nMenuReady or api.world.GetActive())", 3).startswith('startscreen'): up.add(pc)
         if len(up) < 2: raise RuntimeError('the games did not reach their main menu (up: %s)' % sorted(up))
         rest(25)   # the menu's page is drawn after its world
-    def session(self, old=False):
+    def session(self, old=False, addr=None):
         """a shared zoo, started from the lobby as players do"""
         import tlib
         from lanconf import PC1
@@ -283,7 +284,7 @@ class Games:
                 time.sleep(1)
             raise RuntimeError('PC %d does not answer' % pc)
         for pc in (1, 2): page(pc, ('log', 'orchestrator')); tlib.lua(pc, 'MPZ.N.js_push([[MPZ.open()]]) return 1', 2)
-        page(1, ('host', tlib.test_save(old=old), '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
+        page(1, ('host', tlib.test_save(old=old), '')); rest(2); page(2, ('join', addr or PC1), ('ready', '1')); rest(8); page(1, ('start',))
         t = time.time()
         while time.time() - t < 240:
             if self.shared(): rest(5); return
