@@ -154,12 +154,13 @@ function frame1(bFlood)
   end
 end
 '''
-def run(seed, slow, frames=6000, every=None, wait=True, hold=None):
+def run(seed, slow, frames=6000, every=None, wait=True, hold=None, guest=False):
     L = LUA(unpack_returned_tuples=True)
     L.eval('function(s, a, b) return assert(load(s, "tool_test"))(a, b) end')(FAKE, seed, slow)
     g = L.globals()
     g.NEVERY = every; g.HOLD = hold
     if not wait: g.MPZ.bNoHandWait = True
+    if guest: g.MPZ.sCoopPeer = 'the host'   # (what waits was done before it in the host's game; the host's own is told and made at once)
     for i in range(frames): g.frame(i % 1500 < 1100)
     return g
 if __name__ == '__main__':
@@ -174,7 +175,7 @@ if __name__ == '__main__':
     T = {}
     for seed in range(first, first + n):
         for wait in (True, False):
-            g = run(seed, (3, 6, 12)[seed % 3], 6000, 40, wait); stops = list(g.STOPS.values())
+            g = run(seed, (3, 6, 12)[seed % 3], 6000, 40, wait, guest=True); stops = list(g.STOPS.values())
             t = T.setdefault(wait, [0, 0, 0, 0, 0]); t[0] += g.NFLASH; t[1] = max(t[1], g.OLDEST); t[2] += g.EARLY; t[3] += bool(stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED); t[4] += g.NTOLD
             if stops or g.FAILS or g.NUNC or g.NAPPLIED != g.NARRIVED: print('FAIL seed', seed, wait, stops[:2], g.FAILS, g.NUNC, g.NAPPLIED, g.NARRIVED)
     print('taken away, longest wait in frames, out of order, bad runs, placed:', T)

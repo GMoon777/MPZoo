@@ -46,13 +46,16 @@ def scene(who, undos):
         f.why = [str(x)[:170] for L in G.values() for x in L.globals().MPZ.LOG.values() if any(w in str(x) for w in ('gets the zoo again', 'asks for the zoo', 'UNCOVERED', 'uncovered', 'NOT COVERED', 'not the host', 'refused', 'REFUSED'))][-8:]
         f.trips = sum('back in the zoo' in str(s) for s in G[who].globals().MPZ.LOG.values())
     return f
-for seed in range(1, 1 + int((sys.argv + ['3'])[1])):
+waits = []
+for seed in range(1, 1 + int((sys.argv + ['20'])[1])):
     for who in (1, 0):
         s = scene(who, 'false'); r = R.run(seed, s); nm = 'seed %d, %s goes: ' % (seed, 'a guest' if who else 'the host')
         check(nm + '%d trips, nothing is made or finished while the zoo is in the background' % s.trips, s.trips >= 12 and not s.away and not s.ghost, (s.trips, s.away, s.ghost))
         check('... no preview left open, nothing refused for it', not s.blocked, s.blocked[:2])
+        waits.append(s.wait or 0)
         check('... the hub opens within four seconds (%s frames)' % s.wait, s.wait and s.wait < 80, s.wait)
         check('... all three end with the same zoo, nobody loads it again', not any(r['diff']) and not r['crashes'] and r['state'] == ['idletrue'] * 3 and list(r['loads']) == [0, 0], (r['diff'], r['state'], r['crashes'][:2], r['loads'], s.why))
+check('the way to the hub did wait for a change being made', max(waits) > 6, waits)
 def placing(click):
     def f(G, frames):
         l0 = [G[1].eval('LOADS'), 0]
