@@ -145,6 +145,12 @@ MPZ.Coop.H.PIPE = function(a)
   end
   if c ~= "ADD" and c ~= "DEL" then return "REFUSED|PIPE|unknown" end
   local y = find(a[4])
+  -- (a filter or a basin just placed there may still be on its way into this zoo: two seconds, before the zoo is asked for)
+  for _ = 1, c == "ADD" and 120 or 0 do
+    if x and y then break end
+    if coroutine.yield() then return "REFUSED|PIPE|ADD|leaving" end
+    x, y = find(a[3]), find(a[4])
+  end
   if not x or not y or x == y then
     -- (a pipe whose junction is gone is gone as well; a lake or a filter that is not found is another matter)
     local function lost(n, s) return not n and tostring(s):match("^%d+") ~= tostring(P.PlumbingNodeType_Junction) end

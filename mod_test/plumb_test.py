@@ -64,6 +64,8 @@ r = a.g.recv('PIPE|DELNODE|2:25.00,2.00,10.00'), a.g.recv('PIPE|DEL|1:0.00,0.00,
 e('place(10,0,10)'); m = a.g.take(); r = b.g.recv(m), b.g.recv(m), c.g.recv(m); check('the same junction twice makes one', same() and r == ('OK|PIPE|NODE',) * 3, (r, all3()))
 e('P:PlumbingAddPipe(at(2,10,10), at(1,0,0))'); m = a.g.take(); r = b.g.recv(m), b.g.recv(m), c.g.recv(m); check('the same pipe twice makes one', same() and r == ('OK|PIPE|ADD',) * 3, r)
 r = b.g.recv('PIPE|ADD|2:99.00,0.00,99.00|1:0.00,0.00,0.00'); check('a node that is not here: refused, and the game goes on', r.startswith('REFUSED|PIPE|ADD|no node'), r)
+b.L.execute('OLDY = coroutine.yield local n = 0 coroutine.yield = function() n = n + 1 if n == 50 then FILTERS[2] = node(0, 70, 2, 70) end return OLDY() end'); r = b.g.recv('PIPE|ADD|0:70.00,2.00,70.00|1:0.00,0.00,0.00'); ok1 = '1' if b.L.eval('P:ArePlumbingNodesNeighbours(at(0,70,70), at(1,0,0))') else ''
+check('... a filter that arrives a second later: joined', r == 'OK|PIPE|ADD' and ok1, r); b.L.execute('coroutine.yield = OLDY E.DestroyEntity(at(0,70,70)) FILTERS[2] = nil SENT = {}')
 b.g.NOPIPE = True; r = b.g.recv('PIPE|ADD|0:20.00,2.00,30.00|1:0.00,0.00,0.00'); b.g.NOPIPE = None; check('a pipe the game does not make is refused', r.startswith('REFUSED'), r)
 bad = ['PIPE', 'PIPE|NODE', 'PIPE|NODE|x', 'PIPE|NODE|1,2', 'PIPE|NODE|9e9,1,1', 'PIPE|NODE|999999,1,1', 'PIPE|NODE|nan,1,1', 'PIPE|ADD', 'PIPE|ADD|1:0,0,0', 'PIPE|DEL', 'PIPE|DELNODE', 'PIPE|DELNODE|1:0.00,0.00,0.00', 'PIPE|XX|1:0,0,0|0:20,2,30', 'PIPE|NODE|1..2,1,1']
 was = b.text(); r = [b.g.recv(x) for x in bad]; check('bad messages change nothing', b.text() == was and all(isinstance(x, str) for x in r), r)
