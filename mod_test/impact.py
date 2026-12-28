@@ -22,7 +22,7 @@ FILES = [   # file of mod_test/dev (or of the repository) -> tests; '*' = shared
     (r'dev/simsync|dev/speed', ['money', 'leave2']), (r'dev/animalsync', ['hub2', 'placing']), (r'dev/healthsync', ['health2']), (r'dev/careersync', ['career2']),
     (r'dev/guestsync', ['guests2']), (r'dev/toursync', ['tours2']), (r'dev/skysync', ['sky2']), (r'dev/fencesync', ['fence2', 'escape2']), (r'dev/partset', ['parts2']),
     (r'dev/plumbsync', ['plumb2']), (r'dev/anim\.lua', ['lag2']), (r'dev/ratingsync', ['money']), (r'dev/report\.lua', ['report2']),
-    (r'dev/(lobby|ui|menu)\.lua', ['refusal2', 'leave2']), (r'dev/(version|cmd|state|place|reset|trace|sim|q_\w+|t_\w+|recorder\d*|replay\d*)\.lua', []),
+    (r'dev/(lobby|ui|menu)\.lua', ['refusal2', 'leave2', 'desktop']), (r'dev/(version|cmd|state|place|reset|trace|sim|q_\w+|t_\w+|recorder\d*|replay\d*)\.lua', []),
 ]
 COOP = [    # what the enclosing function of coop.lua, or the changed lines, tell of -> tests
     (r'trySend|flush|\bout\b|acquire|\brelease\b|ticket|forward|atTools|sentNow|answered|\bheld?\b|H\.PING|\bhold\b', ['*']),
