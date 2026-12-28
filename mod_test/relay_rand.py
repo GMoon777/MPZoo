@@ -98,6 +98,7 @@ if 'record' in sys.argv:
         if nAct % 25 == 0: snap()
         if os.environ.get('RELAY_RIDES') and rnd.random() < 0.8:
             w, r_ = ride(); COUNT[w] = COUNT.get(w, 0) + 1; OUT.setdefault(w, set()).add(str(r_)[:60]); g.pump(rnd.uniform(0.2, 3))
+            if 'NO REPLY' in str(r_) and not alive(1): print('   le jeu s\'est arrete apres : %s' % w, OUT, flush=True); check('le jeu tient', False, w); sys.exit(1)
             if val(1, SYNCS) != n0: break
             continue
         x, z = rnd.choice(SPOTS); x += rnd.uniform(-6, 6); z += rnd.uniform(-6, 6); k = rnd.random()
