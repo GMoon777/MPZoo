@@ -2763,7 +2763,7 @@ end
 -- that is missing cannot be repaired alone: the whole zoo would be sent.)
 HD.placeTwice = function(fn, a)
   local res = fn(a)
-  if type(res) ~= "string" or not res:match("^REFUSED|P%u+|%d+[|:]%d+") then return res end
+  if type(res) ~= "string" or not (res:match("^REFUSED|P%u+|%d+[|:]%d+") or res:match("^REFUSED|BARRIER|")) then return res end
   L("this game refuses to place, tried once more: " .. res:sub(1, 80))
   for _ = 1, 30 do coroutine.yield() end
   return fn(a)
@@ -4497,7 +4497,7 @@ local function applyBarrier(a, bLocal)
   end end
   return "OK|BARRIER|posts=" .. #tNew .. " panels=" .. #tNewPanels .. " gates=" .. #tNewProps .. " changed=" .. nChg
 end
-H.BARRIER = function(a) return applyBarrier(a, false) end
+H.BARRIER = function(a) return HD.placeTwice(function(x) return applyBarrier(x, false) end, a) end   -- (a fence that failed is not there: the same message again)
 -- test helper: plays a barrier message as if the local player had built it (so that it gets sent)
 MPZ.Coop.LocalBarrier = function(sMsg, fnEdit)
   local a = { fnEdit = fnEdit } for part in (sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = part end

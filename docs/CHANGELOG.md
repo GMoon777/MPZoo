@@ -50,6 +50,8 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
 - **Fixed: a game could stop when several objects were copied at once.** (GMoon777)
 - **Fixed: a path in a player's hand while another player's path or ground arrived across it** was placed on the ground of before: the ground
   under it was not the same in the two games. It is worked out again before it is placed.
+- **A water pipe one game refused no longer sends the zoo**: the guest compares its water network with the host's and changes only what differs.
+- A fence another game refuses is tried a second time there, half a second later: somebody may only have been passing.
 - **The log tells each time the zoo is sent again, why, and how many times per hour of play**: a problem report now shows what to correct first.
 - The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
 

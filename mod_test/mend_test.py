@@ -192,4 +192,11 @@ def twice(sAsk, *tAns):
 r = [twice('PLACE|7', 'REFUSED|PLACE|7|55', 'OK|PLACE|7|56'), twice('PARTS|PLACE\x1d7', 'REFUSED|PARTS|7:55,8:56', 'OK|PARTS|7:57,8:58'), twice('PLACE|7', 'OK|PLACE|7|55'), twice('PLACE|7', 'REFUSED|PLACE|7|unknown part'),
      twice('PARTS|PLACE\x1d7\x1eMOVE\x1d3', 'REFUSED|PARTS|7:55'), twice('PARTS|RIDE\x1dx', 'REFUSED|PARTS|a ride of the selection|7:55')]
 check('un objet refuse a la pose : essaye une seconde fois ; pas ceux a deplacer, ni un manege', [(x[0][:2], x[1]) for x in r] == [('OK', 2), ('OK', 2), ('OK', 1), ('RE', 1), ('RE', 1), ('RE', 1)] and r[0][2] == 31, r)
+def fence2(*tAns):
+    line = next(l for l in C.split('\n') if l.startswith('H.BARRIER = ')); U = lupa.LuaRuntime()
+    U.execute('HD, H, N, ANS = {}, {}, 0, {} function L() end ' + C[i_:C.index('-- the ground under a ride', i_)] + ' local function applyBarrier(a, b) assert(b == false and a[2] == "x") N = N + 1 return ANS[N] end ' + line)
+    for n, x in enumerate(tAns): U.globals().ANS[n + 1] = x
+    U.execute('C = coroutine.create(function() R = H.BARRIER({ "BARRIER", "x" }) end) F = 0 while coroutine.status(C) ~= "dead" do assert(coroutine.resume(C)) F = F + 1 end'); return U.eval('R'), U.eval('N'), U.eval('F')
+i_ = C.index('HD.placeTwice = function'); r = [fence2('REFUSED|BARRIER|nil {bObstructed=true}', 'OK|BARRIER|posts=2'), fence2('REFUSED|BARRIER|false x', 'REFUSED|BARRIER|false y'), fence2('OK|BARRIER|posts=2')]
+check('une cloture refusee : essayee une seconde fois, puis dite refusee', r == [('OK|BARRIER|posts=2', 2, 31), ('REFUSED|BARRIER|false y', 2, 31), ('OK|BARRIER|posts=2', 1, 1)], r)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
