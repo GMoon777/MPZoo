@@ -16,7 +16,7 @@ REAL = L.execute('''return function(G)
   local api = { time = { GetTotalTimeUnscaled = function() return G.now() / 20 end }, undo = { IsBusy = function() return false end, IsPreviewingChangeList = function() return false end,
     IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
   local undo, H = {}, {}
-  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end }
+  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w) return G.US:Took(w) end }
   local tUndoPrev = { IsOperationComplete = api.undo.IsOperationComplete, IsPreviewingChangeList = api.undo.IsPreviewingChangeList }
   local prevUndo, prevRedo = function() return G.engine("UNDO") and "w" or nil end, function() return G.engine("REDO") and "w" or nil end
   local function out(s, k) G.out(s, k) end

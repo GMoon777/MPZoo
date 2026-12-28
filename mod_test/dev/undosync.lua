@@ -13,7 +13,7 @@ U.__index = U
 M.nKeep = 6000   -- names remembered (those still in a step always are)
 
 function M.New(sMe)
-  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {} }, U)
+  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tMend = {} }, U)
 end
 
 -- the name of a change this player makes
@@ -34,7 +34,7 @@ local function known(self, k)
     local tHeld, r = {}, {}
     for _, l in ipairs({ self.tSteps, self.tUndone, { self.tOpen } }) do for _, st in ipairs(l) do for x in pairs(st.t) do tHeld[x] = true end end end
     for i, x in ipairs(t) do
-      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x] = nil, nil, nil, nil end
+      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tMend[x] = nil, nil, nil, nil, nil end
     end
     self.tOrder = r
   end

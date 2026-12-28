@@ -75,9 +75,9 @@ if 'mend' in sys.argv:
         for p in HOST.values(): c = cell(p); q = n.setdefault(c, [0, 0]); q[0] += 1; q[1] = (q[1] + hsh(NM[p[0] - 1]) + math.floor(p[1] + 0.5) * 7919 + math.floor(p[3] + 0.5) * 104729) % 1000000007
         return {c: '%d,%d' % tuple(q) for c, q in n.items()}
     key = [0]
-    def answer(q):
-        theirs = {','.join(x.split(',')[:2]): ','.join(x.split(',')[2:]) for x in q.split('|')[1].split(';') if x}; mine = cells(); diff = {c for c in set(mine) | set(theirs) if mine.get(c) != theirs.get(c)}
-        key[0] += 1; h.send('MENDL|%s|%s|%s\x1fabc:%d' % (';'.join(sorted(diff)), names, ';'.join('%s,%d,%.2f,%.2f,%.2f' % ((i,) + tuple(p)) for i, p in HOST.items() if cell(p) in diff), key[0])); return len(diff)
+    def answer(q, forced=''):
+        theirs = {','.join(x.split(',')[:2]): ','.join(x.split(',')[2:]) for x in q.split('|')[1].split(';') if x}; mine = cells(); diff = {c for c in set(mine) | set(theirs) if mine.get(c) != theirs.get(c)} | ({cell(HOST[forced])} if forced else set())
+        key[0] += 1; h.send('MENDL|%s|%s|%s|%s|%s\x1fabc:%d' % (';'.join(sorted(diff)), names, ';'.join('%s,%d,%.2f,%.2f,%.2f' % ((i,) + tuple(p)) for i, p in HOST.items() if cell(p) in diff), q.split('|')[2].split('\x1f')[0], forced, key[0])); return len(diff)
     def parts(t): key[0] += 1; h.send('PARTS|%s\x1fabc:%d' % ('\x1e'.join(t), key[0]))
     def inject(s): lua(1, "local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = %r } return 1" % s, 3); time.sleep(3)
     h.send('IDS|LIST|%s|%s' % (names, body)); r = h.wait('IDS|MAP|', 20); check('les numeros des objets sont mis d\'accord', r is not None, r)
@@ -98,6 +98,9 @@ if 'mend' in sys.argv:
     # one moved at the host's
     time.sleep(6); p = HOST[Y]; p[1] += 2; k = len(h.got); h.send('MENDN|'); q = h.wait('MENDQ|', 20, k); q and answer(q); r = h.wait('MENDW|', 10, k); e = items[Y].split('\x1d'); w = at(Y, -2); e = ['MOVE', str(w), '%.4f' % (float(e[3]) + 2)] + [v for v in e[4:] if not (v.startswith('T') and 'G' in v)]; ok = r is not None and r.split('|')[2].split('\x1f')[0] == Y
     parts(['\x1d'.join(e)]); time.sleep(4); check('un objet deplace chez l\'hote : deplace, pas refait', ok and at(Y) == w and w > 0 and int(val(1, N)) == n0, (r, w, at(Y), val(1, N), n0))
+    # one turned where it stands, on either side: no comparison of places shows it
+    k = len(h.got); time.sleep(6); h.send('MENDN|'); q = h.wait('MENDQ|', 20, k); q and answer(q, Y); r = h.wait('MENDW|', 10, k); check('un objet tourne sur place chez l\'hote : redemande, lui seul', r is not None and r.split('|')[1] == '' and r.split('|')[2].split('\x1f')[0] == Y, r)
+    k = len(h.got); time.sleep(6); lua(1, "MPZ.Mend.Want(%d, '%s') return 1" % (w, NM[HOST[Y][0] - 1]), 3); q = h.wait('MENDQ|', 20, k); q and answer(q); r = h.wait('PARTS|MOVE', 10, k); check('... ou chez l\'invite : dit a l\'hote, avec son numero', r is not None and r.split('\x1d')[1] == Y, (r, [x[:100] for x in h.got[k:]]))
     print('  ', val(1, 'MPZ.Mend.State()')); check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith('RESYNC|ASK')]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
     h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 W = "local W = api.world.GetWorldAPIs() local A, X = W.animals, W.exhibits "

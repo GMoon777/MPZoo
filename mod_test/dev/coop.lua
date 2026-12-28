@@ -1323,7 +1323,7 @@ local function trySend(k, s)   -- true: gone (or lost for good), false: it has t
   if bMissing or bList and nNone > 0 then
     tStats.nLost = (tStats.nLost or 0) + 1
     -- (told by the host: that guest looks at what it has, and is given what it lacks: mend.lua)
-    if HD.tPartMsg[s:match("^%u+")] and MPZ.Mend and not MPZ.bNoMend and not MPZ.sCoopPeer then HD.nMendable = (HD.nMendable or 0) + 1 N.send_to(k, "MENDN|")
+    if HD.tPartMsg[s:match("^%u+")] and MPZ.Mend and not MPZ.bNoMend and not MPZ.sCoopPeer then HD.nMendable = (HD.nMendable or 0) + 1 MPZ.Mend.Force(k, HD.movesOf(s))
     elseif uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have") end   -- (in a commit, it is counted there)
   end
   if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80)) return true end
@@ -1380,15 +1380,28 @@ HD.partsOnly = function(s)
   end
   return true
 end
+HD.movesOf = function(s)   -- the parts moved, turned or painted by a message (numbers of the host): what no comparison of places shows
+  local r = {}
+  for sId in ("\30" .. s):gmatch("\30%u*|?MOVE[|\29][\1\3]?(%d+)") do r[#r + 1] = math.tointeger(tonumber(sId)) end
+  return r
+end
 HD.kind = function(sKey, s)
   local t = HD.US.tKind
-  if t[sKey] ~= false then t[sKey] = HD.partsOnly(s) end
+  if t[sKey] == false then return end
+  if not HD.partsOnly(s) then t[sKey] = false return end
+  t[sKey] = t[sKey] or {}
+  for _, id in ipairs(HD.movesOf(s)) do table.insert(t[sKey], id) end
 end
--- of an undo a guest refused ("name~number,..."): were they all changes of parts only?
+-- of an undo a guest refused ("name~number,..."): were they all changes of parts only? The parts they moved, or nil
 HD.kindsOf = function(sNames)
-  local n = 0
-  for sKey in tostring(sNames or ""):gmatch("([^,]+)~%d+") do n = n + 1 if HD.US.tKind[sKey] ~= true then return false end end
-  return n > 0
+  local n, r = 0, {}
+  for sKey in tostring(sNames or ""):gmatch("([^,]+)~%d+") do
+    local t = HD.US.tKind[sKey]
+    n = n + 1
+    if not t then return nil end
+    for _, id in ipairs(t) do r[#r + 1] = id end
+  end
+  return n > 0 and r or nil
 end
 -- to one peer only, in its turn. bKey: a change with a name of its own (undosync.lua)
 HD.tell = function(k, s, bKey)
@@ -1832,7 +1845,8 @@ HD.mendAll = function(id, sName, bGone)
   if not MPZ.Mend or MPZ.bNoMend then return end
   if not MPZ.sCoopPeer then
     HD.nMendable = (HD.nMendable or 0) + 1
-    for _, k in ipairs(peers()) do N.send_to(k, "MENDN|") end
+    HD.tMended[#HD.tMended + 1] = { id = id, s = sName }
+    for _, k in ipairs(peers()) do MPZ.Mend.Force(k, { id }) end
     return
   end
   local tAt
@@ -1841,7 +1855,22 @@ HD.mendAll = function(id, sName, bGone)
     if not tAt then return end
   end
   HD.nMendable = (HD.nMendable or 0) + 1
+  HD.tMended[#HD.tMended + 1] = { id = id, s = sName, tAt = tAt }
   MPZ.Mend.Want(id, sName, tAt)
+end
+HD.tMended = {}   -- those of the change that is being made
+-- The game undid its last step, or did it again (undosync.lua). The changes in it that were put right by comparing the parts are unknown to the
+-- others under their name: those parts are compared once more
+HD.took = function(sWhat)
+  local t = HD.US:Took(sWhat)
+  for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and t or {}) do
+    for _, x in ipairs(HD.US.tMend[k] or {}) do
+      local bHere = PL:GetPartResourceName(x.id) == x.s
+      if MPZ.sCoopPeer then if bHere then MPZ.Mend.Want(x.id, x.s) elseif x.tAt then MPZ.Mend.Want(x.id, x.s, x.tAt) end
+      else for _, p in ipairs(peers()) do MPZ.Mend.Force(p, bHere and { x.id } or {}) end end
+    end
+  end
+  return t
 end
 -- The roofs of the habitats: the change list does not say what is asked for which habitat, so what the tool asks it is noted. Not one
 -- message told of a roof before (25/12/2026): it was in one game only. Noted for the last few change lists only, forgotten once told
@@ -2002,7 +2031,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if not bRemote then
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
     local nSent0, nLost0, nMend0 = tStats.nSent, tStats.nLost or 0, HD.nMendable or 0
-    MPZ.bInCommit = true
+    MPZ.bInCommit, HD.tMended = true, {}
     HD.sKey = HD.US:Key()
     sName = HD.sKey
     local sNext = HD.sNext and MPZ.nTicks - HD.nNext < 600 and HD.sNext
@@ -2351,6 +2380,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and (HD.nMendable or 0) == nMend0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
+    if HD.tMended[1] then HD.US.tMend[sName] = HD.tMended HD.tMended = {} end
     if sWhy then uncovered(sWhy)
     elseif tStats.nSent == nSent0 and not fnAfterCommit then
       -- nothing the others have to know: nor its undo. Unless it was told before it was made, with a name (HD.nextName)
@@ -2432,7 +2462,7 @@ local function undoRedo(sWhat, prev)
       HD.nRide = (HD.nRide or 0) + 1
       -- the others are told which changes went or came back, by their names: their last step may be another one (undosync.lua).
       -- A step this session did not see made has none: nobody else has it to undo, their answer is a refusal (the zoo is shared).
-      local t = HD.US:Took(sWhat)
+      local t = HD.took(sWhat)
       local x = t and HD.US:Text(t) or not t and "?~1"
       if x then out(sWhat .. "|" .. x) end
       MPZ.Coop.tFences = {}
@@ -2543,7 +2573,7 @@ local NP = setmetatable({ send = function(s)
   return N.send(s)
 end }, { __index = N })
 MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, NextName = HD.nextName, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
-MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, hands = acquire,
+MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, uncovered = HD.uncovered, hands = function() acquire() wait(function() return not api.undo.IsBusy() end) end,
   -- something built here is not told, or not answered, yet
   busy = function(k) return tQueue[k] ~= nil or HD.nLater > 0 or not tMapped[k] or next(tPend[k] or {}) ~= nil or #bpq(tBpMineOf, k) > 0 end }
 MPZ.tTasks = MPZ.tTasks or {}
@@ -4423,7 +4453,7 @@ HD.undoStep = function(sWhat)
   if sWhat == "UNDO" then t = prevUndo() else t = prevRedo() end
   if t == nil then return nil end
   wait(function() return api.undo.IsOperationComplete(t) end)
-  return HD.US:Took(sWhat) or {}
+  return HD.took(sWhat) or {}
 end
 HD.undoTold = function(a)
   -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
@@ -4656,7 +4686,7 @@ HD.atTools(function()
               end)
             end
             if (a[1] == "REFUSED" or a[1] == "ERROR") and (a[2] == "UNDO" or a[2] == "REDO") then
-              if not MPZ.sCoopPeer and MPZ.Mend and not MPZ.bNoMend and HD.kindsOf(a[3]) then L("an undo guest " .. k .. " could not do: only parts, it looks at those it has") N.send_to(k, "MENDN|")
+              if not MPZ.sCoopPeer and MPZ.Mend and not MPZ.bNoMend and HD.kindsOf(a[3]) then L("an undo guest " .. k .. " could not do: only parts, it looks at those it has") MPZ.Mend.Force(k, HD.kindsOf(a[3]))
               else uncovered("an undo the other game could not do") end
             end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end

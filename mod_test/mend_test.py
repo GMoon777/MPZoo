@@ -16,7 +16,8 @@ W = { placement = PL, scenery_puppets = { PlacementIDToEntityID = function(_, id
   transform = { CalculateWorldPosition = function(_, e) local p = part(e) return vec(p.x, p.y, p.z) end,
     CalculateWorldTransform = function(_, e) local p = part(e) return { GetPos = function() return vec(p.x, p.y, p.z) end, GetOr = function() return { GetF = function() return vec(p.f or 0, 0, 1) end, GetU = function() return vec(0, 1, 0) end } end } end } }
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end } }
-MPZ = { log = function(s) LOG[#LOG + 1] = s end, Link = { sRole = sRole }, PartSet = { FromCopy = function(p, id) p.sCol = part(id).col end } }
+SHARING, ASKED = false, {}
+MPZ = { Drift = { nAsked = 0, Sharing = function() return SHARING end, Ask = function(x) if not SOON then MPZ.Drift.nAsked = MPZ.Drift.nAsked + 1 ASKED[#ASKED + 1] = x end end }, log = function(s) LOG[#LOG + 1] = s end, Link = { sRole = sRole }, PartSet = { FromCopy = function(p, id) p.sCol = part(id).col end } }
 IDS, SENT, BUSY, FROM = {}, {}, false, 1
 local H = {}
 local function put(id, b, n) local t = {} for i = 0, 9 do t[i] = tonumber(b[n + i]) end local p = P[id] p.x, p.y, p.z, p.f, p.n, p.col = t[0], t[1], t[2], t[3], t[9], b[n + 10] and b[n + 10]:match("^c(.*)") or p.col end
@@ -40,7 +41,7 @@ H.IDMAP = function(a) for m, t in a[2]:gmatch("(%d+):(%d+)") do IDS[tonumber(m)]
 local function send(_, s) OUT[#OUT + 1] = s return #s end
 MPZ.Coop = { H = H, tInject = {}, N = { send = function(s) return send(1, s) end, send_to = send }, IdsOf = function() return IDS end, From = function() return FROM end, Exists = function(id) return P[id] ~= nil end,
   TheirId = function(_, id) return IDS[id] or nil end }
-MPZ.Coop.Mend = { sent = function(id) return SENT[id] end, hands = function() end, busy = function() return BUSY end, delete = H.DELETE, name = function(s) return not s:find("^BAD") end,
+MPZ.Coop.Mend = { sent = function(id) return SENT[id] end, uncovered = function(x) SHARED = x end, hands = function() HANDS = (HANDS or 0) + 1 end, busy = function() return BUSY end, delete = H.DELETE, name = function(s) return not s:find("^BAD") end,
   text = function(p) return p.sCol and "|c" .. p.sCol .. "|" or "" end, group = function(_, id) return part(id).grp and "|TG" .. part(id).grp or "" end,
   tell = function(k, s) send(k, (s:gsub("\3(%d+)\4", function(i) return tostring(IDS[tonumber(i)] or 0) end))) end }
 function RECV(s, k)
@@ -134,5 +135,46 @@ C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); K = lup
 po = K.eval('HD.partsOnly'); X = '|'.join(['1'] * 10); Y = X.replace('|', '\x1d')
 check('un objet pose, deplace, enleve : tout se voit en comparant', all(po(x) for x in ('PLACE|5|bench|' + X, 'PLACE|5|bench|' + X + '|T0', 'MOVE|\x015\x02|' + X, 'MOVE|\x015\x02|' + X + '|T0G7:1', 'DELETE|\x015\x02~a', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1d\x1dt1:\x1eMOVE\x1d\x035\x04\x1d' + Y)))
 check('sol aplani, couleur seule, chemin, manege, plan : non', not any(po(x) for x in ('PLACE|5|bench|' + X + '|T2', 'MOVE|\x015\x02|' + X + '||t1:', 'PATH|1', 'PARTS|RIDE\x1dx\x1dy\x1d0', 'BLUEPRINT|x', 'TERRAIN|1', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1dT2G4N')))
-K.execute('HD.kind("a:1", "DELETE|5~x") HD.kind("a:2", "DELETE|5~x") HD.kind("a:2", "TERRAIN|1") HD.kind("a:2", "DELETE|5~x")'); f = K.eval('HD.kindsOf'); check('annulation refusee : zoo entier des qu\'un des changements n\'est pas d\'objets seuls', f('a:1~1') and not f('a:1~1,a:2~1') and not f('a:3~1') and not f(None) and not f('?~1'))
+K.execute('HD.kind("a:9", "PARTS|MOVE\\29\\0037\\4\\29" .. ("1\\29"):rep(10):sub(1, -2)) HD.kind("a:8", "MOVE|\\00142\\2|" .. ("1|"):rep(10):sub(1, -2)) HD.kind("a:1", "DELETE|5~x") HD.kind("a:2", "DELETE|5~x") HD.kind("a:2", "TERRAIN|1") HD.kind("a:2", "DELETE|5~x")'); f = K.eval('HD.kindsOf'); check('annulation refusee : zoo entier des qu\'un des changements n\'est pas d\'objets seuls', f('a:1~1') and not f('a:1~1,a:2~1') and not f('a:3~1') and not f(None) and not f('?~1'))
+check('... et les objets deplaces sont retenus : la comparaison ne les verrait pas', list(f('a:9~1,a:8~3,a:1~1').values()) == [7, 42], f('a:9~1,a:8~3'))
+# what the review of 28/12/2026 found
+def num(L): return L.eval('(function() local n = 0 for _ in pairs(P) do n = n + 1 end return n end)()')
+def asked(p, cmd=''): p.g.execute('NOW = NOW + 30 ' + cmd + ' MPZ.Mend.Ask()'); p.h.execute('NOW = NOW + 30'); p.g.globals().RECV(p.g.globals().INJ(), 0)
+def place(p, name, x, z): a = p.h.globals().ADD(name, x, 2, z); r = p.g.globals().RECV('PARTS|' + '\x1d'.join(['PLACE', str(a), name, str(x), '2', str(z), '0', '0', '1', '0', '1', '0', '1']), 1); p.h.globals().RECV(r, 1); return a
+s = Pair(); zoo(s, 60); s.g.globals().ADD('bench', 10, 2, 10); s.g.execute('SHARING = true'); s.mend(); check('le zoo de l\'invite va etre partage : rien ne lui est retire', num(s.g) == 61 and not [x for x in s.log if 'MENDQ' in x])
+s = Pair(); zoo(s, 60); s.g.globals().ADD('bench', 10, 2, 10); asked(s); s.g.execute('SHARING = true'); s.pump(); check('... meme decide pendant la question', num(s.g) == 61)
+s = Pair(); zoo(s, 60); asked(s)
+for i in range(80): place(s, 'wall', i % 10, i // 10)
+s.pump(); check('l\'hote construit 80 murs pendant la question : pas un en double', s.same() and s.numbers() and num(s.g) == 140, (num(s.h), num(s.g)))
+for what, cmd in (('tourne', 'P[%d].f = 1'), ('leve de 5 m', 'P[%d].y = 7'), ('repeint', 'P[%d].col = "red"'), ('agrandi', 'P[%d].n = 2'), ('deplace de 30 cm', 'P[%d].x = 20.3'), ('emmene loin', 'P[%d].x = -200')):
+    ok = []
+    for me, no in ((0, 1), (1, 0)):
+        s = Pair(); zoo(s, 60); ab = s.both('bench', 20, 2, 20, num=False); s.both('bench', 26, 2, 20, num=False); (s.h, s.g)[me].execute(cmd % ab[me])
+        s.h.execute('MPZ.Mend.Force(1, { %d })' % ab[0]) if me == 0 else s.g.execute('MPZ.Mend.Want(%d, "bench")' % ab[1])
+        s.pump(); v = [L.eval('P[%d] and table.concat({ P[%d].x, P[%d].y, tostring(P[%d].f), tostring(P[%d].n), tostring(P[%d].col) }, " ")' % ((i,) * 6)) for L, i in ((s.h, ab[0]), (s.g, ab[1]))]
+        ok.append(v[0] and [float(x) if x.replace('.', '').replace('-', '').isdigit() else x for x in v[0].split()][:2] == [float(x) if x.replace('.', '').replace('-', '').isdigit() else x for x in v[1].split()][:2] and (what != 'repeint' or v[0].endswith('red') and v[1].endswith('red')) and (what not in ('tourne',) or (float(s.h.eval('P[%d].f' % ab[0])), float(s.g.eval('P[%d].f' % ab[1]))) == (1, 1)) and (what != 'agrandi' or (float(s.h.eval('P[%d].n' % ab[0])), float(s.g.eval('P[%d].n' % ab[1]))) == (2, 2)) and num(s.h) == num(s.g) == 62 or v)
+    check('un objet sans numero %s, par l\'hote puis par l\'invite : refait en place chez l\'autre' % what, ok == [True, True], ok)
+s = Pair(); zoo(s, 30)
+for i in range(400): s.both('wall', i % 20, 2, i // 20, num=False)
+s.h.execute('local t = {} for id, p in pairs(P) do if p.s == "wall" then p.x = p.x + 100 t[#t + 1] = id end end MPZ.Mend.Force(1, t)'); s.g.execute('SOON = true'); s.pump(); s.g.execute('MPZ.Mend.Same() MPZ.Mend.Again()'); n = s.g.eval('#ASKED'); s.g.execute('SOON = false MPZ.Mend.Again() MPZ.Mend.Again()')
+check('trop d\'objets deplaces, autant de chaque cote : le zoo est demande, une fois, des que c\'est permis', n == 0 and s.g.eval('#ASKED') == 1, (n, s.g.eval('#ASKED')))
+GONE = 'local p = P[%d] P[%d] = nil MPZ.Mend.Want(%d, p.s, { s = p.s, x = p.x, y = p.y, z = p.z })'
+s = Pair(); zoo(s, 60); A = s.both('lamp', 20, 2, 20, num=False); B = s.both('lamp', 124, 2, 24, num=False); C2 = s.both('lamp', 20, 2, 60, num=False)
+s.g.execute('NOW = NOW + 30 ' + GONE % ((A[1],) * 3)); s.g.globals().RECV(s.g.globals().INJ(), 0); s.g.execute('NOW = NOW + 1 ' + GONE % ((B[1],) * 3) + ' P[%d].x = P[%d].x + 9 MPZ.Mend.Want(%d, "lamp")' % ((C2[1],) * 3)); s.pump(); s.g.execute('NOW = NOW + 10 MPZ.Mend.Again()'); s.pump()
+check('l\'invite enleve et deplace encore pendant la question : rien n\'est defait, l\'hote suit', s.same() and num(s.g) == 61 and s.g.eval('P[%d].x' % C2[1]) == 29, (num(s.h), num(s.g), s.log[-5:]))
+s = Pair(); z = zoo(s, 60); s.g.execute('MPZ.Mend.Want(%d, P[%d].s) P[%d].x = P[%d].x + 5' % ((z[4][1],) * 4)); s.pump(); check('un objet qui a un numero, change sous un nom inconnu de l\'hote (annulation) : l\'hote suit', s.same() and s.numbers(), s.log[-4:])
+s = Pair(); z = zoo(s, 60); a, b = s.both('FAC_Shop', 20, 2, 20, num=False); s.h.execute('P[%d].x = 40 MPZ.Mend.Force(1, { %d })' % (a, a)); s.pump(); check('une boutique deplacee : la meme, deplacee', s.g.eval('P[%d].x' % b) == 40 and s.same(), s.log[-3:])
+s = Pair(); z = zoo(s, 60); a, b = s.both('FAC_Shop', 20, 2, 20, num=False); s.both('FAC_Shop', 30, 2, 20, num=False); s.h.execute('for _, p in pairs(P) do if p.s == "FAC_Shop" then p.x = p.x + 40 end end'); s.mend(); check('deux boutiques qu\'on ne peut distinguer : aucune demolie, le zoo sera demande', num(s.g) == 62 and s.g.eval('MPZ.Mend.Failed()'), (num(s.g), s.log[-3:]))
+s = Pair(); zoo(s, 20); s.h.execute('for i = 0, 89 do local id = ADD("wall", i % 10, 2, i // 10) P[id].grp = "7" end'); s.mend(); check('un batiment de 90 murs : un seul message, un seul groupe', s.same() and len([x for x in s.log if x.startswith('h>g PARTS')]) == 1)
+s = Pair(); z = zoo(s, 60); s.g.execute('P[%d] = nil' % z[0][1]); asked(s); s.h.globals().RECV(s.g.globals().TAKE(), 1); old = s.h.globals().TAKE(); y = s.g.globals().ADD('bench', s.h.eval('P[%d].x' % z[0][0]) + 2, 2, s.h.eval('P[%d].z' % z[0][0])); asked(s); r = s.g.globals().RECV(old, 1); check('une vieille reponse n\'est pas comparee', 'REFUSED' in r and s.g.eval('P[%d] ~= nil' % y), r)
+s = Pair(); zoo(s, 30); s.g.globals().ADD('BAD_Track', 1, 2, 1); s.mend(); check('un morceau de manege n\'est jamais touche', num(s.g) == 31 and not s.g.eval('MPZ.Mend.sFail'))
+s = Pair(); z = zoo(s, 60); s.g.execute('P[%d] = nil' % z[0][1]); s.h.execute('HANDS = 0'); s.mend(); check('l\'hote pose ce qu\'il tient avant de repondre, les deux fois', s.h.eval('HANDS') == 2, s.h.eval('HANDS'))
+s = Pair(); zoo(s, 60); b = s.g.globals().ADD('FAC_Shop', 5, 2, 5); s.g.execute('MPZ.Mend.Want(%d, "FAC_Shop")' % b); s.pump(); check('une boutique de l\'invite que l\'hote n\'a pas : gardee, son zoo est partage comme avant', num(s.g) == 61 and s.g.eval('SHARED ~= nil'))
+# an undo of what the comparison had put right (coop.lua: HD.mendAll, HD.took), with the steps of undosync.lua
+for role in ('host', 'guest'):
+    U = lupa.LuaRuntime(unpack_returned_tuples=True); U.execute('MPZ = { sCoopPeer = %s, Mend = { Force = function(k, t) SAID = (SAID or "") .. "F" .. k .. ":" .. table.concat(t, ",") .. " " end, Want = function(id, s, at) SAID = (SAID or "") .. "W" .. id .. (at and "@" .. at.x or "") .. " " end } } P = { [5] = "lamp", [6] = "lamp" } PL = { GetPartResourceName = function(_, id) return P[id] end } HD, tStartParts = {}, { { id = 6, s = "lamp", x = 33 } } peers = function() return { 1, 2 } end' % ('nil' if role == 'host' else '"host"'))
+    U.execute(open(os.path.join(HERE, 'dev', 'undosync.lua'), encoding='utf8').read().replace('return M', '')); U.execute('HD.US = MPZ.UndoSync.New("g") ' + C[C.index('HD.mendAll = function(id, sName, bGone)'):C.index('HD.uncovered = function') if C.index('HD.uncovered = function') > C.index('HD.mendAll = function(id, sName, bGone)') else C.index('  return t\nend\n', C.index('HD.took = function(sWhat)')) + len('  return t\nend\n')])
+    U.execute('function DO(id, bGone) HD.tMended = {} HD.mendAll(id, "lamp", bGone) local k = HD.US:Key() HD.US.tMend[k] = HD.tMended HD.US:Quiet(k) HD.US:Made({ k }) HD.US:Mark() SAID = "" end DO(5)')
+    U.execute('HD.took("UNDO")'); a = U.eval('SAID'); U.execute('P[6] = nil DO(6, true) P[6] = "lamp" HD.took("UNDO")'); b = U.eval('SAID'); U.execute('SAID = "" P[6] = nil HD.took("REDO")'); d = U.eval('SAID')
+    want = ('F1:5 F2:5 ', 'F1:6 F2:6 ', 'F1: F2: ') if role == 'host' else ('W5 ', 'W6 ', 'W6@33 '); check('annuler puis refaire ce qui avait ete repare (%s) : dit aux autres' % role, (a, b, d) == want, (a, b, d))
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

@@ -34,7 +34,7 @@ RAW = {
 }
 undo = {}
 WORLD = "zoo 1"
-HD = {}
+HD = { took = function(w) return HD.US:Took(w) end }
 PUP = { PlacementIDToAllEntityIDs = function(self, id) if OPEN then return { id } end return nil end }
 api = { world = { GetWorldAPIs = function() return { scenery_puppets = PUP, ModeHelperComponent = { GetCurrentMode = function() return MODE end } } end, GetActive = function() return 1 end, GetScript = function() return WORLD end }, undo = undo, time = { GetTotalTimeUnscaled = function() return 1 end } }
 -- a session of coop.lua: the part of the file that minds the tool's preview, as it is

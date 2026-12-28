@@ -159,7 +159,7 @@ MPZ.Coop.H.DRIFT = function(a)
       end
       -- the parts: only those that differ are made, moved or taken away (mend.lua). The zoo is asked for only when that did not help
       if k == "parts" and MPZ.Mend and not MPZ.bNoMend then
-        if M.tBad[k] % 3 == 2 then MPZ.Mend.Ask() end   -- (what was put off: below)
+        if M.tBad[k] % 3 == 2 and not MPZ.Mend.Failed() then MPZ.Mend.Ask() end   -- (what was put off: below)
         bList = M.tBad[k] < 9 and not MPZ.Mend.Failed()
       end
       if M.tBad[k] >= 3 and not bList then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
