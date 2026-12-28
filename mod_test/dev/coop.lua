@@ -5614,7 +5614,9 @@ local function applyBarrier(a, bLocal)
         if not tHabNew[n] then
           if a[6] and a[6] ~= "" then tHabNew[n] = HD.freeHabitat(n, tHabNew)
           elseif a.bPlan then tHabGone[n] = true
-          else error("no habitat behind the panel " .. sKey) end
+          -- (the game works out by itself whose fence it is. Refused, the whole edit was missing in both guests' games for 77 s, until the fences were
+          -- compared, 27/12/2026)
+          else tHabGone[n] = true tOdd[#tOdd + 1] = "no habitat behind the panel " .. sKey end
         end
         end
       else

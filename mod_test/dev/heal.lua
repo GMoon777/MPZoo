@@ -173,6 +173,8 @@ end
 local function give(k, s) M.nGiven = M.nGiven + 1 HD.toPeer(k, s) end
 local function over(k, job, bOk, sWhy)
   M.tJobs[k] = nil
+  local x = M.tLakeTry[k]
+  if x and x.bGround == true then x.bGround, x.n, x.tAgain = "done", 1, now() + 2 end   -- (the ground is another one now: two more tries for the lake)
   L("guest " .. k .. ": " .. (bOk and "as the host's again" or "NOT put right") .. " after " .. job.n .. " look(s), " .. tostring(sWhy))
   if bOk then M.nDone = M.nDone + 1 return end
   M.tGaveUp[k] = now()
@@ -281,7 +283,7 @@ M.Lakes = function(k, a)
   local tK = {} for _, p in ipairs(tMissing) do tK[#tK + 1] = "-" .. p.s end for _, p in ipairs(tExtra) do tK[#tK + 1] = "+" .. p.s end
   local sKey = table.concat(tK, ";") .. "|" .. nLevel
   local x = M.tLakeTry[k]
-  if not x or now() - x.t > 600 or x.sKey ~= sKey and x.nAll < 12 then x = { n = 0, t = now(), nAll = x and now() - x.t <= 600 and x.nAll or 0, tAgain = x and x.tAgain } M.tLakeTry[k] = x end
+  if not x or now() - x.t > 600 or x.sKey ~= sKey and x.nAll < 12 then x = { n = 0, t = now(), nAll = x and now() - x.t <= 600 and x.nAll or 0, tAgain = x and x.tAgain, bGround = x and x.bGround } M.tLakeTry[k] = x end
   x.sKey = sKey
   if x.tAgain or x.n > 3 then return end
   x.nAll = x.nAll + 1
@@ -303,6 +305,9 @@ M.Lakes = function(k, a)
       if best then give(k, best) n = n + 1 end
     end
   end
+  -- A guest's game that refuses a lake twice has another ground there (189,7,-280 and 168,7,-313, 27/12/2026: refused until the next load). The ground
+  -- is put right first; then the lake is given again (over, above).
+  if x.n == 2 and #tMissing > 0 and not x.bGround and M.Start(k, tMissing) then x.bGround = true end
   if n > 0 then x.tAgain = now() + 6
   elseif x.n <= 4 and MPZ.Link and MPZ.Link.Differs then x.n = 9 pcall(MPZ.Link.Differs, k, "the lakes are not the same", true) end
 end

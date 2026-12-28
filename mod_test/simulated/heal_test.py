@@ -35,7 +35,7 @@ H.TERRAIN = function(a) assert(a[3] == "AddPlaneFlattenWithLakeSupportToChangeLi
   assert(#t == 7 and t[1] == "z" and a[5] == "h") if HARD then return "OK|TERRAIN" end local p, o = points(t[2]:sub(2))[1], points(t[6]:sub(2))[1] HILLS[#HILLS + 1] = { x = p.x, z = p.z, r = tonumber(t[3]:sub(2)), to = o.y } return "OK|TERRAIN" end
 H.CKPT = function() return "OK|CKPT" end
 H.LAKE = function(a) if a[2] == "del" then for _, p in ipairs(points(a[3])) do for i = #LAKES, 1, -1 do if math.abs(LAKES[i].x - p.x) < 1 then table.remove(LAKES, i) end end end
-  elseif not NOLAKE then local p = points(a[3]:match("v([^~]+)"))[1] LAKES[#LAKES + 1] = { x = p.x + 2, z = p.z } end return "OK|LAKE" end
+  elseif not NOLAKE and not (NEEDHOLE and ground(12.07, 5.07) > NEEDHOLE) then local p = points(a[3]:match("v([^~]+)"))[1] LAKES[#LAKES + 1] = { x = p.x + 2, z = p.z } end return "OK|LAKE" end
 function recv(s, k) FROM = k or 1 local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return H[a[1]](a) end
 function frame() NOW = NOW + 0.5 for _, c in ipairs(TASKS) do if coroutine.status(c) ~= "dead" then local ok, e = coroutine.resume(c) if not ok then error(e) end end end end
 function take() local s = SENT SENT = {} return s end
@@ -97,7 +97,9 @@ ADD = 'LAKE|add|v%s,0,%s~n1|0'
 p = Pair(); p.both('LAKES[1] = { x = 100, z = 0 }'); p.H.execute('LAKES[2] = { x = 12, z = 5 }'); p.G.execute('LAKES[2] = { x = 60, z = 60 }'); p.built(ADD % (10, 5)); p.built(ADD % (200, 5)); p.H.execute('ASKED = 1'); p.run()
 check('lakes: the missing one is filled, the one too many emptied', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen, p.told()))
 p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 }'); p.built(ADD % (10, 5)); p.G.execute('NOLAKE = true'); p.H.execute('ASKED = 1'); p.run()
-check('... that can\'t be filled: three tries, told once', len(p.told()) == 1 and sum(s.startswith('LAKE') for s in p.seen) == 3, (p.seen, p.told()))
+check('... that can\'t be filled: four tries, the ground looked at once in between, told once', len(p.told()) == 1 and sum(s.startswith('LAKE') for s in p.seen) == 4 and sum(s.startswith('HEAL|') for s in p.seen) == 1, (p.seen, p.told()))
+p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 } HILLS[1] = { x = 12, z = 5, r = 3, h = -3 }'); p.built(ADD % (10, 5)); p.G.execute('NEEDHOLE = -2'); p.H.execute('ASKED = 1'); p.run()
+check('... refused because the hole is not dug there: the ground first, then the lake, nobody is told', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen[-3:], p.told()))
 # the water of a tank, 27/12/2026: the game fills it by itself, no message was ever sent for it
 p = Pair(); p.H.execute('''LAKES[1] = { x = 12, z = 5 } MPZ.Coop.HD.lakeAsMsg = function(s) local x, z = s:match("^([^,]+),[^,]+,([^,]+)") return "LAKE|add|v" .. x - 2 .. ",0," .. z .. "~sTank|0|fix" end'''); p.H.execute('ASKED = 1'); p.run()
 check('... one no message told: made from what the host has', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen, p.told()))
