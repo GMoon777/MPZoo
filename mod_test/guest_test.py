@@ -1,6 +1,6 @@
 """One PC only, the other way round: this script is the host, the game of this PC is its guest. It loads the zoo a real host sent (kept by
 solo_test.py record), then the host's animals are born, die and are bought without a load. For what needs a real game but not two.
-  python guest_test.py   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
+  python guest_test.py [mend | soak]   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
 import re, sys, time, os, struct, socket, threading
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
@@ -30,9 +30,17 @@ class Host:
                     (n,) = struct.unpack('<I', self.buf[:4])
                     if len(self.buf) < 4 + n: break
                     f, self.buf = self.buf[4:4 + n], self.buf[4 + n:]; s = f.decode('utf-8', 'replace')
+                    if self.soak: self.play(s); continue
                     if s.split('|')[0] not in ('KA', 'PONG', 'OK'): self.got.append(s)
                     if s.split('|')[0] in ('PARTS', 'CHUNKS', 'SET', 'UNDO'): self.send('OK|' + s.split('|')[0])
         except Exception as e: self.err = repr(e)
+    soak = False
+    def play(self, s):   # (soak: a host that has made what it is told, with a number of its own for each part)
+        a = s.split('\x1f')[0].split('|')
+        if a[0] in ('PARTS', 'PLACE'): self.send('OK|%s|%s' % (a[0], ','.join('%s:%d' % (x, 9100000 + int(x)) for x in re.findall('PLACE\x1d(\\d+)', s)) if a[0] == 'PARTS' else '%s|%d' % (a[1], 9100000 + int(a[1]))))
+        elif a[0] in ('MOVE', 'DELETE'): self.send('OK|%s|%s' % (a[0], a[1]))
+        elif a[0] in ('UNDO', 'REDO', 'CHUNKS', 'BARRIER', 'PATH', 'LPRINT', 'HPRINT', 'TERRAIN', 'CKPT', 'LAKE', 'STAMP', 'SET'): self.send('OK|' + a[0])
+        if a[0] not in ('KA', 'PONG'): self.got.append(s)
     def wait(self, prefix, sec=30, since=0):
         t = time.time()
         while time.time() - t < sec:
@@ -60,6 +68,19 @@ for x in ('SPEED|1|1', 'LOBBY|WAIT|done'): h.send(x)
 time.sleep(8)
 MODS = "tostring(MPZ.Twin ~= nil) .. tostring(MPZ.Exhibit ~= nil) .. tostring(MPZ.sCoopPeer) .. ' ' .. tostring(MPZ.bSession)"
 print('  ', val(1, MODS), val(1, 'MPZ.Link.State()'))
+if 'soak' in sys.argv:
+    h.soak = True; key = [0]; SYNCS = 'MPZ.Link.nSyncs'; n0 = val(1, SYNCS)
+    class G:
+        ids = {}; got = h.got
+        def send(self, s): h.send(s)
+        def pump(self, sec): time.sleep(sec)
+    g = G()
+    def tell(s): key[0] += 1; n = len(h.got); h.send('%s\x1fabc:%d' % (s, key[0])); return n, 'abc:%d' % key[0]
+    def told(s): return s.split('\x1f')[0]
+    def named(s): return s.split('\x1f')[1] if '\x1f' in s else None
+    name = named; exec(open(os.path.join(HERE, 'soak_rand.py'), encoding='utf8').read())
+    check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith(('RESYNC|ASK', 'HANDOFF|ASK'))]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
+    h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 if 'mend' in sys.argv:
     # ---- parts that are not the same in the two zoos (what the host has: recorded by solo_test.py mend record)
     import math
