@@ -3,7 +3,7 @@ redo, hour and speed. Every few minutes both stop and the two zoos are compared:
 have been sent again, and the games hold.      python long_test.py [minutes, 180 by default] [seed] [minutes between two comparisons, 8]
 With a fourth argument, it stops at the first difference (to look for its cause in the logs).
 With the word life in the fourth place, the zoo lives too. About once a minute an animal is born, dies or is sold, somebody is hired or a building is placed: what made
-the zoo be sent again in real games. With far too, the two players are far from each other (slownet.py) and more happens. A reload does not stop the test: each one is told with its reason, and how many that makes per hour."""
+the zoo be sent again in real games. With far too, the two players are far from each other (slownet.py) and more happens; with paths, mostly paths and ground. A reload does not stop the test: each one is told with its reason, and how many that makes per hour."""
 import os, random, sys, time
 from tlib import *
 from path2_test import MSG, line, diff
@@ -14,9 +14,11 @@ EVERY, STOP = float(sys.argv[3]) if len(sys.argv) > 3 else 8, len(sys.argv) > 4 
 SPOTS = [(x, z) for x in (100, 140, 180, 220) for z in (-420, -380, -340, -300)]
 ANIMALS = "(function() local n=0 for _ in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do n=n+1 end return n end)()"
 STAT = "(function() local s=MPZ.Coop.tStats return s.nOk..' ok, '..s.nRefused..' refused, '..s.nError..' error, '..(s.nLost or 0)..' lost, '..math.floor(collectgarbage('count')/1024)..' MB of Lua' end)()"
+PATHS = 'paths' in sys.argv   # mostly paths, over ground that is raised and dug all the time: where two games may judge a slope differently
 def start(pc):
     """one change of one player, started without waiting for its end"""
     x, z = rnd.choice(SPOTS); x += rnd.uniform(-6, 6); z += rnd.uniform(-6, 6); k = rnd.random()
+    if PATHS: k = 0.1 if k < 0.1 else 0.5 if k < 0.45 else 0.6 if k < 0.8 else 0.8 if k < 0.96 else 0.95
     if k < 0.3: s = "MPZ.tGroup={sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',n=%d,x=%.2f,y=2.25,z=%.2f} return dofile('%st_group.lua')" % (rnd.randint(1, 8), x, z, D)
     elif k < 0.4: s = "MPZ.tGroup={sOp='MOVE',x=%.2f,y=2.25,z=%.2f} return dofile('%st_group.lua')" % (x, z, D)
     elif k < 0.55: s = "MPZ.tPath={sMsg=[[%s]],x0=%.2f,z0=%.2f,x1=%.2f,z1=%.2f,nAct=1} return dofile('%st_path2.lua')" % (MSG, x - 9, z, x + 9, z + rnd.uniform(-5, 5), D)
