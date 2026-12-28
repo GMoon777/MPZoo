@@ -479,6 +479,12 @@ end
 -- What a guest did in the moment before it heard of the new zoo came too late for that zoo and was refused, and its own game lost it with the
 -- load (a guest's last strokes of the brush, 26/12/2026). The guests that are about to load stop first and say so; the zoo is saved then. One
 -- that does not answer is waited for four seconds. True: still waiting.
+-- (Four seconds with nothing left to read: a host just back from the hub has up to a minute of messages before it, that answer is behind them, and the zoo
+-- was saved without what the guest had built. Made afterwards, it was told to nobody who could use it: the guest's numbers had changed with the load.)
+local function unread()
+  local C = MPZ.Coop or {}
+  return #(C.tInject or {}) + #(M.tAhead or {}) + #(M.tBuf or {}) > 0 or C.HD and C.HD.bSettling or false
+end
 M.Halting = function(tOnly, t)
   if not (M.bPlayed and MPZ.Coop and MPZ.Coop.Rejoin) or M.nSyncExclude or MPZ.bNoHalt then M.tHalt = nil return false end
   if not M.tHalt then
@@ -490,9 +496,11 @@ M.Halting = function(tOnly, t)
         sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "") .. "|halt")
       end
     end
-    M.tHalt = { t = t, k = r }
+    M.tHalt = { t = t, t0 = t, k = r }
     return n > 0
   end
+  if t - M.tHalt.t0 < 60 and unread() then M.tHalt.t = t return true end
+  if t - M.tHalt.t0 < 60 and t - (M.tDry or 0) > 0.5 then M.tHalt.t = t end
   if t - M.tHalt.t > 4 then L("a guest did not say that it stopped: the zoo is saved without waiting any longer") return false end
   for k, b in global.pairs(M.tHalt.k) do if b and M.tPeers[k] then return true end end
   return false
@@ -539,6 +547,9 @@ local function hostSync(tOnly)
   L(string.format("zoo saved -> %s %s %s, %s bytes, %.2f s", tostring(okS), tostring(bOk), tostring(sErr), tostring(nSize), now() - t0))
   stillThere()
   if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") rebase() syncOver("the host could not save") for _, k in global.ipairs(tTo) do failed(k) end return end
+  -- What was told between BEGIN and now is in the file already, and named with the numbers of the zoo the guest has left: played again on the new one, it
+  -- moved and deleted other objects there.
+  for _, k in global.ipairs(tTo) do sendTo(k, "RESYNC|SAVED") end
   -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
   local tFences = MPZ.Coop and MPZ.Coop.tFences   -- (this game keeps its zoo: its fences keep their numbers)
   if tOnly then
@@ -730,6 +741,7 @@ local function onFrame(s, k)
       guestBegin()
       M.tHaltAt = a[4] == "halt" and now() or nil   -- (the host waits for this answer before it saves its zoo: all this player did before it is in it)
       if M.tHaltAt then send("RESYNC|STOPPED") end
+    elseif a[2] == "SAVED" and M.sRole == "guest" then if M.sState == "receiving" then M.tBuf = {} end
     elseif a[2] == "STOPPED" and M.sRole == "host" then if M.tHalt and M.tHalt.k[k] then M.tHalt.k[k] = false end
     elseif a[2] == "OFFER" and M.sRole == "guest" then if M.sState == "idle" then M.Offer(a[3]) end
     elseif a[2] == "ASK" and M.sRole == "host" then

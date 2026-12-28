@@ -1412,6 +1412,7 @@ local uncovered
 -- HD.stale: what k says of that number is about an older part. HD.tAliasOf: what waits here about an older part goes by a number of its own (HD.aside).
 HD.tGone, HD.tGoing, HD.tDelOut, HD.tNumAsk, HD.tAliasOf = {}, {}, {}, {}, {}
 HD.goneThere = function(k, s)   -- player k has deleted these parts itself
+  if HD.nWho == -1 then return end   -- (no: this player has, by an undo made here as a change of its own)
   local t, u = HD.tGone[k] or {}, HD.tGoing[k] or {}
   HD.tGone[k] = t
   for x in s:gmatch("(%d+)~?[^,]*") do
@@ -1433,7 +1434,7 @@ HD.numGiven = function(k, n)   -- player k is about to tell which part has its n
   HD.tGone[k] = HD.tGone[k] or {}
   for id, v in pairs(idsOf(k)) do if v == n then HD.tGone[k][id] = 2 end end
 end
-HD.stale = function(k, id) local e = HD.tGoing[k] and HD.tGoing[k][id] return e ~= nil and (e.n > 0 or e.d > 0 and e.bUntold) or false end
+HD.stale = function(k, id) local e = HD.nWho ~= -1 and HD.tGoing[k] and HD.tGoing[k][id] return e and (e.n > 0 or e.d > 0 and e.bUntold) or false end
 HD.nowNew = function(k, id, bWait)   -- a part made a moment ago has this number now (bWait: that player is told later)
   local t, e = HD.tGone[k], HD.tGoing[k] and HD.tGoing[k][id]
   if t then t[id] = nil end

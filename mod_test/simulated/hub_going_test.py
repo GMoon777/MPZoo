@@ -38,7 +38,7 @@ def scene(who, undos):
         for g in G.values(): g.execute('PLAY, UNDOS = 0.4, %s' % undos)
         for i in range(14):
             frames(40 + 13 * i % 37)
-            G[who].execute('goHub(%d)' % (60 + 31 * i % 170))
+            G[who].execute('if not LOADING then goHub(%d) end' % (60 + 31 * i % 170))
             frames(420)
         g = G[who].globals()
         f.away, f.ghost, f.wait = g.NAWAY, g.GHOST, g.NWAIT
@@ -56,6 +56,12 @@ for seed in range(1, 1 + int((sys.argv + ['20'])[1])):
         check('... the hub opens within four seconds (%s frames)' % s.wait, s.wait and s.wait < 80, s.wait)
         check('... all three end with the same zoo, nobody loads it again', not any(r['diff']) and not r['crashes'] and r['state'] == ['idletrue'] * 3 and list(r['loads']) == [0, 0], (r['diff'], r['state'], r['crashes'][:2], r['loads'], s.why))
 check('the way to the hub did wait for a change being made', max(waits) > 6, waits)
+# the same with undo and redo: a guest may be given the zoo again here (heal.lua, which spares that, is not in this test), and what was still on its way
+# must not be made a second time in the new zoo, nor be missing from it
+for seed in range(1, 1 + int((sys.argv + ['20'])[1])):
+    for who in (1, 0):
+        r = R.run(seed, scene(who, 'true'))
+        check('seed %d, %s goes, with undo: all three end with the same zoo' % (seed, 'a guest' if who else 'the host'), not any(r['diff']) and not r['crashes'] and r['state'] == ['idletrue'] * 3, (r['diff'], r['state'], r['crashes'][:2]))
 def placing(click):
     def f(G, frames):
         l0 = [G[1].eval('LOADS'), 0]
