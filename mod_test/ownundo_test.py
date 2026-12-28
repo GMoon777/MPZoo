@@ -42,7 +42,7 @@ H.DELETE = function(a)
   if #t > 0 then commit(t, KEYS) for _, c in ipairs(t) do GONEBY[c[1]] = a.sKey end end
   return "OK|DELETE"
 end
-local function kind(k, s) if US.tKind[k] ~= false then US.tKind[k] = s:sub(1, 7) ~= "TERRAIN" and {} end end
+local function kind(k, s) if US.tKind[k] ~= false then US.tKind[k] = s:sub(1, 7) ~= "TERRAIN" and {} US.tLoose[k] = s:sub(1, 7) ~= "TERRAIN" end end
 local function out(s, k)   -- numbers become names every game knows
   kind(k, s)
   s = s:gsub("[\1\3](%d+)[\2\4]", function(i) return "<" .. UID[tonumber(i)] .. ">" end):gsub("PLACE\29(%d+)", function(i) return "PLACE\29<" .. UID[tonumber(i)] .. ">" end)
@@ -159,6 +159,8 @@ n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.g[0].L.execute('DRO
 n = Net(); n.act(0, 'place', 'bench', '1'); n.act(1, 'place', 'lamp', '2'); n.g[0].L.execute('LATE = true'); r = n.press(0); check('une demande restee trop longtemps en attente ne fait plus rien', 'too late' in r and 'bench' in n.g[0].zoo(), r)
 co = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); m = co[co.index('HD.movesOf = function'):]; L = lupa.LuaRuntime(); L.execute('HD = {} ' + m[:m.index('\nend') + 4]); f = lambda x: list(L.eval('HD.movesOf')(x).values())
 r = [f(x) for x in ('PARTS|MOVE\x1d\x0312\x04\x1d1\x1eMOVE\x1d13\x1d1', 'MOVE|14|1|2', 'CHUNKS|a|b|MOVE\x1d15\x1d1\x1eMOVE\x1d16\x1d1', 'PLACE|17|x', 'PARTS|PLACE\x1d18\x1dx\x1eMOVE\x1d19\x1d1')]; check('les objets deplaces par un message, quel que soit son debut', r == [[12, 13], [14], [15, 16], [], [19]], r)
+b = lambda n, t='': '\x1d'.join(['MOVE', '12'] + ['0'] * n + ([t] if t else [])); L.execute('HD.tPartMsg = { PARTS = true, MOVE = true, PLACE = true } ed = { TerrainActionType_None = 0 } ' + co[(i := co.index('HD.partsOnly = function')):i + co[i:].index('\nend') + 4]); f = L.eval('HD.partsOnly')
+r = [bool(f('PARTS|' + x, y)) for x in (b(10), b(10, 'T0G5'), b(12), b(12, 'T0'), b(10, 'T2')) for y in (False, True)]; check('un objet repeint se reprend a part (ses couleurs sont lues avant), un sol aplani non', r == [True, True, True, True, False, True, False, True, False, False], r)
 # many players at random, one message at a time: every game is the same after each action, and nobody ever loses what is not theirs without being told
 def run(seed, players, late, old=False, own=False):
     r = random.Random(seed); n = Net(players, old); mine = {}; bad = []; nOwn = 0

@@ -117,6 +117,8 @@ check('ce que le jeu refuse trois fois : le zoo sera demande', s.g.eval('MPZ.Men
 s = Pair(); zoo(s, 20)
 for i in range(400): s.h.globals().ADD('bench', i % 40, 2, i // 40)
 s.mend(); check('plus de 300 objets : le zoo entier va plus vite', s.g.eval('MPZ.Mend.Failed()'), s.g.eval('MPZ.Mend.State()'))
+co = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); i = co.index('HD.partsRefused = '); L = lupa.LuaRuntime(unpack_returned_tuples=True); L.execute('NOW, OUT, HD = 0, {}, { tRefused = {} } api = { time = { GetTotalTimeUnscaled = function() return NOW end } } IDS = { [7] = 107, [8] = 108, [9] = false } function idsOf() return IDS end function L() end function uncovered(s) OUT[#OUT + 1] = "ZOO" end MPZ = { Mend = { Force = function(k, t) OUT[#OUT + 1] = k .. ":" .. table.concat(t, ",") end } } ' + co[i:i + co[i:].index('\nend') + 4])
+L.execute('HD.partsRefused(2, "M107,108,555") HD.partsRefused(2, "M555") NOW = 400 HD.partsRefused(2, "M107") NOW = 410 HD.partsRefused(2, "M107")'); r = L.eval('table.concat(OUT, " ")'); check('un objet repeint que l\'invite refuse : redit une fois, puis le zoo', r == '2:7,8 2:7 ZOO', r)
 s = Pair(); zoo(s, 20); r1 = s.g.globals().RECV('MEND|', 1); r2 = s.g.globals().RECV('MENDL|0,0|a|1,1,0,0,0', 1); r3 = s.h.globals().RECV('MENDL|0,0|a|1,1,0,0,0', 1); r4 = s.g.globals().RECV('MENDQ|', 1); r5 = s.h.globals().RECV('MENDX|x', 1); check('ordres venus du mauvais cote, ou sans question : refuses', all(x.startswith('REFUSED') for x in (r1, r2, r3, r4, r5)), (r1, r2, r3, r4, r5))
 for t in ('MENDQ|x;1,2;99999999999999999999,1,1,1', 'MENDW|0,99,abc|7', 'MENDW||', 'MENDQ|'): s.h.globals().RECV(t, 1)
 check('messages abimes : le jeu tient', not s.errs(), s.errs())
@@ -131,7 +133,7 @@ for i in range(25):
 check('25 accidents de suite, hauteurs un peu differentes : toujours autant d\'objets', ok and not w.errs(), w.errs()); print('  ', w.g.eval('MPZ.Mend.State()'))
 check('... chacun avec le numero de l\'autre', w.numbers())
 # which changes are seen whole when the parts are compared
-C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); K = lupa.LuaRuntime(unpack_returned_tuples=True); K.execute('HD = { US = { tKind = {} }, tPartMsg = { PLACE = true, PARTS = true, MOVE = true, DELETE = true } } ed = { TerrainActionType_None = 0 } ' + C[C.index('HD.partsOnly = function(s)'):C.index("-- the answer to a PLACE or PARTS came")])
+C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); K = lupa.LuaRuntime(unpack_returned_tuples=True); K.execute('HD = { US = { tKind = {}, tLoose = {} }, tPartMsg = { PLACE = true, PARTS = true, MOVE = true, DELETE = true } } ed = { TerrainActionType_None = 0 } ' + C[C.index('HD.partsOnly = function(s'):C.index("-- the answer to a PLACE or PARTS came")])
 po = K.eval('HD.partsOnly'); X = '|'.join(['1'] * 10); Y = X.replace('|', '\x1d')
 check('un objet pose, deplace, enleve : tout se voit en comparant', all(po(x) for x in ('PLACE|5|bench|' + X, 'PLACE|5|bench|' + X + '|T0', 'MOVE|\x015\x02|' + X, 'MOVE|\x015\x02|' + X + '|T0G7:1', 'DELETE|\x015\x02~a', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1d\x1dt1:\x1eMOVE\x1d\x035\x04\x1d' + Y)))
 check('sol aplani, couleur seule, chemin, manege, plan : non', not any(po(x) for x in ('PLACE|5|bench|' + X + '|T2', 'MOVE|\x015\x02|' + X + '||t1:', 'PATH|1', 'PARTS|RIDE\x1dx\x1dy\x1d0', 'BLUEPRINT|x', 'TERRAIN|1', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1dT2G4N')))

@@ -17,9 +17,10 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   an object the game refuses three times. What differs on the ground, in the water or the paths still needs a load.
 - **So is the track of a transport ride**: when it is not the same in another player's game, that game is told the whole track and changes only
   the pieces that differ. The zoo is sent as before for a station, or a way in or out, that is missing.
-- **Ctrl+Z takes back what you did yourself, never what another player built since.** Objects you placed, moved or removed are put back alone,
-  whatever the others did meanwhile. For the rest (ground, water, paths, rides) MPZoo first tells you that the work of another player would go
-  too: press again to do it all the same. (idea of GMoon777)
+- **Fixed: several pieces of track removed or replaced at once** were never found in the other games, and the zoo was sent again each time.
+- **Ctrl+Z takes back what you did yourself, not what another player built since.** Objects you placed, moved, painted or removed are put back
+  alone, unless another player changed the same ones. When it cannot be done alone (ground, water, paths, rides, shops), MPZoo tells you first,
+  and nothing happens: press again to undo the last action, even if it is another player's. (idea of GMoon777)
 - **Ctrl+Z of the host on something built before a guest joined** no longer sends the zoo again when only objects are concerned.
 - **Births, deaths and sales in the host's exhibits come without a load too.** The game has no way to set the age, the colours and the genes of
   such an animal: in the guests' zoos they are right after the next load only.

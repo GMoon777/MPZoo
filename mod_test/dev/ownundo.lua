@@ -152,7 +152,7 @@ M.Can = function(st)
   local sKey
   for k in pairs(st.t) do if not US.tQuiet[k] then if sKey then return nil, "several changes" end sKey = k end end
   local x = sKey and o.tInfo[sKey]
-  if not x or not x.bAll or type(US.tKind[sKey]) ~= "table" then return nil, "not only parts" end
+  if not x or not x.bAll or not US.tLoose[sKey] then return nil, "not only parts" end
   for _, i in ipairs(x.t) do
     local id = idNow(o, i.id)
     local sHere = PL:GetPartResourceName(id)

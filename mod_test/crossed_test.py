@@ -2,6 +2,7 @@
 building told apart by their places; fences walked through from post to panel, a panel that lost a post included.   python crossed_test.py"""
 import os, random, sys, lupa
 HERE = os.path.dirname(os.path.abspath(__file__)); RES = []
+def first(x): return x[0] if isinstance(x, tuple) else x   # (Took gives the names told, then all of them)
 def read(n): return open(os.path.join(HERE, 'dev', n), encoding='utf8').read().replace('\r\n', '\n')
 def cut(s, a, b): i = s.index(a); return s[i:s.index(b, i)]
 def check(n, c, i=''): RES.append(bool(c)); print('%s %-84s %s' % ('PASS' if c else 'FAIL', n, '' if c else str(i)[:300]), flush=True)
@@ -34,7 +35,7 @@ class Game:
         for i in ids:
             assert (i not in s.here()) == (what == 'UNDO'), 'the game would stop'
             s.L.eval('HERE')[i] = 'wall' if what == 'UNDO' else None
-        return list((s.u.Took(s.u, what) or s.list()).values())
+        return list((first(s.u.Took(s.u, what)) or s.list()).values())
     def demolish(s, ids):
         ids = [i for i in ids if i in s.here()]
         if not ids: return

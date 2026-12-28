@@ -53,7 +53,7 @@ local function onCall(rec, name, a1, r1, r2)
   elseif name == "EditExistingParts" then
     if MPZ.OwnUndo then
       local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
-      if ok and type(ids) == "table" and #ids <= 200 then for _, id in pairs(ids) do MPZ.OwnUndo.Before(id, false) end end
+      if ok and type(ids) == "table" and #ids <= 200 then for _, id in pairs(ids) do MPZ.OwnUndo.Before(id, false, rec) end end
     end
     for _, c in pairs(type(r1) == "table" and r1 or {}) do rec.tPending[c] = { sKind = "MOVE" } end
   elseif name == "CloneExistingParts" then
@@ -1371,7 +1371,8 @@ HD.send = out
 -- Was this change one of placed parts only, all of it seen when the parts of two zoos are compared (mend.lua)? The ground levelled under a
 -- building is not, nor a colour given to a part that did not move. A game that loaded the zoo since cannot undo it: its parts are compared
 -- then, where the whole zoo was sent again.
-HD.partsOnly = function(s)
+-- bSets: with their colours and settings too (ownundo.lua reads those before they change)
+HD.partsOnly = function(s, bSets)
   local sHead = s:match("^%u+")
   if sHead == "DELETE" then return true end
   if not HD.tPartMsg[sHead] then return false end
@@ -1380,7 +1381,7 @@ HD.partsOnly = function(s)
     local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
     local sT = b[#b]:match("^T(%d*)")
     if sT and sT ~= "" and tonumber(sT) ~= ed.TerrainActionType_None then return false end
-    if b[1] == "MOVE" then if #b - (sT and 1 or 0) ~= 12 then return false end
+    if b[1] == "MOVE" then local n = #b - (sT and 1 or 0) if n ~= 12 and not (bSets and n == 14) then return false end
     elseif b[1] ~= "PLACE" then return false end
   end
   return true
@@ -1393,6 +1394,7 @@ HD.movesOf = function(s)   -- the parts moved, turned or painted by a message (n
 end
 HD.kind = function(sKey, s)
   local t = HD.US.tKind
+  if HD.US.tLoose[sKey] ~= false then HD.US.tLoose[sKey] = HD.partsOnly(s, true) end
   if t[sKey] == false then return end
   if not HD.partsOnly(s) then t[sKey] = false return end
   t[sKey] = t[sKey] or {}
@@ -2773,7 +2775,32 @@ H.PARTS = function(a)
   for i, m in ipairs(tMap) do if bOk and m[1] then idsOf(nFrom)[m[2]] = m[1] end r[i] = tostring(m[1]) .. ":" .. tostring(m[2]) end
   if nSkip > 0 then L("PARTS: " .. nSkip .. " unknown here") end
   if not bOk and bRide then return "REFUSED|PARTS|a ride of the selection|" .. table.concat(r, ",") end
+  -- (parts moved, turned or painted in place that this game did not change: no comparison of the zoos would see it. The host's stay as they are:
+  -- the guest that changed them gets them back; a guest says which ones, HD.partsRefused)
+  if not bOk then
+    local tMoved = {}
+    for _, x in ipairs(t) do if x.a[1] == "MOVE" then tMoved[#tMoved + 1] = math.tointeger(tonumber(x.a[2])) end end
+    if #tMoved > 0 and MPZ.sCoopPeer then return "REFUSED|PARTS|" .. table.concat(r, ",") .. "|M" .. table.concat(tMoved, ",") end
+    if #tMoved > 0 and nFrom ~= 0 and MPZ.Mend and not MPZ.bNoMend then MPZ.Mend.Force(nFrom, tMoved) end
+  end
   return (bOk and "OK" or "REFUSED") .. "|PARTS|" .. table.concat(r, ",")
+end
+-- guest k refused to change these parts (its numbers): they are told again once, then the zoo is sent, as for anything that cannot be done
+HD.tRefused = {}
+HD.partsRefused = function(k, s)
+  local tR, tIds, t, bAgain = {}, {}, api.time.GetTotalTimeUnscaled(), false
+  for id, n in pairs(idsOf(k)) do if n then tR[n] = id end end
+  for sId in s:gmatch("%d+") do
+    local id = tR[math.tointeger(tonumber(sId))]
+    if id then
+      local x = k .. "/" .. id
+      if HD.tRefused[x] and t - HD.tRefused[x] < 300 then bAgain = true end
+      HD.tRefused[x] = t
+      tIds[#tIds + 1] = id
+    end
+  end
+  if bAgain or not MPZ.Mend or MPZ.bNoMend then uncovered("parts the other game could not change")
+  elseif #tIds > 0 then L("guest " .. k .. " could not change " .. #tIds .. " parts: told again") MPZ.Mend.Force(k, tIds) end
 end
 -- MOVE|localId|px|...|scale
 -- a part that does not exist here must never reach the game: DestroyExistingPart on a missing id crashed it (20/12/2026)
@@ -4825,6 +4852,7 @@ HD.atTools(function()
               local t = {}
               for x, y in (tostring(a[3]) .. "," .. tostring(a[4])):gmatch("(%d+):(%d+)") do t[#t + 1] = tonumber(x) if a[1] == "OK" then idsOf(k)[tonumber(x)] = tonumber(y) end end
               answered(k, t)
+              if a[1] == "REFUSED" and not MPZ.sCoopPeer and tostring(a[4]):sub(1, 1) == "M" then HD.partsRefused(k, a[4]) end
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" then
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = HD.placesOf(a[3])

@@ -163,15 +163,15 @@ local function makeAll(track, sType, sPieces, tRes, bNew)
   end
   return t
 end
--- the same pieces in this game's track, as one selection
+-- the same pieces in this game's track, as one selection. (GetSection gives another object each time it is asked for the same piece: a piece is
+-- recognised by what it is and where. Compared as objects, several pieces were never found: refused, and the zoo sent; 28/12/2026)
 local function find(track, sPieces)
   local whole, tAt, tWant, nWant, sFirst = K.CreateSelectionOfWholeTrack(track), {}, {}, 0, nil
   for i = 1, whole:GetLength() do tAt[sign(M.Piece(whole, i, true))] = i end
   for s in (sPieces .. ";"):gmatch("([^;]*);") do
     local okS, k = pcall(sign, s)
     if not okS or not tAt[k] then return nil end
-    local x = whole:GetSection(tAt[k])
-    if not tWant[x] then nWant = nWant + 1 tWant[x] = true end
+    if not tWant[k] then nWant = nWant + 1 tWant[k] = true end
     sFirst = sFirst or k
   end
   if nWant == 0 then return nil end
@@ -183,7 +183,7 @@ local function find(track, sPieces)
       local okN, sel = pcall(K.NewSelection, from, t[1], t[2])
       if okN and sel and sel:GetLength() == nWant then
         local n, tSeen = 0, {}
-        for i = 1, nWant do local x = sel:GetSection(i) if tWant[x] and not tSeen[x] then tSeen[x] = true n = n + 1 end end
+        for i = 1, nWant do local okP, x = pcall(function() return sign(M.Piece(sel, i, true)) end) if okP and tWant[x] and not tSeen[x] then tSeen[x] = true n = n + 1 end end
         if n == nWant then return sel end
       end
     end

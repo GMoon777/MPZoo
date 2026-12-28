@@ -8,6 +8,7 @@ L = lupa.LuaRuntime(unpack_returned_tuples=True); L.execute('MPZ = {}'); M = L.e
 LIST = L.eval('function(...) return { ... } end')
 # the parts of coop.lua that undo, as they are, over a pretend game (G)
 COOP = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read()
+def first(x): return x[0] if isinstance(x, tuple) else x   # (Took gives the names told, then all of them)
 def cut(a, b): i = COOP.index(a); return COOP[i:COOP.index(b, i)]
 REAL = L.execute('''return function(G)
   local function L(s) end
@@ -15,8 +16,8 @@ REAL = L.execute('''return function(G)
   local MPZ = { nTicks = 1, Coop = { tInject = {} } }
   local api = { time = { GetTotalTimeUnscaled = function() return G.now() / 20 end }, undo = { IsBusy = function() return false end, IsPreviewingChangeList = function() return false end,
     IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
-  local undo, H = {}, {}
-  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w) return G.US:Took(w) end }
+  local undo, H = { CanRedo = api.undo.CanRedo }, {}
+  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w) return (G.US:Took(w)) end }
   local tUndoPrev = { IsOperationComplete = api.undo.IsOperationComplete, IsPreviewingChangeList = api.undo.IsPreviewingChangeList }
   local prevUndo, prevRedo = function() return G.engine("UNDO") and "w" or nil end, function() return G.engine("REDO") and "w" or nil end
   local function out(s, k) G.out(s, k) end
@@ -84,7 +85,7 @@ class Game:
         if not s.engine(what): return
         s.nUndo += 1
         if s.old: s.send((what,)); return
-        t = s.u.Took(s.u, what); x = t and s.u.Text(s.u, t)
+        t = first(s.u.Took(s.u, what)); x = t and s.u.Text(s.u, t)
         if x: s.send(('NUMBERS', x))
         if s.u.Next(s.u): s.settle(None, None)
     def settle(s, frm, sText):
@@ -107,7 +108,7 @@ class Game:
             if not w: break
             n += 1; assert n < 500, 'never ends'
             if not s.engine(w): s.refused += 1; return
-            back += list((s.u.Took(s.u, w) or LIST()).values())
+            back += list((first(s.u.Took(s.u, w)) or LIST()).values())
         if back: s.talk.append(s.net.t); s.send(('NUMBERS', s.u.Text(s.u, LIST(*back))))
     # a message comes
     def recv(s, frm, m):
