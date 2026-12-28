@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mixed', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -186,6 +186,24 @@ if 'give' in DO:
         k = give(4, 'left'); b = g.wait('NEWB|4', 20, k); g.send('NEWX|4'); r = g.wait('NEW', 15, len(g.got) - 1); settle(4); n = len(val(1, LIVE).split(',')); end = [x for x in g.got[k:] if x.startswith(('NEWX|4', 'NEWC|4'))]
         check('... l\'invite renonce en route : tout est repris, ou tout est fait', len(end) >= 1 and n == (len(l) if end[0].startswith('NEWX') else len(l) + len(DS)), (end, n, len(l)))
     g.send('HANDOFF|PLACED')
+if 'mixed' in DO:
+    # a shoal that lives in an exhibit and in a habitat, carried there and back by another player (the messages the game's own tool sends)
+    WX = "local W=api.world.GetWorldAPIs() local X,A=W.exhibits,W.animals "
+    def fx(b): return "(function() %s %s end)()" % (WX, b)
+    SP = 'Anemonefish_Clown'; g.pump(2); place = val(1, fx("return MPZ.SetSync.Key(W.facilities:GetAllExhibitEntityIDs()[1])"))
+    H = val(1, fx("for _, h in ipairs(W.habitat:GetHabitats() or {}) do local ok, t = A:CanTransportToEntity(false, h) if ok and #(W.habitat:GetAnimalsInHabitat(h) or {}) > 0 then return MPZ.SetSync.Key(h) .. '~n' .. tostring(t) end end"))
+    lua(1, WX + "local x = MPZ.SetSync.Find('%s') local sId, sNew for _, t in ipairs(W.scenery:GetPartSwapperUIData(x)) do if t.nUISortOrder == 1 then sId = t.sPartIndentifierName sNew = t.tOptions[2].sPrefabName end end local m = W.ModeHelperComponent:GetCurrentMode(require('Editors.Shared.BaseEditMode').GetModeHelperEntity()) m:RequestSceneryPartEdit(W.scenery_puppets:EntityIDToPlacementID(x), function(o) W.scenery:SetPartSwapperSelectedPrefab(o, sId, sNew) end) return 1" % place, 5); g.pump(6)
+    lua(1, WX + "X:SetExhibitInteriorSpecies(MPZ.SetSync.Find('%s'), '%s') return 1" % (place, SP), 5); g.pump(4); lua(1, WX + "return tostring(X:AddColonyAnimalToExhibit(MPZ.SetSync.Find('%s'), '%s'))" % (place, SP), 5); g.pump(4)
+    LE = fx("local r = {} for q in pairs(MPZ.Exhibit.List()) do r[#r + 1] = q end table.sort(r) return table.concat(r, ',')")
+    LA = fx("local r = {} for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = MPZ.GuidOf(e) end return table.concat(r, ',')")
+    LH = fx("local r = {} for _, h in ipairs(W.habitat:GetHabitats() or {}) do for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do r[#r + 1] = MPZ.GuidOf(e) end end return table.concat(r, ',')")
+    u = str(val(1, LE)).split(',')[-1]; check('un poisson dans le vivarium en eau', len(u) == 36, (place, H, u))
+    if len(u) == 36:
+        k, _ = tell('ANIMAL|exhibits|AttemptToSendToTradeCentre|%s|' % u); g.wait('OK|ANIMAL', 15, k); k, _ = tell('ANIMAL|animals|AttemptRequestToTransportAnimalToTarget|%s|k%s' % (u, H)); r = g.wait('OK|ANIMAL', 30, k); t = time.time()
+        while time.time() - t < 90 and u not in str(val(1, LH)): g.pump(3)
+        check('porte dans un enclos par un autre joueur : il y est, une seule fois', r is not None and u in str(val(1, LH)) and str(val(1, LA)).count(u) == 1 and u not in str(val(1, LE)), (r, val(1, LE), val(1, LH)))
+        for m in ('SET|exhibits|SetExhibitInteriorSpecies|%s|s%s' % (place, SP), 'ANIMAL|animals|AttemptToSendToTradeCentre|%s|' % u, 'SET|exhibits|TeleportExhibitAnimal|%s|s%s' % (place, u)): tell(m); g.pump(0.5)
+        g.pump(6); check('... et rapporte dans le vivarium : il y est, plus dans l\'enclos', u in str(val(1, LE)) and u not in str(val(1, LA)), (val(1, LE), val(1, LA)))
 if 'exgive' in DO:
     # a guest brings animals of an exhibit from the hub: made here with their genes, their colour, their age and how long they live; paid once
     import struct
