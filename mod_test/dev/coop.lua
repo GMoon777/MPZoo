@@ -4982,7 +4982,8 @@ HD.atTools(function()
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
             if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
             if a[1] == "REFUSED" and a[2] == "PARTS" and tostring(a[3]):sub(1, 6) == "a ride" then uncovered("a selection with a ride the other game could not move") end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" then uncovered("a water pipe the other game could not join: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" and not (MPZ.PlumbSync and MPZ.PlumbSync.Repair and MPZ.PlumbSync.Repair(k)) then uncovered("a water pipe the other game could not join: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PIPEA" or a[2] == "PIPEQ" or a[2] == "PIPEL") and a[3] ~= "synchronising" then uncovered("the water networks could not be made the same: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             -- (in a real game of 25/12/2026 a path the other game refused was missing there to the end, and nobody was told)

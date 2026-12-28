@@ -2,6 +2,9 @@
 -- through the undo system: it makes a junction, or joins two nodes, at once. So each of its four actions is told as it is made:
 --   PIPE|NODE|x,y,z          a junction placed        PIPE|DELNODE|node        a junction removed (its pipes go with it)
 --   PIPE|ADD|node|node       two nodes joined         PIPE|DEL|node|node       a pipe removed
+-- A pipe one game refused no longer sends the zoo: the guest asks for the whole network of the host and changes what differs.
+--   PIPEL                    host to guest: look at yours           PIPEQ|n    guest: what is yours? (n: how much this guest had told)
+--   PIPEA|n|x,y,z;...|node>node;...    the host's junctions and pipes. Refused: the zoo is sent, as before
 -- A node has another number in each game: it is named by its kind (0 a filter, 1 a lake, 2 a junction) and its place, "1:x,y,z".
 if MPZ.PlumbSync and MPZ.PlumbSync.Uninstall then pcall(MPZ.PlumbSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
@@ -123,20 +126,101 @@ local function quiet(fn, ...)
   if not t[1] then error(t[2], 0) end
   return table.unpack(t, 2, t.n)
 end
+local function place(s)
+  local x, y, z = tostring(s):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  if x and y and z and math.abs(x) <= 5000 and math.abs(y) <= 5000 and math.abs(z) <= 5000 then return require("Vector3"):new(x, y, z) end
+end
+local function makeNode(v)   -- a junction, once the game has made it; nil and why
+  local tok = E.CreateRequestCompletionToken()
+  local id = quiet(E.InstantiatePrefab, "PlumbingJunction", nil, tok, require("TransformQ").FromOrPos(require("Quaternion").Identity, v))
+  local n = 0
+  while not E.HaveRequestsCompleted(tok) and n < 600 do n = n + 1 if coroutine.yield() then return nil, "leaving" end end
+  if isNode(id) then return id end
+  return nil, "not made"
+end
+local function isJunction(id) return P:GetPlumbingNodeType(id) == P.PlumbingNodeType_Junction end
+-- the pipes of these nodes: { a, b } each
+local function pipes(t)
+  local r = {}
+  for i, a in ipairs(t) do for j = i + 1, #t do if P:ArePlumbingNodesNeighbours(a, t[j]) then r[#r + 1] = { a, t[j] } end end end
+  return r
+end
+M.Whole = function(n)
+  local t, tJ, tP = nodes(), {}, {}
+  for _, id in ipairs(t) do if isJunction(id) then tJ[#tJ + 1] = at(P:GetPlumbingNodePosition(id)) end end
+  for _, p in ipairs(pipes(t)) do tP[#tP + 1] = name(p[1]) .. ">" .. name(p[2]) end
+  return "PIPEA|" .. tostring(n) .. "|" .. table.concat(tJ, ";") .. "|" .. table.concat(tP, ";")
+end
+M.nAsked, M.nFixed = 0, 0
+local function ask() M.nAsked = M.nAsked + 1 MPZ.Coop.N.send("PIPEQ|" .. M.nSent) end
+-- the other game (k) refused a pipe: true when the networks are being compared. The third time in a minute, the zoo goes
+local tAsks = {}
+M.Repair = function(k)
+  local t, r = api.time.GetTotalTimeUnscaled(), {}
+  for _, x in ipairs(tAsks) do if t - x < 60 then r[#r + 1] = x end end
+  tAsks = r
+  if #r >= 3 then return false end
+  r[#r + 1] = t
+  L("refused: the two networks are compared")
+  if MPZ.sCoopPeer then ask() else MPZ.Coop.N.send_to(k, "PIPEL") end
+  return true
+end
+MPZ.Coop.H.PIPEL = function() if not MPZ.sCoopPeer then return "REFUSED|PIPEL|host" end M.nAsked = 0 ask() return "OK|PIPEL" end
+MPZ.Coop.H.PIPEQ = function(a) if MPZ.sCoopPeer then return "REFUSED|PIPEQ|guest" end return M.Whole(math.tointeger(tonumber(a[2])) or 0) end
+MPZ.Coop.H.PIPEA = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|PIPEA|host" end
+  local nWas = M.nSent
+  -- (this player joined something since the question: the answer does not have it yet)
+  local function stale()
+    if tonumber(a[2]) == M.nSent and nWas == M.nSent then return nil end
+    if M.nAsked >= 6 then M.nAsked = 0 return "REFUSED|PIPEA|it changes all the time" end
+    ask() return "OK|PIPEA|again"
+  end
+  local r = stale() if r then return r end
+  local tKeep, tWant, n = {}, {}, 0
+  for s in tostring(a[3] or ""):gmatch("[^;]+") do
+    local v = place(s)
+    n = n + 1
+    if not v or n > 500 then return "REFUSED|PIPEA|not understood" end
+    local id, sWhy = find(P.PlumbingNodeType_Junction .. ":" .. s), nil
+    if not id then id, sWhy = makeNode(v) end
+    if not id then return "REFUSED|PIPEA|" .. sWhy end
+    tKeep[id] = true
+  end
+  n = 0
+  for s in tostring(a[4] or ""):gmatch("[^;]+") do
+    local sA, sB = s:match("^([^>]+)>([^>]+)$")
+    local x, y = sA and find(sA), sB and find(sB)
+    n = n + 1
+    if not x or not y or x == y or n > 2000 then return "REFUSED|PIPEA|no node at " .. tostring(x and sB or sA) end
+    tWant[#tWant + 1] = { x, y }
+  end
+  r = stale() if r then return r end   -- (frames went by while the junctions were made)
+  local function wanted(p) for _, w in ipairs(tWant) do if w[1] == p[1] and w[2] == p[2] or w[1] == p[2] and w[2] == p[1] then return true end end return false end
+  local nOut, nIn = 0, 0
+  local tMine = nodes()
+  for _, p in ipairs(pipes(tMine)) do if not wanted(p) then nOut = nOut + 1 quiet(P.PlumbingRemovePipe, P, p[1], p[2]) end end
+  for _, w in ipairs(tWant) do
+    if not P:ArePlumbingNodesNeighbours(w[1], w[2]) then
+      nIn = nIn + 1 quiet(P.PlumbingAddPipe, P, w[1], w[2])
+      if not P:ArePlumbingNodesNeighbours(w[1], w[2]) then return "REFUSED|PIPEA|a pipe is not made" end
+    end
+  end
+  for _, id in ipairs(tMine) do if isNode(id) and isJunction(id) and not tKeep[id] then nOut = nOut + 1 quiet(E.DestroyEntity, id) M.tJunction[id] = nil end end
+  M.nFixed, M.nAsked = M.nFixed + 1, 0
+  L("put right with the host's network: " .. nIn .. " joined, " .. nOut .. " taken away")
+  return "OK|PIPEA"
+end
 MPZ.Coop.H.PIPE = function(a)
   M.nRecv = M.nRecv + 1
   local c = a[2]
   if c == "NODE" then
-    local x, y, z = tostring(a[3]):match("^(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
-    if not (x and y and z) or math.abs(x) > 5000 or math.abs(y) > 5000 or math.abs(z) > 5000 then return "REFUSED|PIPE|NODE|place" end
+    local v = place(a[3])
+    if not v then return "REFUSED|PIPE|NODE|place" end
     if find(P.PlumbingNodeType_Junction .. ":" .. a[3]) then return "OK|PIPE|NODE" end
-    local tok = E.CreateRequestCompletionToken()
-    local TransformQ, Quaternion, Vector3 = require("TransformQ"), require("Quaternion"), require("Vector3")
-    local id = quiet(E.InstantiatePrefab, "PlumbingJunction", nil, tok, TransformQ.FromOrPos(Quaternion.Identity, Vector3:new(x, y, z)))
-    local n = 0
-    while not E.HaveRequestsCompleted(tok) and n < 600 do n = n + 1 if coroutine.yield() then return "REFUSED|PIPE|NODE|leaving" end end
-    return isNode(id) and "OK|PIPE|NODE" or "REFUSED|PIPE|NODE|not made"
+    local id, sWhy = makeNode(v)
+    return id and "OK|PIPE|NODE" or "REFUSED|PIPE|NODE|" .. sWhy
   end
   local x = find(a[3])
   if c == "DELNODE" then
@@ -166,6 +250,6 @@ M.Uninstall = function()
   for k, prev in pairs(tPrev) do rawset(P, k, prev) end
   if rawget(E, "InstantiatePrefab") == fnMake then rawset(E, "InstantiatePrefab", prevMake) end
   if rawget(E, "DestroyEntity") == fnDestroy then rawset(E, "DestroyEntity", prevDestroy) end
-  MPZ.Coop.H.PIPE = nil
+  MPZ.Coop.H.PIPE, MPZ.Coop.H.PIPEL, MPZ.Coop.H.PIPEQ, MPZ.Coop.H.PIPEA = nil, nil, nil, nil
 end
 return "plumbsync ready"
