@@ -1148,6 +1148,18 @@ static int rep_clean(const char* b, int n, char* out) {
             if (i == 2) { k = 0; while (p < e && *p != '\n') { p++; k++; } PUT("(chat text)"); }
             continue;
         }
+        if (*p == 's' && starts_ci(p, e, "steam invitation:") && p - b >= 6 && !memcmp(p - 6, "LOBBY ", 6)) {   // the addresses of the player who invites
+            PUT("steam invitation: <hidden>"); while (p < e && *p != '\n' && *p != '\r') p++;
+            continue;
+        }
+        // the host a player joined, now or in an earlier session: a DynDNS name leads to somebody's home
+        k = *p == 'c' && starts_ci(p, e, "connect ") ? 8 : *p == 't' && starts_ci(p, e, "trying ") ? 7 : 0;
+        if (k && p - b >= 5 && (!memcmp(p - 5, "LINK ", 5) || (p - b >= 6 && !memcmp(p - 6, "LOBBY ", 6)))
+            && !(p + k < e && is_dig(p[k]) && ip_at(b, p + k, e, &lan) > 0) && !starts_ci(p + k, e, "steam\n") && !starts_ci(p + k, e, "steam\r")) {   // (addresses: below)
+            memcpy(o, p, k); o += k; p += k; PUT("<host>");
+            while (p < e && *p != ' ' && *p != '\n' && *p != '\r') p++;
+            continue;
+        }
         for (i = 0; i < g_repHideN; i++) { k = (int)strlen(g_repHide[i]); if (p + k <= e && !memcmp(p, g_repHide[i], k)) break; }
         if (i < g_repHideN) { PUT("<hidden>"); p += strlen(g_repHide[i]); continue; }
         if (is_dig(*p)) {
@@ -1156,8 +1168,11 @@ static int rep_clean(const char* b, int n, char* out) {
             if (k == 17 && !memcmp(p, "7656119", 7)) { PUT("<steam id>"); p += k; continue; }
             memcpy(o, p, k); o += k; p += k; continue;   // a number, whole
         }
-        if ((*p == '\\' || *p == '/') && (starts_ci(p + 1, e, "users\\") || starts_ci(p + 1, e, "users/"))) {
-            memcpy(o, p, 7); o += 7; p += 7;
+        // the account's folder: C:\Users\<name>, and under Wine and Proton /home/<name>, Z:\home\<name>, /run/media/<name>
+        k = *p != '\\' && *p != '/' ? 0 : starts_ci(p + 1, e, "users") || starts_ci(p + 1, e, "media") ? 6 : starts_ci(p + 1, e, "home") ? 5 : 0;
+        if (k && p + k < e && (p[k] == '\\' || p[k] == '/')) {
+            while (p + k < e && (p[k] == '\\' || p[k] == '/')) k++;   // (written twice in some files)
+            memcpy(o, p, k); o += k; p += k;
             while (p < e && *p != '\\' && *p != '/' && *p != '\n' && *p != '"') p++;
             PUT("<user>"); continue;
         }

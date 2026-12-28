@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.11 - reports sent in one click
+
+- **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
+  and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.
+- The account name is taken out of Linux and Steam Deck paths too in the logs of a report.
+- Nothing else changes in the game since 0.5.10, but every player needs the same version.
+
 ## 0.5.10 - Ctrl+Z when two players build at the same moment
 
 - **Fixed: when two players built at the very same moment, the next Ctrl+Z or Ctrl+Y could take back another change in each game**
