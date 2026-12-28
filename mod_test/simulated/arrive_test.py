@@ -127,4 +127,21 @@ check('credits a guest spends in the market, with nothing sent to the zoo: told 
 check('... and nobody loads', [G[k].globals().LOADS for k in G] == n, n)
 hub(1); frames(30); back(1); frames(300); check('... a visit without shopping is no purchase', G[1].eval('NGIVE') == g0 + 1)
 
+# what dkdknight found while reading (pull request 6, 28/12/2026)
+hub(1); frames(60); UP.discard(1); G[0].execute('EV[#EV + 1] = -1'); frames(60)
+check('a guest lost while it is in the hub: the host forgets that trip', host('MPZ.Link.tHubs == nil or MPZ.Link.tHubs[1] == nil') is True)
+rejoin(1); frames(900)
+check('... and it gets the zoo as soon as it is back', G[1].globals().LOADS == 1 and state() == [IDLE] * len(G), (G[1].globals().LOADS, state()))
+if 2 not in G or 2 not in UP:
+    rejoin(2); frames(900)
+G[1].execute('MPZ.tTwin = { gnu9 = "hare1" } PARK.animals.hare1 = nil PARK.animals.gnu9 = "home"'); WIRE.clear()
+G[1].execute('MPZ.Link.AskText = MPZ.Link.AskText'); s = G[1].eval('MPZ.Link.AskText()')
+check('an animal made in the place of the host\'s goes by the host\'s name when a zoo is offered', 'hare1' in s and 'gnu9' not in s, s)
+G[1].execute('MPZ.tTwin = nil PARK.animals.gnu9 = nil PARK.animals.hare1 = "home"')
+def same(uid): # another player of the name of player 1, which said nothing for ten seconds
+    G[0].execute('local p = MPZ.Link.tPeers[1] p.sUid, p.sName, p.tHeard = "76561190000000001", "Sam", NOW - 10 MPZ.Link.tPeers[7] = { tLastRx = NOW } MPZ.Link.OnFrame("HELLO|" .. tostring(MPZ.sVersion) .. "|||Sam|%s|0", 7)' % uid)
+    b = host('MPZ.Link.tPeers[1] ~= nil'); G[0].execute('MPZ.Link.PeerLost(7)'); return b
+check('two players of the same name: neither closes the connection of the other', same('76561190000000002'))
+check('... the same player on a new connection still does', not same('76561190000000001'))
+
 print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

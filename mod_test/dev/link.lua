@@ -702,7 +702,7 @@ local function onFrame(s, k)
     -- the dead one was lost or held the host's game up. The old one goes.
     local sUid, sName = a[6] or "", a[5] or ""
     for j, p in global.pairs(M.tPeers) do
-      if j ~= k and p.bHello and (sUid ~= "" and p.sUid == sUid or sName ~= "" and p.sName == sName and p.tHeard and now() - p.tHeard > 6) then
+      if j ~= k and p.bHello and (sUid ~= "" and p.sUid == sUid or (sUid == "" or (p.sUid or "") == "") and sName ~= "" and p.sName == sName and p.tHeard and now() - p.tHeard > 6) then
         L("peer " .. j .. " is the same player as " .. k .. ": the old connection is closed")
         M.tWhy[j] = "again"
         pcall(N.drop, j)
@@ -710,6 +710,7 @@ local function onFrame(s, k)
         break
       end
     end
+    if M.LeftHub then M.LeftHub(k) end   -- (a new session of that player: it is not in the hub)
     M.tPeers[k].sUid, M.tPeers[k].sName, M.tPeers[k].tHeard = sUid, sName, now()
     M.tPeers[k].bBusy = a[7] == "1"   -- (it is still loading the zoo sent before it lost the connection)
     M.tPeers[k].bHello = true
@@ -990,6 +991,7 @@ M.WatchArrivalWait = function()
   elseif M.sHostMode == "ScenarioCareer" then
     -- a career's story is the host's: its zoo is never replaced by a guest's (cash and medals would be lost or given twice)
     announce("En carrière, seul l'hôte peut faire venir des animaux du hub : ceux-ci ne seront pas gardés.", "In a career, only the host can bring animals from the hub: these will not be kept.")
+    M.tNew, M.tTook, M.nHubSpent, M.nHubSpentCc, M.tBefore = nil, nil, nil, nil, nil   -- (told to the host later all the same, without their price)
   elseif MPZ.Drift and MPZ.Drift.Give and MPZ.Drift.Give(M.tNew, set, M.nHubSpent, M.nHubSpentCc) then
     M.nHubSpent, M.nHubSpentCc, M.tBefore = nil, nil, nil   -- (the host makes one like each of them: nobody loads, driftsync.lua)
   else
@@ -1097,7 +1099,9 @@ local function lackingIn(s)
   return lacking(tMine, tHis)
 end
 -- what the guest's question carries: the animals of its zoo ("?": not known)
-local function askText() local t = aliveGuids() if not t then return "HANDOFF|ASK|?" end local r = {} for g in global.pairs(t) do r[#r + 1] = g end return "HANDOFF|ASK|" .. table.concat(r, ",") end
+-- (one made here in the place of the host's goes by the host's GUID: by its own, this zoo seemed to lack one of the host's, and was never taken)
+local function askText() local t = aliveGuids() if not t then return "HANDOFF|ASK|?" end local r = {} for g in global.pairs(t) do r[#r + 1] = MPZ.tTwin and MPZ.tTwin[g] or g end return "HANDOFF|ASK|" .. table.concat(r, ",") end
+M.AskText = askText   -- (tests)
 -- Host: may guest k's whole zoo replace this one? Not while another player has animals this zoo or that one does not hold yet: they would be gone.
 -- (Two guests who both ask do not wait for each other: the first one goes first.) -> why not, or nil
 -- host: when a player (0: this one) last was in the hub (HD.movedBy, coop.lua). Two trips within five minutes count as one.
@@ -1339,6 +1343,13 @@ local function hostLoad()
 end
 -- peers that arrived or left (the library's events)
 M.tWhy = M.tWhy or {}   -- why a connection ends, when it is known before it does
+-- Host: what is known of a guest's trip to the hub ends with its connection. It was kept: a guest lost while it was in the hub, or that came
+-- back on the same number, waited up to half an hour for the zoo (found by dkdknight, 28/12/2026).
+M.LeftHub = function(k)
+  if M.tHubs then M.tHubs[k] = nil end
+  if M.tTrips then M.tTrips[k] = nil end
+  if M.tWholeAsk then M.tWholeAsk[k] = nil end
+end
 local function peerLost(k)
   local sWhy, sWas = M.tWhy[k], M.sRole == "host" and (M.tAway and M.tAway[k] == "hub" and "h" or M.Status(k)) or nil
   M.tWhy[k] = nil
@@ -1350,6 +1361,7 @@ local function peerLost(k)
   L("peer " .. k .. " lost (" .. tostring(sWhy or "no reason given") .. (sWas ~= "p" and ", was " .. tostring(sWas) or "") .. ")")
   M.tPeers[k] = nil
   if M.tAway then M.tAway[k] = nil end
+  M.LeftHub(k)
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
   if M.tPlacing then M.tPlacing[k] = nil end
   if M.tClicked then M.tClicked[k] = nil end
@@ -1382,6 +1394,7 @@ M.Events = function()
         M.bStale = M.sState == "loading" or nil
         send("HELLO|" .. tostring(MPZ.sVersion) .. "|" .. pass(M.sPassword) .. "|" .. tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe"))
           .. "|" .. myNameSent() .. "|" .. myUid() .. "|" .. (M.bStale and "1" or "0"), "HELLO|" .. tostring(MPZ.sVersion))
+        if M.InHub and M.InHub() then send("HANDOFF|HUB|1|?") end   -- (the connection came back while this player is in the hub: no zoo is sent behind it)
       end
     elseif M.tPeers[-e] then peerLost(-e) end
   end

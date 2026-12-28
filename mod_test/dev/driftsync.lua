@@ -365,7 +365,14 @@ local function standsFor(g, mine)
     tSeen[h] = true
     h = K.tGot[h]
   end
-  return K.tGot[g]
+  -- (none of them is in the zoo any more, not even on its way to a habitat: sent back to storage, or gone. Brought from the hub once more, it is made
+  -- once more. It was taken for made already, and removed at its player's: found by dkdknight, 28/12/2026)
+  h = K.tGot[g]
+  if h then
+    local ok, e = pcall(function() return A:AnimalGUIDToEntityID(h) end)
+    if ok and (e == nil or e == 0) then K.tGot[g] = nil return nil end
+  end
+  return h
 end
 MPZ.Coop.H.TWINQ = function(a)
   if MPZ.sCoopPeer then return "REFUSED|TWINQ|guest" end
@@ -490,6 +497,7 @@ end
 -- tNew: GUIDs known to be new; tPlaced: all that are in a habitat or an exhibit. -> false: they have to go with the whole zoo
 M.Give = function(tNew, tPlaced, nCash, nCc, bOnly)   -- (bOnly: these, others are still on their way)
   local K = MPZ.Link
+  if K and K.sHostMode == "ScenarioCareer" then return false end   -- (a career's animals are the host's: the guest was told that these are not kept)
   if MPZ.bNoGuestLook or not (K and K.sRole == "guest") then return false end
   local mine, G = guids(), K.tGive or { want = {}, rec = {}, bad = {}, bills = {} }
   local tWant = {}
