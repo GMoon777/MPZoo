@@ -512,8 +512,9 @@ M.BackFromHub = function()
   MPZ.bArrivals = false
   if bArr and M.sRole == "guest" then   -- what this player spent in the hub, before the host's money comes back over it
     local okC, c, cc = pcall(function() return M.tMoney:GetCash(), M.tMoney:GetConservationCredits() end)
-    M.nHubSpent = (okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0
-    M.nHubSpentCc = (okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0
+    -- (what a visit before this one spent and nobody took yet comes with it)
+    M.nHubSpent = (M.nHubSpent or 0) + ((okC and M.nCashAtHub and c) and (c - M.nCashAtHub) or 0)
+    M.nHubSpentCc = (M.nHubSpentCc or 0) + ((okC and M.nCcAtHub and cc) and (cc - M.nCcAtHub) or 0)
     L(string.format("spent in the hub: %.0f cash, %.0f credits", M.nHubSpent, M.nHubSpentCc))
   end
   if M.bHubHold then
@@ -527,8 +528,10 @@ M.BackFromHub = function()
   -- An animal that waits for its habitat is not in a saved zoo yet: the zoo goes to the others once the new animals are in
   -- their habitat or exhibit (or after 5 minutes).
   M.tHostBring = nil
+  if MPZ.Drift and MPZ.Drift.tBad then MPZ.Drift.tBad.animals = 0 end   -- (the host's list may have come while this player was away: it is asked for again, not the zoo)
   if bArr and (M.sRole == "guest" or #M.Guests() > 0) then
-    M.tArrivalWait = { t0 = now() }
+    -- those of a visit before this one, not shared yet, are waited for with the new ones: forgotten, they were taken away as unknown to the host
+    M.tArrivalWait = { t0 = now(), tKeep = M.tArrivalWait and (M.tArrivalWait.tGuids or M.tArrivalWait.tKeep) }
     if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Placez vos nouveaux animaux : ils seront partagés avec les autres joueurs dès qu'ils seront dans leur enclos.",
       "Place your new animals: they are shared with the other players as soon as they are in their habitat.", true) end
   end
@@ -566,7 +569,17 @@ M.WatchArrivalWait = function()
   local w = M.tArrivalWait
   if not w then return end
   local t = now()
-  if not w.tGuids then w.tGuids = placingGuids() if w.tGuids then L("new animals to place: " .. #w.tGuids) end end
+  if M.sRole == "guest" and MPZ.Twin and MPZ.Twin.tGive then w.t0 = t return end   -- (those of a visit before this one are being given: their turn first; it ends within minutes)
+  if not w.tGuids then
+    w.tGuids = placingGuids() or t - w.t0 > 30 and w.tKeep or nil
+    if w.tGuids then
+      if w.tKeep and w.tGuids ~= w.tKeep then
+        local tHave = {} for _, g in global.ipairs(w.tGuids) do tHave[g] = true end
+        for _, g in global.ipairs(w.tKeep) do if not tHave[g] then w.tGuids[#w.tGuids + 1] = g end end
+      end
+      L("new animals to place: " .. #w.tGuids)
+    end
+  end
   local bDone, sWhy = false, nil
   if w.tGuids then
     local set = placedGuids()
@@ -608,8 +621,11 @@ M.WatchArrivalWait = function()
   end
 end
 -- the host has the animals this guest brought and took what they cost / did not take them, nothing was paid
-M.GiveDone = function() M.nHubSpent, M.nHubSpentCc = nil, nil send("HANDOFF|PLACED") end
-M.GivePaid = function() M.nHubSpent, M.nHubSpentCc = nil, nil end   -- (its word came late)
+M.GivePaid = function(c, cc)   -- (also when its word came late). What a later visit to the hub spent is still owed
+  if not M.tArrivalWait then M.nHubSpent, M.nHubSpentCc = nil, nil
+  else M.nHubSpent, M.nHubSpentCc = (M.nHubSpent or 0) - (c or 0), (M.nHubSpentCc or 0) - (cc or 0) end
+end
+M.GiveDone = function(c, cc) M.GivePaid(c, cc) send(M.tArrivalWait and "HANDOFF|PLACING" or "HANDOFF|PLACED") end
 M.IsPlacing = function(k, bAgain) local t = M.tPlacing and M.tPlacing[k] if t and bAgain then M.tPlacing[k] = now() end return t and now() - t < 330 or false end
 M.GiveFailed = function()
   send("HANDOFF|PLACING")

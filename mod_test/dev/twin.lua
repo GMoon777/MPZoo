@@ -127,13 +127,15 @@ end
 
 -- guest: those of tHost (shared GUIDs) this game does not have -> how many can't be made here (the zoo is asked for as before)
 T.Ask = function(tHost, mine)
-  local r, nNot = {}, 0
+  local r, q, nNot = {}, {}, 0
   for g in pairs(tHost) do
-    if not mine[g] and not (T.tStored[g] and now() - T.tStored[g] < 60) then   -- (in storage: asked about again a minute later, the others first)
-      if (T.tTry[g] or 0) >= T.nTries or T.tKept[g] and now() - T.tKept[g] > T.nKept then nNot = nNot + 1
-      elseif #r < 5 then T.tTry[g] = (T.tTry[g] or 0) + 1 r[#r + 1] = g end
+    if not mine[g] then
+      if (T.tTry[g] or 0) >= T.nTries or T.tKept[g] and now() - T.tKept[g] > T.nKept then nNot = nNot + 1 else q[#q + 1] = g end
     end
   end
+  -- five at a time: first those not said to be in storage, then those asked about the longest ago, so that each has its turn
+  table.sort(q, function(x, y) local a, b = T.tStored[x] or -1, T.tStored[y] or -1 if a ~= b then return a < b end return x < y end)
+  for i = 1, math.min(5, #q) do T.tTry[q[i]] = (T.tTry[q[i]] or 0) + 1 r[i] = q[i] end
   if #r > 0 then MPZ.Coop.N.send("TWINQ|" .. table.concat(r, ",")) end
   return nNot
 end
@@ -393,11 +395,12 @@ T.Give = function(tGuids, nCash, nCc)
   return true
 end
 local function giveEnd(bDone, sWhy)
-  if T.tGive and not bDone then T.sGaveUp = T.tGive.id end
+  if T.tGive and not bDone then T.sGaveUp, T.tGaveUp = T.tGive.id, T.tGive end
+  local G = T.tGive or {}
   T.tGive = nil
   L(bDone and "the host has all the new animals, nobody loaded the zoo" or "the host did not take the new animals (" .. tostring(sWhy) .. "): this zoo is handed over")
   local f = MPZ.Link and MPZ.Link[bDone and "GiveDone" or "GiveFailed"]
-  if f then f() end
+  if f then f(G.c, G.cc) end
 end
 local function giveTick()
   local G = T.tGive
@@ -510,7 +513,7 @@ end
 MPZ.Coop.H.NEWC = function(a)
   local G = T.tGive
   if not guest() then return "REFUSED|NEWC|host" end
-  if G and a[2] == G.id then giveEnd(true) elseif T.sGaveUp ~= nil and a[2] == T.sGaveUp and MPZ.Link and MPZ.Link.GivePaid then MPZ.Link.GivePaid() end
+  if G and a[2] == G.id then giveEnd(true) elseif T.sGaveUp ~= nil and a[2] == T.sGaveUp and MPZ.Link and MPZ.Link.GivePaid then MPZ.Link.GivePaid(T.tGaveUp.c, T.tGaveUp.cc) T.sGaveUp = nil end
   return "OK|NEWC"
 end
 MPZ.Coop.H.NEWX = function(a)

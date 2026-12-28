@@ -108,7 +108,12 @@ check('un animal garde au centre d\'echange de l\'hote : attendu, le zoo n\'est 
 n0 = G.eval('NOW')
 for _ in range(20): G.execute('NOW = NOW + 61'); lists()
 check('... garde vingt minutes : toujours pas de zoo demande', G.eval('#ASK') == 0 and 'stored' not in named(G), G.eval('#ASK'))
-n = len([w for w in WIRE if w.startswith('TWINQ')]); lists(); lists(); check('... et demande une fois par minute seulement', len([w for w in WIRE if w.startswith('TWINQ')]) == n, n)
+n = len([w for w in WIRE if w.startswith('TWINQ')]); lists(); lists(); check('... redemande a chaque liste, sans rien compter contre lui', len([w for w in WIRE if w.startswith('TWINQ')]) == n + 2 and G.eval('#ASK') == 0, n)
+H.execute('for i = 1, 40 do ADD({ g = "store-" .. i, sSpecies = "Boar", nG = 0, bAdult = true, bStore = true, col = 1, pat = 1, sName = "S", sGenes = "%s", nAge = 1 }) end' % GENES); G.execute('OUT = {}'); w0 = len(WIRE)
+for _ in range(9): G.execute('NOW = NOW + 20'); lists()
+said = {g for w in WIRE[w0:] if w.startswith('TWINQ|') for g in w[6:].split(',')}; check('quarante animaux en reserve : chacun a son tour', len([g for g in said if g.startswith('store-')]) == 40, len(said))
+birth('host-4'); lists(); check('... et un petit passe devant eux', 'host-4' in named(G), named(G))
+H.execute('for e, x in pairs(AN) do if x.g:match("^store%-") or x.g == "host-4" then AN[e] = nil end end'); lists(); G.execute('ASK = {}')
 birth('host-3'); lists(); check('... un petit ne pendant ce temps arrive tout de suite', 'host-3' in named(G), named(G))
 H.execute('for e, x in pairs(AN) do if x.g == "stored" then x.nLoc = 1 end end')
 for _ in range(7): G.execute('NOW = NOW + 61'); lists()
@@ -158,7 +163,7 @@ n = len(named(H)); r = H.eval('GIVE')('DRIFTA||'); check('un invite ne peut pas 
 n = H.eval('MADE'); X = 'x-%d~1.00,2.00,3.00#10.1~0~1~Boar~1,2,3~0.5~0.5~n'; H.eval('GIVE')('NEWA|77|1|1|0|0|%s|%s' % (';'.join(X % i for i in range(300)), ';'.join('x-%d~%s~5~%s' % (i, GENES, '00' * 12) for i in range(300)))); check('trois cents animaux dans un message : refuse, et rien ne reste', len(named(H)) == nH, len(named(H)))
 G.execute('OUT = {}')
 # ---- the moment the exchange starts (link.lua): an animal listed in its habitat, still in its crate
-src = read('link.lua'); src = src[src.index('M.WatchArrivalWait = function()'):src.index('-- the host has the animals this guest brought and took what they cost')]
+src = read('link.lua'); src = src[src.index('M.WatchArrivalWait = function()'):src.index('M.IsPlacing = function')]
 G.execute('''AW = { SENT = {}, SAID = {} }
 AW.M = { sRole = "guest", sHostMode = "Sandbox" }
 AW.go = function(src) local M = AW.M
@@ -172,6 +177,11 @@ check('un animal dans son enclos mais encore dans sa caisse : attendu, le zoo n\
 G.execute('AN[KE].bBox = false AW.tick(3)'); check('... sorti de sa caisse : il part seul, une fois', G.eval('AW.GAVE') == 1 and not G.eval('AW.M.bHandoffPending'), G.eval('AW.GAVE'))
 G.execute('AN[KE].bBox = true AW.start("k1") AW.tick(120)'); check('... jamais sorti en 90 secondes : le zoo est partage comme avant', G.eval('AW.M.tArrivalWait == nil') and G.eval('AW.GAVE') == 1, (G.eval('AW.GAVE'), list(G.eval('AW.SAID').values())))
 G.execute('AW.M.sRole = "host" AW.start("k1") AW.set = {} AW.tick(400)'); check('l\'hote met plus de cinq minutes a placer le sien : personne ne recharge', G.eval('AW.M.tArrivalWait == nil') and not G.eval('AW.M.bWantSync') and not G.eval('AW.M.bOwed'), list(G.eval('AW.SAID').values()))
+G.execute('AW.M.sRole = "guest" AN[KE].bBox = false AW.start("k1") AW.M.tArrivalWait.tKeep = { "k0" } AW.tick(5)')
+check('revenu une deuxieme fois du hub : le premier animal, pas encore partage, est attendu avec le nouveau', G.eval('AW.GAVE') == 0 and G.eval('#AW.M.tArrivalWait.tGuids') == 2, G.eval('AW.GAVE'))
+G.execute('AW.start("k1") MPZ.Twin.tGive = {} AW.tick(400)'); a = G.eval('AW.M.tArrivalWait ~= nil and AW.GAVE == 0'); G.execute('MPZ.Twin.tGive = nil AW.tick(3)'); check('... un echange deja en cours : le deuxieme attend son tour', a and G.eval('AW.GAVE') == 1, (a, G.eval('AW.GAVE')))
+G.execute('AW.M.nHubSpent, AW.M.nHubSpentCc, AW.M.tArrivalWait = -500, -9, {} AW.M.GiveDone(-200, -9)'); check('... le premier paye : reste du ce que la deuxieme visite a coute', G.eval('AW.M.nHubSpent') == -300 and G.eval('AW.M.nHubSpentCc') == 0 and list(G.eval('AW.SENT').values())[-1] == 'HANDOFF|PLACING', G.eval('AW.M.nHubSpent'))
+G.execute('AW.M.tArrivalWait = nil AW.M.GiveDone(-300, 0)'); check('... puis plus rien, et la place est rendue', G.eval('AW.M.nHubSpent == nil') and list(G.eval('AW.SENT').values())[-1] == 'HANDOFF|PLACED')
 G.execute('AN[KE] = nil MPZ.Twin.Give = AW.fGive OUT = {} nSeq, NOW = AW.nSeq, AW.NOW')
 # ---- the exhibits
 def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())

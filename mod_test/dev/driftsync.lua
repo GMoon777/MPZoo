@@ -109,6 +109,7 @@ M.State = function()
     M.tBad.parts, M.tBad.animals, M.tBad.staff, M.tBad.zones, M.sLast, M.Read())
 end
 local function ask(sWhy)
+  if M.Sharing and M.Sharing() then return end   -- (this guest's new animals are not shared yet: nothing would be asked for, so nothing is counted)
   local now = api.time.GetTotalTimeUnscaled()
   local t = {}
   for _, x in ipairs(M.tAsk) do if now - x < 1800 then t[#t + 1] = x end end
