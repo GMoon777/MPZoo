@@ -11,6 +11,8 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   by GMoon777)
 - **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat or their exhibit.
   The price is taken once every one of them is there with its genes. An animal still in its crate is waited for. The host may take its time to place its own.
+- **An animal that gets out no longer makes a guest load the zoo.** When its copy finds no way out in a guest's game, it stays inside there
+  until the host's is caught: both are then in their crate.
 - **An object that is not the same in two zoos is put right alone.** One bench that got lost on the way, or that one game refused, made the guest
   load the host's zoo again. Now the guest compares what stands in each square of its zoo with the host's, and only what differs is
   made, moved or taken away. The zoo is sent as before when that does not help: a missing shop or other facility, more than 300 objects,

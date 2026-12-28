@@ -83,7 +83,7 @@ if 'soak' in sys.argv or 'relay' in sys.argv:
     check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith(('RESYNC|ASK', 'HANDOFF|ASK'))]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
     h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 if 'out' in sys.argv:
-    # ---- an animal out in the host's zoo, with every barrier whole here: no way out, the copy is put where the host's is
+    # ---- an animal out in the host's zoo, with every barrier whole here: no way out, its capture is waited for
     from water_test import ground
     WA = "local W=api.world.GetWorldAPIs() local A=W.animals "
     def fn(s): return "(function() %s end)()" % (WA + s)
@@ -98,19 +98,9 @@ if 'out' in sys.argv:
         n = 0
         while where['on'] and not h.err: n += 1; h.send('ANIM|%.3f|%s,%.3f,%.3f,%.3f|%s=%s' % (n * 0.5, g, where['x'], where['y'], where['z'], g, where['c'])); time.sleep(0.5)
     # nothing counts in a paused zoo (the session begins paused here), then the game runs
-    threading.Thread(target=stream, daemon=True).start(); time.sleep(20); check('zoo en pause : rien n\'est tente', val(1, 'MPZ.Drift.nCarried') == 'nil', at())
-    h.send('SPEED|0|1'); time.sleep(1); print('  ', val(1, 'MPZ.Speed.State()')); t = time.time(); seen = None
-    def far(p): return ((p[0] - where['x']) ** 2 + (p[2] - where['z']) ** 2) ** 0.5 if p else 999
-    while time.time() - t < 45:
-        p = at(); print('   %.0f s: %s  %.1f m' % (time.time() - t, p, far(p)), flush=True)
-        if far(p) < 5 and seen is None: seen = time.time() - t
-        if seen and time.time() - t > seen + 12: break
-        time.sleep(2)
-    check('sans issue ici, la copie est posee ou est l\'animal de l\'hote', seen is not None, seen); check('... elle y reste', far(at()) < 6, at())
-    where['x'] -= 12; where['y'] = float(ground(1, where['x'], where['z'])); t = time.time()
-    while time.time() - t < 25 and far(at()) > 3: time.sleep(1)
-    check('... puis elle suit en marchant', far(at()) <= 3 and val(1, 'MPZ.Drift.nCarried') == '1', (far(at()), val(1, 'MPZ.Drift.nCarried')))
-    time.sleep(50); check('une minute plus tard : le zoo n\'est pas redemande', not [x for x in h.got[k0:] if x.startswith(('RESYNC', 'HANDOFF'))], at())
+    threading.Thread(target=stream, daemon=True).start(); time.sleep(75); check('zoo en pause plus d\'une minute : rien n\'est compte', val(1, 'MPZ.Drift.nNoWay') == 'nil', at())
+    h.send('SPEED|0|1'); time.sleep(80); p = at(); print('  ', val(1, 'MPZ.Speed.State()'), p)
+    check('sans issue ici : dit une fois dans le journal', val(1, 'MPZ.Drift.nNoWay') == '1', val(1, 'MPZ.Drift.nNoWay')); check('... et le zoo n\'est pas redemande', not [x for x in h.got[k0:] if x.startswith(('RESYNC', 'HANDOFF'))], p)
     where['c'] = 'b'; t = time.time()
     while time.time() - t < 45 and (at() or [''] * 5)[4] != 'true': time.sleep(2)
     check('l\'hote la capture : elle est en caisse ici aussi', (at() or [''] * 5)[4] == 'true', at()); where['on'] = False; time.sleep(3)

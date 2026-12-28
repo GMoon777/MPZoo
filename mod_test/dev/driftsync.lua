@@ -269,25 +269,10 @@ local function raw(sFn, id) return ((MPZ.AnimalSync and MPZ.AnimalSync.tPrev["an
 -- An animal caught there is caught here, one still running there is let go here, one that is back in its habitat there is sent home here.
 -- When the game will not do it, the host's zoo is asked for again.
 -- Each only once the difference lasted nWait seconds (the two games' keepers do most of it by themselves), and not again before 20 s.
--- A copy that finds no way out stays against its barrier while the host's animal walks the zoo (the two games do not open the same way out:
--- seen on 28/12/2026, and the whole zoo was sent for it after a minute). It is put where the host's is, as the game puts down a guest held in
--- hand. Never while it is getting closer by itself, and the zoo is no longer asked for: all of this ends when the host's animal is caught.
+-- A copy that finds no way out stays against its barrier while the host's animal walks the zoo (seen on 28/12/2026: the whole zoo was sent for
+-- it after a minute). It is only looked at: all of this ends when the host's animal is caught, here too wherever the copy is. (Its place
+-- cannot be set: the game puts back the body of an animal where its own walk has it, tried on 28/12/2026 with SetPosition and SetTransform.)
 M.nWait = 8
-M.CarryOut = function(id, g, e, sIn)
-  local x, y, z = (sIn or ""):match(g:gsub("%p", "%%%0") .. ",([^,;]+),([^,;]+),([^,;]+)")
-  x, y, z = tonumber(x), tonumber(y), tonumber(z)
-  if not (x and y and z) or math.abs(x) + math.abs(z) <= 1 then return end
-  local vis = A:GetAnimalVisual(id)
-  local p = vis and W.transform:CalculateWorldPosition(vis)
-  if not p or math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then return end   -- (its visual is not there at this moment)
-  local d = ((p:GetX() - x) ^ 2 + (p:GetZ() - z) ^ 2) ^ 0.5
-  local bCloser = e.nD and d < e.nD - 3
-  e.nD = d
-  if d < 5 or bCloser then return end
-  W.transform:SetPosition(vis, require("Vector3"):new(x, y, z))
-  e.nD, M.nCarried = nil, (M.nCarried or 0) + 1
-  return d
-end
 M.HostOut = function(sOut, sIn)
   if not MPZ.sCoopPeer then return end
   local tNew, sWas = {}, M.bEscapes
@@ -319,11 +304,7 @@ M.HostOut = function(sOut, sIn)
       if not sDo then M.tSince[g] = nil
       elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t0 = now, t = now + M.nWait }
       elseif sDo == "wait" then
-        if now >= e.t then
-          e.t = now + 6
-          local ok, d = pcall(M.CarryOut, id, g, e, sIn)
-          if d then L("animal " .. g:sub(1, 8) .. " is out in the host's zoo and found no way out here: put where the host's is -> " .. tostring(ok) .. " " .. (ok and string.format("%.0f m", d) or tostring(d))) end
-        end
+        if not e.bSaid and now - e.t0 >= nLimit then e.bSaid = true M.nNoWay = (M.nNoWay or 0) + 1 L("animal " .. g:sub(1, 8) .. " is out in the host's zoo and finds no way out here: its capture is waited for") end
       elseif now - e.t0 >= nLimit then
         -- the game would not do it (a box its own keepers hold, a way out it does not find: seen on 22/12/2026): the host's zoo puts it
         -- right, twice per ten minutes at most
