@@ -9,7 +9,9 @@
 if MPZ.PlumbSync and MPZ.PlumbSync.Uninstall then pcall(MPZ.PlumbSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P = W.park
-local M = { nSent = 0, nRecv = 0, tJunction = {} }
+local M = { nSent = 0, nRecv = 0, tJunction = {}, tYoung = {}, tWait = {}, nPatience = 45 }   -- (tYoung: this player's junctions the game has not made yet)
+MPZ.nPlumbGen = (MPZ.nPlumbGen or 0) + 1
+local nGen = MPZ.nPlumbGen
 MPZ.PlumbSync = M
 if type(P.PlumbingAddPipe) ~= "function" then return "plumbsync: this version of the game has no water network" end
 local bApply = false
@@ -97,6 +99,7 @@ local function fnMake(sPrefab, sName, tok, tr, ...)
   if sPrefab == "PlumbingJunction" and id ~= nil then
     M.tJunction[id] = true
     if own() then
+      M.tYoung[id] = true
       local ok, s = pcall(function() return at(tr:GetPos()) end)
       if ok then send("PIPE|NODE|" .. s) elseif MPZ.Coop.Uncovered then MPZ.Coop.Uncovered("a junction this game could not name") end
     end
@@ -113,7 +116,7 @@ local function fnDestroy(id, ...)
     local ok, s = pcall(function() return isNode(id) and P:GetPlumbingNodeType(id) == P.PlumbingNodeType_Junction and name(id) or nil end)
     if ok and s then send("PIPE|DELNODE|" .. s) end
   end
-  M.tJunction[id or 0] = nil
+  M.tJunction[id or 0], M.tYoung[id or 0] = nil, nil
   return prevDestroy(id, ...)
 end
 rawset(E, "InstantiatePrefab", fnMake)
@@ -153,24 +156,50 @@ M.Whole = function(n)
   return "PIPEA|" .. tostring(n) .. "|" .. table.concat(tJ, ";") .. "|" .. table.concat(tP, ";")
 end
 M.nAsked, M.nFixed = 0, 0
-local function ask() M.nAsked = M.nAsked + 1 MPZ.Coop.N.send("PIPEQ|" .. M.nSent) end
--- the other game (k) refused a pipe: true when the networks are being compared. The third time in a minute, the zoo goes
+local function now() return api.time.GetTotalTimeUnscaled() end
+local function guests() return MPZ.Link and MPZ.Link.Guests and MPZ.Link.Guests() or {} end
+local function ask() M.nAsked = M.nAsked + 1 M.tWait[1] = now() + M.nPatience MPZ.Coop.N.send("PIPEQ|" .. M.nSent) end
+local function look(k) M.tWait[k] = now() + M.nPatience MPZ.Coop.N.send_to(k, "PIPEL") end
+-- the comparison with that player is over (coop.lua: its answer). bAgain: it asks once more
+M.Done = function(k, bAgain) if M.tWait[k] then M.tWait[k] = bAgain and now() + M.nPatience or nil end end
+-- a comparison that never ended (a message lost on the way): nobody would know that the two networks differ, so the zoo goes
+M.Watch = function()
+  local t, bLate = now(), false
+  for k, n in pairs(M.tWait) do
+    local bHere = MPZ.sCoopPeer ~= nil
+    for _, g in ipairs(guests()) do if g == k then bHere = true end end
+    if not bHere then M.tWait[k] = nil
+    elseif MPZ.bFrozen then M.tWait[k] = t + M.nPatience   -- (this player is in the hub: what arrives is kept until it is back)
+    elseif t >= n then M.tWait[k] = nil bLate = true end
+  end
+  if bLate and MPZ.Coop.Uncovered then MPZ.Coop.Uncovered("the water networks were never compared to the end") end
+end
+-- the other game (k) refused a pipe: true when the networks are being compared. The fourth time in a minute, the zoo goes.
+-- A lake or a filter it does not have is not something this comparison can make: the zoo goes as well
 local tAsks = {}
-M.Repair = function(k)
-  local t, r = api.time.GetTotalTimeUnscaled(), {}
+M.Repair = function(k, sWhy)
+  local sKind = tostring(sWhy):match("no node at (%d+):")
+  if sKind and sKind ~= tostring(P.PlumbingNodeType_Junction) then return false end
+  local t, r = now(), {}
   for _, x in ipairs(tAsks) do if t - x < 60 then r[#r + 1] = x end end
   tAsks = r
   if #r >= 3 then return false end
   r[#r + 1] = t
   L("refused: the two networks are compared")
-  if MPZ.sCoopPeer then ask() else MPZ.Coop.N.send_to(k, "PIPEL") end
+  if MPZ.sCoopPeer then M.nAsked = 0 ask() else look(k) end
   return true
 end
 MPZ.Coop.H.PIPEL = function() if not MPZ.sCoopPeer then return "REFUSED|PIPEL|host" end M.nAsked = 0 ask() return "OK|PIPEL" end
 MPZ.Coop.H.PIPEQ = function(a) if MPZ.sCoopPeer then return "REFUSED|PIPEQ|guest" end return M.Whole(math.tointeger(tonumber(a[2])) or 0) end
-MPZ.Coop.H.PIPEA = function(a)
-  if not MPZ.sCoopPeer then return "REFUSED|PIPEA|host" end
+local function same(a)
   local nWas = M.nSent
+  -- (a junction this player has just placed is not a node yet: it would be made a second time)
+  for _ = 1, 300 do
+    for id in pairs(M.tYoung) do if isNode(id) then M.tYoung[id] = nil end end
+    if next(M.tYoung) == nil then break end
+    if coroutine.yield() then return "REFUSED|PIPEA|leaving" end
+  end
+  M.tYoung = {}
   -- (this player joined something since the question: the answer does not have it yet)
   local function stale()
     if tonumber(a[2]) == M.nSent and nWas == M.nSent then return nil end
@@ -212,7 +241,13 @@ MPZ.Coop.H.PIPEA = function(a)
   L("put right with the host's network: " .. nIn .. " joined, " .. nOut .. " taken away")
   return "OK|PIPEA"
 end
-MPZ.Coop.H.PIPE = function(a)
+MPZ.Coop.H.PIPEA = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|PIPEA|host" end
+  local s = same(a)
+  if s ~= "OK|PIPEA|again" then M.Done(1) end
+  return s
+end
+local function received(a)
   M.nRecv = M.nRecv + 1
   local c = a[2]
   if c == "NODE" then
@@ -246,7 +281,24 @@ MPZ.Coop.H.PIPE = function(a)
   if P:ArePlumbingNodesNeighbours(x, y) ~= (c == "ADD") then return "REFUSED|PIPE|" .. c .. "|not done" end
   return "OK|PIPE|" .. c
 end
+MPZ.Coop.H.PIPE = function(a)
+  local k = MPZ.Coop.From and MPZ.Coop.From()
+  local s = received(a)
+  -- (the host does not have what this guest joined: the guest compares, and so do the others, who may have it as well)
+  if not MPZ.sCoopPeer and s:sub(1, 8) == "REFUSED|" then
+    for _, g in ipairs(guests()) do if g ~= k and not M.tWait[g] then look(g) end end
+  end
+  return s
+end
+MPZ.tTasks = MPZ.tTasks or {}
+MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+  while MPZ.nPlumbGen == nGen do
+    if next(M.tWait) ~= nil then local ok, e = pcall(M.Watch) if not ok then M.tWait = {} L("error " .. tostring(e)) end end
+    if api.task.YieldFrame() then return end
+  end
+end)
 M.Uninstall = function()
+  MPZ.nPlumbGen = MPZ.nPlumbGen + 1
   for k, prev in pairs(tPrev) do rawset(P, k, prev) end
   if rawget(E, "InstantiatePrefab") == fnMake then rawset(E, "InstantiatePrefab", prevMake) end
   if rawget(E, "DestroyEntity") == fnDestroy then rawset(E, "DestroyEntity", prevDestroy) end

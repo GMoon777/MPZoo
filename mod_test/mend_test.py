@@ -185,18 +185,19 @@ for role in ('host', 'guest'):
 # parts to place, refused once because somebody was passing there (the real H.PLACE and H.PARTS around the placing itself)
 C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read().replace('\r\n', '\n'); i = C.index('HD.placeTwice = function'); j = C.index('H.PARTS = function(a)')
 def twice(sAsk, *tAns):
-    U = lupa.LuaRuntime(); U.execute('HD, H, N, ANS = {}, {}, 0, {} function L() end ' + C[i:C.index('-- the ground under a ride', i)] + C[j:C.index('-- guest k refused', j)] + ' local function f() N = N + 1 return ANS[N] end HD.place = f HD.parts = f')
+    U = lupa.LuaRuntime(); U.execute('MPZ, HD, H, N, ANS = {}, {}, {}, 0, {} function L() end ' + C[i:C.index('-- the ground under a ride', i)] + C[j:C.index('-- guest k refused', j)] + ' local function f() N = N + 1 return ANS[N] end HD.place = f HD.parts = f')
     U.execute('H.PLACE = function(a) return HD.placeTwice(HD.place, a) end')
     for n, x in enumerate(tAns): U.globals().ANS[n + 1] = x
     U.globals().ASK = sAsk; U.execute('C = coroutine.create(function() R = H[ASK:match("^%u+")]({ "", ASK:match("|(.*)") }) end) F = 0 while coroutine.status(C) ~= "dead" do assert(coroutine.resume(C)) F = F + 1 end'); return U.eval('R'), U.eval('N'), U.eval('F')
 r = [twice('PLACE|7', 'REFUSED|PLACE|7|55', 'OK|PLACE|7|56'), twice('PARTS|PLACE\x1d7', 'REFUSED|PARTS|7:55,8:56', 'OK|PARTS|7:57,8:58'), twice('PLACE|7', 'OK|PLACE|7|55'), twice('PLACE|7', 'REFUSED|PLACE|7|unknown part'),
      twice('PARTS|PLACE\x1d7\x1eMOVE\x1d3', 'REFUSED|PARTS|7:55'), twice('PARTS|RIDE\x1dx', 'REFUSED|PARTS|a ride of the selection|7:55')]
 check('un objet refuse a la pose : essaye une seconde fois ; pas ceux a deplacer, ni un manege', [(x[0][:2], x[1]) for x in r] == [('OK', 2), ('OK', 2), ('OK', 1), ('RE', 1), ('RE', 1), ('RE', 1)] and r[0][2] == 31, r)
-def fence2(*tAns):
+def fence2(*tAns, hub=0):
     line = next(l for l in C.split('\n') if l.startswith('H.BARRIER = ')); U = lupa.LuaRuntime()
-    U.execute('HD, H, N, ANS = {}, {}, 0, {} function L() end ' + C[i_:C.index('-- the ground under a ride', i_)] + ' local function applyBarrier(a, b) assert(b == false and a[2] == "x") N = N + 1 return ANS[N] end ' + line)
+    U.execute('MPZ, HD, H, N, ANS = {}, {}, {}, 0, {} function L() end ' + C[i_:C.index('-- the ground under a ride', i_)] + ' local function applyBarrier(a, b) assert(b == false and a[2] == "x") N = N + 1 return ANS[N] end ' + line)
     for n, x in enumerate(tAns): U.globals().ANS[n + 1] = x
-    U.execute('C = coroutine.create(function() R = H.BARRIER({ "BARRIER", "x" }) end) F = 0 while coroutine.status(C) ~= "dead" do assert(coroutine.resume(C)) F = F + 1 end'); return U.eval('R'), U.eval('N'), U.eval('F')
+    U.execute('C = coroutine.create(function() R = H.BARRIER({ "BARRIER", "x" }) end) F = 0 while coroutine.status(C) ~= "dead" do MPZ.bFrozen = F > 9 and F < %d assert(coroutine.resume(C)) F = F + 1 end' % hub); return U.eval('R'), U.eval('N'), U.eval('F')
 i_ = C.index('HD.placeTwice = function'); r = [fence2('REFUSED|BARRIER|nil {bObstructed=true}', 'OK|BARRIER|posts=2'), fence2('REFUSED|BARRIER|false x', 'REFUSED|BARRIER|false y'), fence2('OK|BARRIER|posts=2')]
 check('une cloture refusee : essayee une seconde fois, puis dite refusee', r == [('OK|BARRIER|posts=2', 2, 31), ('REFUSED|BARRIER|false y', 2, 31), ('OK|BARRIER|posts=2', 1, 1)], r)
+r = fence2('REFUSED|BARRIER|x', 'OK|BARRIER|y', hub=200); check('... le joueur est dans le hub : le second essai attend son retour', r[:2] == ('OK|BARRIER|y', 2) and r[2] >= 200, r)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

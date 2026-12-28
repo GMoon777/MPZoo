@@ -34,7 +34,7 @@ class Game:
         local SP = { Flag_Plumbing = 1, CylinderQuery = function(_, a, b, r) local t = {} for id, n in pairs(NODE) do if math.abs(n.v.x - a.x) <= r and math.abs(n.v.z - a.z) <= r then t[#t + 1] = id end end return t end }
         local W = { park = P, spatial = SP, gameterrain = gt, transform = { HasTransform = function(_, id) return NODE[id] ~= nil end },
           ModeHelperComponent = { GetModeHelper = function() return { GetCurrentModeName = function() return TOOL end } end } }
-        api = { world = { GetWorldAPIs = function() return W end }, entity = E, time = { GetTotalTimeUnscaled = function() return NOW or 0 end } }
+        api = { world = { GetWorldAPIs = function() return W end }, entity = E, time = { GetTotalTimeUnscaled = function() return NOW or 0 end }, task = { Spawn = function(fn) TASK = coroutine.create(fn) return 1 end, YieldFrame = function() return coroutine.yield() end } }
         MPZ = { log = function() end, Coop = { H = {}, N = { send = function(s) SENT[#SENT + 1] = s end, send_to = function(k, s) SENT[#SENT + 1] = k .. ":" .. s end }, Uncovered = function(s) WHOLE[#WHOLE + 1] = s end } }
         LAKES[1000 + FIRST] = node(1, 0, 0, 0) LAKES[2000 + FIRST] = node(1, 50, 2, 0) FILTERS[1] = node(0, 20, 2, 30)
         function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end
@@ -105,4 +105,28 @@ for t in (0, 5, 10, 15, 80): a.g.NOW = t; r.append(a.g.MPZ.PlumbSync.Repair(1))
 check('trois fois en une minute, puis le zoo', r == [True, True, True, False, True], r); a.g.take()
 a, b = pair(); was = b.text(); bad = ['PIPEA', 'PIPEA|1|x', 'PIPEA|0|1,2|', 'PIPEA|0|nan,1,1|', 'PIPEA|0||a>b', 'PIPEA|0||1:0,0,0', 'PIPEA|0||>']; b.L.execute('MPZ.PlumbSync.nSent = 0'); r = [b.g.recv(x) for x in bad]; b.g.take()
 check('... messages abimes : rien de casse, l\'hote ne prend pas la liste d\'un invite', all(isinstance(x, str) for x in r) and b.text() == was and a.g.recv('PIPEA|0||').startswith('REFUSED') and b.g.recv('PIPEQ|0').startswith('REFUSED') and a.g.recv('PIPEL').startswith('REFUSED'), (r, b.text()))
+# what the review of 28/12/2026 found
+a, b = pair(); r = [a.g.MPZ.PlumbSync.Repair(1, 'REFUSED|PIPE|ADD|no node at %d:1.00,2.00,3.00' % k) for k in (0, 1, 2)]; check('un filtre ou un lac absent : le zoo ; une jonction : la comparaison', r == [False, False, True], r)
+def trio():
+    h, g1, g2 = Game(100), Game(5000), Game(9000)
+    h.L.execute('MPZ.Link = { Guests = function() return { 1, 2 } end } MPZ.Coop.From = function() return FROM end')
+    for g in (g1, g2): g.g.MPZ.sCoopPeer = 'host'
+    h.L.execute('place(25,2,10) P:PlumbingAddPipe(at(2,25,10), at(1,50,0))'); pass_on(h, [g1, g2]); return h, g1, g2
+h, g1, g2 = trio(); h.g.MPZ.bCoopMute = True; h.L.execute('E.DestroyEntity(at(2,25,10))'); h.g.MPZ.bCoopMute = None
+g1.L.execute('P:PlumbingAddPipe(at(2,25,10), at(1,0,0))'); h.g.FROM = 1; r = h.g.recv(g1.g.take()); m = h.g.take(); g1.g.MPZ.PlumbSync.Repair(1, r); r1 = ask(h, g1); r2 = g2.g.recv(m.split(':')[1]), ask(h, g2)
+check('trois joueurs, la jonction manque chez l\'hote : les deux invites comparent', m == '2:PIPEL' and r1 == ['OK|PIPEA'] and r2 == ('OK|PIPEL', ['OK|PIPEA']) and h.text() == g1.text() == g2.text(), (r, m, r1, r2, h.text(), g1.text(), g2.text()))
+h, g1, g2 = trio(); g1.L.execute('J = E.InstantiatePrefab("PlumbingJunction", nil, {}, package.loaded.TransformQ.FromOrPos(1, V(70,2,70))) WAIT[J] = 1000'); m = g1.g.take(); h.g.recv(m); g1.g.recv('PIPEL'); x = h.g.recv(g1.g.take())
+g1.L.execute('local old, n = coroutine.yield, 0 coroutine.yield = function() n = n + 1 if n == 40 then WAIT[J] = nil end return old() end'); r = g1.g.recv(x)
+n70 = g1.L.eval('(function() local n = 0 for _, x in pairs(NODE) do if x.kind == 2 and x.v.x == 70 then n = n + 1 end end return n end)()'); check('sa jonction pas encore prete : attendue, pas faite deux fois', r == 'OK|PIPEA' and n70 == 1 and g1.L.eval('NODE[J] ~= nil') and h.text() == g1.text(), (r, n70, h.text(), g1.text()))
+def watch(g, *times):
+    out = []
+    for t in times: g.g.NOW = t; g.L.execute('assert(coroutine.resume(TASK))'); out.append(len(list(g.g.WHOLE)))
+    return out
+a, b = pair(); b.g.recv('PIPEL'); b.g.take(); check('reponse perdue : le zoo est demande, une fois', watch(b, 1, 44, 46, 200) == [0, 0, 1, 1])
+a, b = pair(); b.g.recv('PIPEL'); ask(a, b); check('... comparaison finie : rien', watch(b, 46, 200) == [0, 0])
+h, g1, g2 = trio(); h.g.MPZ.PlumbSync.Repair(2, ''); r = watch(h, 1); h.g.MPZ.PlumbSync.Done(2, True); h.g.NOW = 40; h.g.MPZ.PlumbSync.Done(2, True); r += watch(h, 60, 86); check('l\'hote attend la reponse de l\'invite ; une nouvelle question prolonge', r == [0, 0, 1], r)
+h, g1, g2 = trio(); h.g.MPZ.PlumbSync.Repair(2, ''); h.L.execute('MPZ.Link.Guests = function() return { 1 } end'); check('... l\'invite est parti : rien', watch(h, 46, 200) == [0, 0])
+h, g1, g2 = trio(); h.g.MPZ.PlumbSync.Repair(2, ''); h.g.MPZ.bFrozen = True; r = watch(h, 46, 100); h.g.MPZ.bFrozen = False; r += watch(h, 140, 146); check('... l\'hote est dans le hub : le delai reprend au retour', r == [0, 0, 0, 1], r)
+C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); check('la question passe derriere les poses qui attendent', 'local tAct = { PIPE = true, PIPEQ = true,' in C)
+K = open(os.path.join(HERE, 'dev', 'link.lua'), encoding='utf8').read(); i = K.index('(c == "PIPEL" or c == "PIPEQ" or c == "PIPEA") then M.tBuf'); check('dans le hub : ces messages sont gardes', 'M.bHubHold and ' in K[i - 20:i] and i < K.index('M.bHubHold and (c == "DRIFT"') < K.index('c == "PIPEQ"', i + 80))
 print('%d / %d reussis' % (ok, n)); raise SystemExit(ok != n)
