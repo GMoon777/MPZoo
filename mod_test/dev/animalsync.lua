@@ -97,6 +97,15 @@ for sApi, t in pairs(tCalls) do
           local okN, sName = pcall(function() return api.ui2.GetEntityName(v) end)
           local sHost = MPZ.SetSync.tHostName and MPZ.SetSync.tHostName[sKey]
           L(tostring(g):sub(1, 8) .. " is sent to " .. tostring(okN and sName) .. " (" .. sKey .. ")" .. (sHost and sHost ~= sName and ", which the host calls " .. sHost or ""))
+          -- (which habitats the game's tool offered: animals sent to another habitat than the one they were meant for, 28/12/2026, left no trace of why)
+          pcall(function()
+            local m, r = W.ModeHelperComponent:GetCurrentMode(require("Editors.Shared.BaseEditMode").GetModeHelperEntity()), {}
+            if type(m) ~= "table" or type(m.tValidDestinations) ~= "table" then return end
+            for e in pairs(m.tValidDestinations) do r[#r + 1] = tostring(api.ui2.GetEntityName(e)) end
+            table.sort(r)
+            local s = #r .. " offered: " .. table.concat(r, ", ")
+            if s ~= M.sOffered then M.sOffered = s L(s) end
+          end)
         else s = enc(v) end
         if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
         a[i] = s
