@@ -1,5 +1,15 @@
 # Changelog
 
+## Next version
+
+- **Only the player who needs the zoo loads it, and the others play on.** Until now each load was one for every guest, with the game paused: somebody joining or coming back,
+  a guest's click on Resynchronise, one guest whose zoo was found different. The zoo goes to that guest alone now. The host's game and the others are not paused, and what they do
+  meanwhile is told to that guest once it is there.
+  - The game is still paused for everybody when it starts, and when a guest's zoo becomes everybody's.
+  - What a guest did and the host's game could not do (a change of the ground, for instance): that guest loads the host's zoo, and is told that this last action is lost.
+    Its zoo used to be handed over, and everybody loaded it.
+  - A load that fails is tried twice more, then the players are told. A guest that is in the hub gets the zoo when it is back.
+
 ## 0.5.13 - a refused construction no longer reloads the zoo
 
 - **A path, fence, hole or blueprint that another player's game refuses** (a slope a little too steep there, a place that is taken) is undone in the game that made it, and its player is told to build it again a little differently. Before, the whole zoo was sent to everybody.
