@@ -49,7 +49,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = MPZ.Coop.AtTools(function()
       if T.s == "del" then
         local whole = K.CreateSelectionOfWholeTrack(track)
         local x for i = 1, whole:GetLength() do if not K.IsStationElement(track, K.GetElementName(whole:GetSection(i))) then x = i if i >= (T.i or 1) then break end end end
-        local sel = (whole:GetLength() == 1 and whole or K.NewSelection(whole, 1 - x, 1 - whole:GetLength()))
+        local sel = (whole:GetLength() == 1 and whole or K.NewSelection(whole, 1 - x, (T.nMany or 1) - whole:GetLength()))   -- (nMany: several pieces that follow one another)
         K.RemoveSelection(clh, sel) nCash = c:MoneyDeltaToDestroySelection(sel)
       elseif T.s == "extend" then
         local new = K.CreateModifiedStation(st, K.GetStationJoinPointsForExtend(st, T.n or 4))

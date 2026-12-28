@@ -17,20 +17,21 @@ local Cost = { new = function() return { Init = function() end, MoneyDeltaToBuil
   MoneyDeltaToReplaceSelection = function(_, a, b) return 10 * a:GetLength() - 10 * b:GetLength() end } end, MoneyDeltaToBuildEntireTrack = function() return -100 end, MoneyDeltaToDestroyEntireTrack = function() return 50 end }
 package.preload["Editors.Track.TrackEditCostCalculator"] = function() return Cost end
 local function jp(p, r, t) return { p = p, r = r, t = t, GetPos = function(s) return s.p end, GetYawPitchRoll = function(s) return s.r end, GetTwist = function(s) return s.t end, Reversed = function(s) return jp(s.p, s.r, s.t) end } end
-local nId, SEC, TRACKS = nOff, {}, {}
-local function selOf(track, ids) return { track = track, ids = ids, GetTrack = function(s) return s.track end, GetLength = function(s) return #s.ids end, GetSection = function(s, i) return s.ids[i] end,
+local nId, SEC, TRACKS = nOff, {}, {} SECTION = { __eq = function(a, b) return a.id == b.id end }
+local function selOf(track, ids) return { track = track, ids = ids, GetTrack = function(s) return s.track end, GetLength = function(s) return #s.ids end, GetSection = function(s, i) return s.ids[i] and setmetatable({ id = s.ids[i] }, SECTION) end,   -- (another object at each call, equal to the last: as the game)
+ 
   -- (the near end of a selection and its far end; the first end of a piece is the far one, unless the selection goes backwards)
   GetEndIndex = function(s) return s.bRev and 1 or 2 end,
   GetSelectionStartJoinPoint = function(s) return s.bRev and SEC[s.ids[1]].a or SEC[s.ids[1]].b end, GetSelectionEndJoinPoint = function(s) return s.bRev and SEC[s.ids[#s.ids]].b or SEC[s.ids[#s.ids]].a end } end
 local function new(track, a, b, el, params, col) assert(ELS[el], "THE GAME STOPS") nId = nId + 1 SEC[nId] = { track = track, a = a, b = b, el = el, params = params, col = col and col.Rail or vec(0.2, 0.2, 0.2) } return selOf(track, { nId }) end
-local function known(x) return assert(SEC[x], "THE GAME STOPS") end
+local function known(x) return assert(SEC[type(x) == "table" and x.id or x], "THE GAME STOPS") end
 local function add(sel) for i = #sel.ids, 1, -1 do table.insert(sel.track.list, sel.ids[i]) end end
 local function del(sel) for _, x in ipairs(sel.ids) do local n for i, y in ipairs(sel.track.list) do if y == x then n = i end end assert(n, "THE GAME STOPS") table.remove(sel.track.list, n) end end
 api = { track = { PreviewAdd = 1, PreviewReplace = 2,
   CreateHolder = function(t) return { type = t, list = {}, at = "0" } end, GetRideType = function(t) return t.type end,
   GetTrackEntity = function(t) return t.e end, GetTrackHolder = function(e) for _, t in ipairs(TRACKS) do if t.e == e then return t end end end,
   IsStationElement = function(t, el) assert(ELS[el] and t.e, "THE GAME STOPS") return el == "station" end, IsFlexibleElement = function(_, el) assert(ELS[el], "THE GAME STOPS") return el == "std" end,
-  GetElementName = function(x) return known(x).el end, GetTrackParams = function(x) local s, b = known(x), false for _, t in ipairs(TRACKS) do for _, y in ipairs(t.list) do b = b or y == x end end assert(b, "THE GAME STOPS: not in the world yet") return s.params end,
+  GetElementName = function(x) return known(x).el end, GetTrackParams = function(x) local s, b = known(x), false for _, t in ipairs(TRACKS) do for _, y in ipairs(t.list) do b = b or y == x.id end end assert(b, "THE GAME STOPS: not in the world yet") return s.params end,
   CreateSelectionOfSingleSection = function(x) error("THE GAME STOPS: a piece is not an object of the world") end,
   CreateSelectionOfWholeTrack = function(t) local r = {} for i = #t.list, 1, -1 do r[#r + 1] = t.list[i] end return selOf(t, r) end,
   ReverseSelection = function(s) local r = {} for i = #s.ids, 1, -1 do r[#r + 1] = s.ids[i] end local n = selOf(s.track, r) n.bRev = true return n end,
@@ -92,6 +93,8 @@ play(A, B, 'the colour of one piece', 'K.SetSelectionMaterialColourForSemanticTa
 play(A, B, 'the colour of the trains', 'K.SetMaterialFlexiColourForCarsOnTrack(h,T(),"Wagon",false,VEC(0.4,0.1,0))')
 play(B, A, 'a new piece keeps the colour it was given', 'K.AddSelection(h,K.CreateSelection(T(),P(44,1,0),P(50,1,0),"std",{[1]=0,[4]=12},{Rail=VEC(0.7,0,0)}),1,false,false)')
 play(B, A, '... and goes', 'K.RemoveSelection(h,K.NewSelection(K.CreateSelectionOfWholeTrack(T()),0,-4))')
+play(A, B, 'three pieces', 'for i = 0, 2 do K.AddSelection(h,K.CreateSelection(T(),P(50+i*5,1,0),P(55+i*5,1,0),"std",{[1]=0,[4]=12}),1,false,false) end')
+play(B, A, '... removed in one go', 'K.RemoveSelection(h,K.NewSelection(K.CreateSelectionOfWholeTrack(T()),0,3-K.CreateSelectionOfWholeTrack(T()):GetLength()))')
 play(B, A, 'two pieces in a row removed', 'local x=K.CreateSelectionOfWholeTrack(T()) K.RemoveSelection(h,K.NewSelection(x,-1,-2))')
 play(A, B, 'the ride moved', 'local c=h.CreateCompositeObject() K.MoveTrack(h,c,T()) c.at="6 2 8"')
 p = A.eval('MPZ.TrackMsg.Print(T())'); B.execute('GATE_IN = true'); check('... a missing gate is seen', B.eval('recv')('RPRINT|6 2 8|' + p).startswith('REFUSED')); B.execute('GATE_IN = false')
