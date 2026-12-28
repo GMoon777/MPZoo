@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.9-gm44 - the way to the planet hub, reused numbers, undo while others build (fork)
+
+- **A game could stop taking what the others build after a trip to the planet hub.** It left while another player's change was half made, and that change stayed open for ever.
+  Leaving waits for the change now (20 seconds at most), and nothing is begun or finished while the zoo is in the background.
+- **Objects got mixed up after a trip to the hub.** The game gives the number of a deleted object to a new one, and messages about the old one hit the new one.
+  Each game now keeps account of which object a number means for each player.
+- **A player given the zoo again could lose what was just built, or have it twice.** The host reads all of that player's messages before it saves, and what is in the file is not played again.
+- **What the host puts down is made in the order it is told.** It was made after messages that were still waiting, and could stand in the host's zoo alone.
+- **Undo and redo of your own moves, deletions, buildings of objects and fences work when others have built since.** Paths, ground and water still can't be undone then.
+- **An animal sent twice from the hub goes to its new habitat, and one taken out of storage no longer stands there twice.** Known: this is remembered within one session only.
+- **Habitat names stay the host's**: a guest's game gave a name up after three tries, and two habitats could end up with each other's.
+- **Lakes refused by a guest's game** have the ground under them put right first, then come again. Ground beside a missing lake is changed all the same.
+- New objects keep the colours of the player who placed them. A path is laid with the settings of the player who drew it.
+- The log says which habitat the game offered and chose when animals are sent.
+- Tried in the real game: 68 trips to the hub while others build, with an earlier build of this version and without the wait before leaving; undo of objects, groups and 20 of 25 kinds of fence as host.
+  Everything else is only simulated so far: 58 sets of tests, among them 2400 random games of three and 400 with hub trips, undo and loads.
+- New tests: `simulated/hub_going_test.py`, `simulated/colour_test.py`, `simulated/nolake_test.py`, `simulated/globals_test.py`.
+
 ## 0.5.9-gm43 - undo and water of buildings (fork)
 
 - **A ready-made building the host's game refuses no longer holds up everything after it.** Moves and deletions of that player waited for the numbers of a building that never came.
