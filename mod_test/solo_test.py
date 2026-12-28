@@ -1,12 +1,12 @@
 """One PC only: the game hosts, this script is the other player. What the host tells is given back to it as a guest would, and what the game makes of
 it is compared with what its own tool made. For what needs a real game but not two.
   python solo_test.py [section ...]   (the game of this PC on its main menu, nobody else in the lobby)
-  sections: start blueprint delete copy fence"""
+  sections: start blueprint delete copy fence overlap"""
 import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence']; DO = [x for x in sys.argv[1:] if x in ALL] or ALL
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap']; DO = [x for x in sys.argv[1:] if x in ALL] or ALL
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -106,6 +106,27 @@ if 'fence' in DO:
       return n .. ' ' .. nBad .. ' ' .. s end)()""", 8)
     c = r.split(); check('clotures : la meme selection que la fonction du jeu, pour chaque habitat', len(c) >= 2 and c[0].isdigit() and int(c[0]) > 0 and c[1] == '0', r)
 
+if 'overlap' in DO:
+    # a path kept in hand while another player's path comes across it, then laid: the ground and the path must be what the others make of the two messages
+    from path2_test import MSG
+    from hand_test import grid, differ
+    BOX = (80, -312, 122, -290); A, B = (87.47, -297.91, 105.47, -300.97), (96.26, -301.32, 114.26, -306.15)
+    Y = "(function() local W, V = api.world.GetWorldAPIs(), require('Vector3') local _, d = W.voxelterrain:RayCastAll(V:new(%s, 500, %s), V:new(0, -1, 0), 1000) return 500 - tonumber(tostring(d)) end)()"
+    pm = MSG.split('|'); pm[1] = '%s,%s,%s' % (A[0], val(1, Y % A[:2]), A[1]); pm[2] = '%s,%s,%s' % (A[2], val(1, Y % A[2:]), A[3]); first = '|'.join(pm)
+    def both_paths(hold):
+        k = len(g.got)
+        if hold: lua(1, "MPZ.tPath={sMsg=[[%s]],x0=%s,z0=%s,x1=%s,z1=%s,nAct=1,nHold=%d} return dofile('%st_path2.lua')" % ((MSG,) + B + (hold, D)), 2)
+        _, ka = tell(first); ra = g.wait('OK|PATH', 20, k) or g.wait('REFUSED|PATH', 1, k)
+        m = g.wait('PATH|', 40, k); settle(5); return ka, ra, m, val(1, 'tostring(MPZ.sPath)'), grid(1, BOX)
+    for off, w in ((('true', 'comme avant : '), ('nil', '')) if 'temoin' in sys.argv else (('nil', ''),)):   # (temoin: without the correction first)
+        lua(1, "MPZ.bNoRefresh = %s return 1" % off, 2); before = grid(1, BOX)
+        ka, ra, m, r, g1 = both_paths(400)
+        check(w + 'un chemin tenu en main pendant que celui d\'un autre joueur arrive', ra and ra.startswith('OK') and m, (ra, str(m)[:80], r))
+        if m:
+            lua(1, "api.undo.Undo() return 1", 3); settle(4); g.send('UNDO|%s~1' % ka); settle(6); n = differ(before, grid(1, BOX)); check('... les deux annules : le sol d\'avant', n == 0, n)
+            k, kb = tell(first); r1 = g.wait('OK|PATH', 20, k); settle(4); k, kc = tell(told(m)); r2 = g.wait('OK|PATH', 20, k); settle(6); g2 = grid(1, BOX)
+            n = differ(g1, g2); check('... et l\'autre joueur, qui recoit l\'un puis l\'autre, a le meme sol et le meme chemin', r1 and r2 and n == 0, (n, r1, r2, [i for i, (x, y) in enumerate(zip(g1, g2)) if x != y][:12]))
+            g.send('UNDO|%s~1,%s~1' % (kc, kb)); settle(6)
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)

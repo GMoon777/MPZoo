@@ -48,7 +48,7 @@ MPZ.hPath = MPZ.Coop.AtTools(function()
     -- while the tool is held (VolumeEditHelper's fnUpdateCanCommit): the game is asked whether the path can be laid, and its
     -- answer, once there, is given back to the hierarchy
     local b
-    for i = 1, 40 do
+    for i = 1, T.nHold or 40 do   -- (nHold: the player keeps the path in hand, still)
       b = api.undo.CanCommitPreview(pt)
       if b ~= nil then clh:SetCanCommitResultModifyVolumes(b) end
       coroutine.yield()

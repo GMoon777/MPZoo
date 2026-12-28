@@ -302,7 +302,7 @@ do
       local rec = tHier[hier]
       L("spline created rec=" .. tostring(rec ~= nil) .. " mo=" .. tostring(mo))
       if rec and mo ~= nil then
-        local sp = { obj = mo, sStart = v3(tr:GetPos()), sFlags = sFl, tCps = {} }
+        local sp = { obj = mo, sStart = v3(tr:GetPos()), sFlags = sFl, tCps = {}, h = setmetatable({ hier }, { __mode = "v" }) }
         tSpline[mo] = sp
         rec.tSplines[#rec.tSplines + 1] = sp
       end
@@ -1720,6 +1720,28 @@ local function acquire()
     if bBusy then coroutine.yield() end   -- (a preview nobody told this session about: learnt when its tool asks about it)
   until not bBusy
 end
+-- A path in a player's hand is worked out where its end moves only: given back as it was after another player's path or ground came across it,
+-- and laid without a move, it was the path of the ground before: 31 cells were not the same in the two games (two PCs, 26/12/2026). Its end is
+-- moved a little and put back, before the preview is asked for again: the game works it out on what is there now.
+HD.workedOutAgain = function(cl)
+  local rec = cl ~= nil and not MPZ.bNoRefresh and tOwner[cl]
+  for _, sp in ipairs(rec and rec.tSplines or {}) do
+    local h = sp.h and sp.h[1]
+    if h ~= nil then
+      local ok, err = pcall(function()
+        local tr = sp.obj:GetTransform()
+        local p = tr:GetPos()
+        for _, v in ipairs({ p + Vector3:new(0.25, 0, 0.25), p }) do
+          h:BeginVolumeModificationsBlock()
+          local okS, errS = pcall(function() sp.obj:SetTransform(tr:WithPos(v), {}) end)
+          h:EndVolumeModificationsBlock()
+          if not okS then error(errS, 0) end
+        end
+      end)
+      L("local tool: its path is worked out again -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+    end
+  end
+end
 -- called when the handler is over: gives the local tool its preview back
 local function release()
   if not bSusp then return end
@@ -1739,6 +1761,7 @@ local function release()
   if sl and not sl.ptReal and not sl.bDropped then
     L("local tool: its preview is given back")
     sl.bRedo = nil
+    HD.workedOutAgain(sl.cl)
     local wt, pt = prevPreview(sl.cl)
     local n = 0
     while (wt == nil or pt == nil) and n < 600 and tLoc == sl do coroutine.yield() n = n + 1 wt, pt = prevPreview(sl.cl) end

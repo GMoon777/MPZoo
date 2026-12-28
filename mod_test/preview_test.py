@@ -57,6 +57,7 @@ function session()
   SLOT = function(pt) return tAlias[pt] end
   RELEASE = function() local co = coroutine.create(release) return function() bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end return coroutine.status(co) end end
   HOLD = function(b) if b then bRemote = true acquire() bRemote = false else bRemote = true release() bRemote = false end end
+  tOwner = setmetatable({}, { __mode = 'k' }) Vector3 = Vector3 or { new = function(_, x, y, z) return x end }
   -- another player's action: the preview is taken, something is previewed and committed, the tool gets its own back.
   -- Returns the number of frames it took, or nil when it never ended.
   ACTION = function()
@@ -283,4 +284,10 @@ for making in (0, 5):
 modes(); g.REFUSE(); g.STOP(); check('an action refused, then the session stops: its preview is not cancelled twice', lua('OPEN') is None and lua('STALE') == 0, (lua('OPEN'), lua('STALE')))
 bad = [i + 1 for i, l in enumerate(src[src.index('-- incoming: apply peer actions'):].split('\n')) if 'tUndoPrev.CancelPreview(' in l]
 check('no action cancels its preview behind the back of HD.cancel', not bad, bad)
+# a path in hand is worked out again on the ground of now before its preview is shown again (two paths that cross, 26/12/2026)
+reset(); g.session(); L.execute("""MOVES, AT = "", 7 CLP = {} H = { BeginVolumeModificationsBlock = function() MOVES = MOVES .. "[" end, EndVolumeModificationsBlock = function() MOVES = MOVES .. "]" end }
+  local mo = { GetTransform = function() return { GetPos = function() return AT end, WithPos = function(_, v) return v end } end, SetTransform = function(_, v) MOVES = MOVES .. v .. (OPEN and "!" or "") if BREAK then error("no") end end }
+  tOwner[CLP] = { tSplines = { { obj = mo, h = { H } } } } undo.PreviewChangeList(CLP) TOOLASKS = OPEN""")
+r = g.ACTION(); m = lua('MOVES'); check('a path in hand is moved and put back before its preview is made again', isinstance(r, int) and m == '[7.25][7]' and lua('OPEN') is not None, (r, m, lua('OPEN')))
+L.execute('MOVES, BREAK = "", true'); r = g.ACTION(); check('... an error there leaves nothing open, the preview comes back all the same', isinstance(r, int) and lua('MOVES') == '[7.25]' and lua('OPEN') is not None, (r, lua('MOVES')))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
