@@ -60,6 +60,7 @@ def buy_and_place(pc, who):
     other = 2 if pc == 1 else 1
     dt, r = wait(other, INHAB, str(int(h0) + 1), 300); check('achat %s : l\'animal arrive dans l\'enclos chez l\'autre joueur' % who, dt is not None, (h0, r))
     time.sleep(10)
+    check('achat %s : aucun zoo recharge' % who, syncs(2) == s0, (s0, syncs(2)))
     check('achat %s : meme nombre d\'animaux en enclos des deux cotes' % who, val(1, INHAB) == val(2, INHAB), (val(1, INHAB), val(2, INHAB)))
     c1_, c2_ = val(1, CASH), val(2, CASH); check('achat %s : meme argent (a quelques depenses pres)' % who, abs(int(c1_.split('/')[0]) - int(c2_.split('/')[0])) < 20000, (c1_, c2_))
 # 2. the host brings an animal back, 3. the guest does

@@ -189,7 +189,7 @@ if 'exgive' in DO:
     def fx(b): return "(function() %s %s end)()" % (WX, b)
     def raw(*v): return struct.pack('<%df' % len(v), *v).hex()
     sp = val(1, fx("for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do local r = {} for _, v in pairs(X:GetAnimalDatabaseEntries() or {}) do if not X:IsColonySpecies(v.sSpecies) and X:ExhibitTypeSupportsSpecies(X:GetExhibitType(x), v.sSpecies) then r[#r + 1] = v.sSpecies end end table.sort(r) X:SetExhibitInteriorSpecies(x, r[1]) return r[1] .. ' ' .. tostring(MPZ.SetSync.Key(x)) end")); g.pump(6)
-    sp, key = sp.split(' ', 1) if ' ' in str(sp) else ('?', '?'); print('   vivarium', key, sp)
+    sp, place = sp.split(' ', 1) if ' ' in str(sp) else ('?', '?'); print('   vivarium', place, sp)
     lua(1, WX + "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do local m = W.ModeHelperComponent:GetCurrentMode(require('Editors.Shared.BaseEditMode').GetModeHelperEntity()) m:RequestUndoOperation(function(clh) return require('Components.UI.ExhibitInfoPopUp')._AddRequiredRestingPoints(clh, x, '%s', W, 4) end) end return 1" % sp, 5); g.pump(6)
     lua(1, WX + "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do return tostring(X:AddAnimalToExhibit(x,'%s',true)) end" % sp, 5); g.pump(3)
     LX = fx("local r = {} for q, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = q end table.sort(r) return table.concat(r, ',')")
@@ -199,7 +199,7 @@ if 'exgive' in DO:
     lua(1, "MPZ.Twin.tEx = MPZ.Exhibit.List() local r = {} for q, a in pairs(MPZ.Twin.tEx) do r[a.e] = a end MPZ.Twin.tEx = r return 1", 3); k = len(g.got); g.send('GENEQ|' + l0[0]); r = g.wait('GENEA|', 60, k); r = told(r) if r else ''; a = r.split('|')[-1].split('~') if '~' in r else []; v = see(l0[0])
     check('ses genes, sa couleur et sa duree de vie sont lus pour un invite', len(a) == 4 and a[1][:24] == v[0][:24] and a[1][36:60] == v[0][36:60] and abs(struct.unpack('<3f', bytes.fromhex(a[3]))[2] - float(v[1])) < 1e-3 and abs(struct.unpack('<3f', bytes.fromhex(a[3]))[1] - float(v[3])) < 60, (a, v)); print('   ', a, v)
     GN = ''.join(str(j * 5 % 4) for j in range(72)); T12 = raw(0.25, 40000.0, 0.875); MONEY = "string.format('%d %d', math.floor(api.world.GetWorldAPIs().money:GetCash()), math.floor(api.world.GetWorldAPIs().money:GetConservationCredits()))"
-    def givex(num, n, tail=T12): g.send('NEWA|%d|1|1|-1000|-3|%s|%s' % (num, ';'.join('ex%d-%d~%s~%s~%d~0~Nom %d' % (num, i, key, sp, i % 2, i) for i in range(n)), ';'.join('ex%d-%d~%s~7200~%s' % (num, i, GN, tail) for i in range(n))))
+    def givex(num, n, tail=T12): g.send('NEWA|%d|1|1|-1000|-3|%s|%s' % (num, ';'.join('ex%d-%d~%s~%s~%d~0~Nom %d' % (num, i, place, sp, i % 2, i) for i in range(n)), ';'.join('ex%d-%d~%s~7200~%s' % (num, i, GN, tail) for i in range(n))))
     c0 = val(1, MONEY); g.send('HANDOFF|PLACING'); settle(1); k = len(g.got); t = time.time(); givex(21, 2); b = g.wait('NEWB|21', 30, k); r = g.wait('NEWC|21', 90, k) if b else None
     check('deux animaux de vivarium ramenes par un invite : faits ici', r is not None, [x for x in g.got[k:] if x.startswith('NEW')]); print('   en %.0f s' % (time.time() - t), val(1, 'MPZ.Twin.State()'), c0, '->', val(1, MONEY))
     if r:
