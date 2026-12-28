@@ -16,7 +16,12 @@ class Fake:
         self.send('HELLO|%s||0' % VERSION); self.send('LOBBY|NAME|' + self.name); self.send('LOBBY|READY|1')
     def send(self, t):
         b = t.encode('utf-8'); self.s.sendall(struct.pack('<I', len(b)) + b)
-    def close(self): self.send('BYE|left'); self.s.close()
+    def close(self):   # as the game does: what is still on its way is read first (closed at once, its goodbye could be lost)
+        self.send('BYE|left'); self.s.shutdown(socket.SHUT_WR); t0 = time.time()
+        try:
+            while time.time() - t0 < 5 and self.s.recv(1 << 16): pass
+        except OSError: pass
+        self.s.close()
     def pump(self, sec=0.5):
         t0 = time.time()
         while time.time() - t0 < sec:

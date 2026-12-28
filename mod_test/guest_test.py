@@ -1,6 +1,6 @@
 """One PC only, the other way round: this script is the host, the game of this PC is its guest. It loads the zoo a real host sent (kept by
 solo_test.py record), then the host's animals are born, die and are bought without a load. For what needs a real game but not two.
-  python guest_test.py [mend | soak | relay]   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
+  python guest_test.py [mend | soak | relay | out]   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
 import re, sys, time, os, struct, socket, threading
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
@@ -81,6 +81,37 @@ if 'soak' in sys.argv or 'relay' in sys.argv:
     def named(s): return s.split('\x1f')[1] if '\x1f' in s else None
     name = named; exec(open(os.path.join(HERE, 'relay_rand.py' if 'relay' in sys.argv else 'soak_rand.py'), encoding='utf8').read())
     check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith(('RESYNC|ASK', 'HANDOFF|ASK'))]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
+    h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
+if 'out' in sys.argv:
+    # ---- an animal out in the host's zoo, with every barrier whole here: no way out, the copy is put where the host's is
+    WA = "local W=api.world.GetWorldAPIs() local A=W.animals "
+    def fn(s): return "(function() %s end)()" % (WA + s)
+    EACH = "for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do "
+    g = val(1, fn(EACH + "if not W.habitat:IsAquarium(A:GetAssignedHabitatEntityID(e)) then return MPZ.GuidOf(e) end end return ''"))
+    AT = fn(EACH + "if MPZ.GuidOf(e)=='%s' then local p=W.transform:CalculateWorldPosition(A:GetAnimalVisual(e)) return string.format('%%.2f %%.2f %%.2f %%s %%s',p:GetX(),p:GetY(),p:GetZ(),tostring(A:IsEscaped(e)),tostring(A:IsAnimalBoxed(e))) end end return 'none'" % g)
+    def at():
+        s = val(1, AT, 3).split(); return (float(s[0]), float(s[1]), float(s[2]), s[3], s[4]) if len(s) == 5 else None
+    p0 = at(); print('   animal', g, p0); check('un animal terrestre dans son enclos', p0 is not None and p0[3] == 'false', p0)
+    where = {'x': -34.78, 'z': -471.04, 'c': 'o', 'on': True}; where['y'] = float(ground(1, where['x'], where['z'])); k0 = len(h.got)
+    def stream():
+        n = 0
+        while where['on'] and not h.err: n += 1; h.send('ANIM|%.3f|%s,%.3f,%.3f,%.3f|%s=%s' % (n * 0.5, g, where['x'], where['y'], where['z'], g, where['c'])); time.sleep(0.5)
+    threading.Thread(target=stream, daemon=True).start(); t = time.time(); seen = None
+    def far(p): return ((p[0] - where['x']) ** 2 + (p[2] - where['z']) ** 2) ** 0.5 if p else 999
+    while time.time() - t < 45:
+        p = at(); print('   %.0f s: %s  %.1f m' % (time.time() - t, p, far(p)), flush=True)
+        if far(p) < 5 and seen is None: seen = time.time() - t
+        if seen and time.time() - t > seen + 12: break
+        time.sleep(2)
+    check('sans issue ici, la copie est posee ou est l\'animal de l\'hote', seen is not None, seen); check('... elle y reste', far(at()) < 6, at())
+    where['x'] -= 12; where['y'] = float(ground(1, where['x'], where['z'])); t = time.time()
+    while time.time() - t < 25 and far(at()) > 3: time.sleep(1)
+    check('... puis elle suit en marchant', far(at()) <= 3 and val(1, 'MPZ.Drift.nCarried') == '1', (far(at()), val(1, 'MPZ.Drift.nCarried')))
+    time.sleep(50); check('une minute plus tard : le zoo n\'est pas redemande', not [x for x in h.got[k0:] if x.startswith(('RESYNC', 'HANDOFF'))], at())
+    where['c'] = 'b'; t = time.time()
+    while time.time() - t < 45 and (at() or [''] * 5)[4] != 'true': time.sleep(2)
+    check('l\'hote la capture : elle est en caisse ici aussi', (at() or [''] * 5)[4] == 'true', at()); where['on'] = False; time.sleep(3)
+    check('le jeu tient, sans erreur', h.err is None and alive(1) and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
     h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 if 'mend' in sys.argv:
     # ---- parts that are not the same in the two zoos (what the host has: recorded by solo_test.py mend record)
