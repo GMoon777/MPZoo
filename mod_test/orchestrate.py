@@ -152,6 +152,7 @@ TESTS = {
     'arrivals':  T(['arrivals_test.py', '1'], 'session', 10, True, what='a whole market page of animals at once'),
     'transport': T(['transport_test.py', '3'], 'session', 20, True, what='a zoo sent during a transport'),
     'money':     T(['money_test.py'], 'session', 20, what='shared money'),
+    'bench1':    T(['autotest.py'], 'session', 12, what='the first bench of the release: parts, clock, money, staff, settings'),
     'desktop':   T(['desktop_test.py'], 'session', 8, what='Escape in a zoo, then Exit to desktop by the guest and by the host'),
     'build':     T([os.path.join(ROOT, 'build_release.py')], minutes=10, what='the release archive, with its own tests'),
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),

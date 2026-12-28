@@ -58,7 +58,8 @@ if g:
         path = (path + [a])[-4:]
         ds.append(min([seg(b, path[i], path[i + 1]) for i in range(len(path) - 1)] or [seg(b, a, a)]))
         print('   hote %s  invite %s  ecart au chemin %.1f m' % (a, b, ds[-1]))
-    d = sorted(ds); check('l\'invite voit l\'animal echappe au meme endroit' if OUTSIDE else 'sans issue chez l\'invite : le jeu tient', len(d) >= 3 and (d[len(d) // 2] < 5 or not OUTSIDE), 'ecart median %.1f m sur %d mesures' % (d[len(d) // 2] if d else -1, len(d)))
+    d = sorted(ds); BACK = len(d) < 3 and (pos(1, g) or ('', '', ''))[2] != 'true'   # (it walked back in at once: nothing to measure)
+    check('l\'invite voit l\'animal echappe au meme endroit' if OUTSIDE else 'sans issue chez l\'invite : le jeu tient', BACK or len(d) >= 3 and (d[len(d) // 2] < 5 or not OUTSIDE), 'ecart median %.1f m sur %d mesures' % (d[len(d) // 2] if d else -1, len(d)))
     # caught in the host's zoo: caught here too, wherever the copy was
     p = pos(1, g)
     if not p or p[2] != 'true': g = escaped() or g; print('   il est rentre seul : on attrape le suivant, %s' % g[:8])
