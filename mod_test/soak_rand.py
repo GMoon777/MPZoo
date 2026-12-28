@@ -73,12 +73,12 @@ while time.time() < T_END and not bad:
             n = 500000 + nAct; s = R.choice(KIND); t = len(T.log); r = say('PARTS|' + '\x1d'.join(['PLACE', str(n), s, str(x), '2.25', str(z), '0', '0', '1', '0', '1', '0', '1']), None)
             if r: KIDS[n] = int(told(r[1]).split(':')[-1]); T.add(r[0], [('P', n, s.lower(), x, z)]); mykeys.append(r[0])
         elif what in ('move', 'delete') and (o in KIDS or o >= 9100000 or o in g.ids.values()):
-            h = KIDS.get(o) or (o - 9100000 if o >= 9100000 else next(a for a, b in g.ids.items() if b == o)); s = Z[o][0]
+            hid = KIDS.get(o) or (o - 9100000 if o >= 9100000 else next(a for a, b in g.ids.items() if b == o)); s = Z[o][0]
             if what == 'move':
-                r = say('PARTS|' + '\x1d'.join(['MOVE', str(h), str(x), '2.25', str(z), '0', '0', '1', '0', '1', '0', '1']), None)
+                r = say('PARTS|' + '\x1d'.join(['MOVE', str(hid), str(x), '2.25', str(z), '0', '0', '1', '0', '1', '0', '1']), None)
                 if r: T.add(r[0], [('M', o, x, z)]); mykeys.append(r[0])
             else:
-                r = say('DELETE|%d~%s' % (h, s), None)
+                r = say('DELETE|%d~%s' % (hid, s), None)
                 if r: T.add(r[0], [('D', o)]); mykeys.append(r[0])
             g.pump(1.5)
         elif what in ('undo', 'redo'):
