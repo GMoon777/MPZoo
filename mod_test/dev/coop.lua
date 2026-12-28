@@ -622,26 +622,31 @@ HD.leaveTrack0 = function(sKey)
   end
   if not open() then return true end
   -- A gate being moved is out of the zoo until it is put down, and closing its tool undoes that: not possible while a change of
-  -- another player is being made (the undo would wait for it, and it for the tool). It is waited for, twenty seconds at most: refused,
-  -- this change would have the whole zoo sent.
+  -- another player is being made (the undo would wait for it, and it for the tool). It is waited for: refused, this change is repaired or has the
+  -- zoo sent. Ten seconds for one gate in hand, however many messages ask: nothing else is read meanwhile. Not a moment longer
+  -- once this player gives it up: the undo that puts it back waits for this very message.
   local function inHand()
     for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
       local ok, b = pcall(function()
         local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
-        return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview")
+        return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview") and m
       end)
-      if ok and b then return true end
+      if ok and b then return b end
     end
-    return false
   end
-  local nHand = 0
-  while inHand() do
-    if nHand == 0 then L("a way in or out of this ride is in this player's hand: waited for") end
-    nHand = nHand + 1
-    if nHand > 1200 then return false end
+  local m, bWaited = inHand(), false
+  while m do
+    if not HD.tHand or HD.tHand.m ~= m then
+      HD.tHand = { m = m, t = api.time.GetTotalTimeUnscaled() }
+      L("a way in or out of this ride is in this player's hand: waited for")
+    end
+    if #HD.tUndoAsk > 0 or api.time.GetTotalTimeUnscaled() - HD.tHand.t > 10 then return false end
+    bWaited = true
     coroutine.yield()
+    m = inHand()
   end
-  if nHand > 0 and not open() then return true end
+  HD.tHand = nil
+  if bWaited and not open() then return true end
   L("the track editor is closed: another player changes this ride")
   BU.SetNewMode("Select")
   local n = 0
@@ -2739,7 +2744,7 @@ HD.groupsEnd = function(clh)
   for _, c in ipairs(tC) do clh:StartEditingPart_Scenery(c) end
   for _, o in pairs(clh:GetOngoingPartEdits_Group(t) or {}) do o:Destroy() end
 end
-H.PLACE = function(a)
+HD.place = function(a)
   if not partName(a[3]) then return "REFUSED|PLACE|" .. tostring(a[2]) .. "|unknown part" end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
   local c = clh:CreateNewPart(a[3], tok)
@@ -2754,6 +2759,16 @@ H.PLACE = function(a)
   if bOk then idsOf(nFrom)[id] = tonumber(a[2]) end
   return (bOk and "OK" or "REFUSED") .. "|PLACE|" .. a[2] .. "|" .. tostring(id)
 end
+-- Parts to place that are refused: once more half a second later, a guest or an animal may only have been passing there. (A shop
+-- that is missing cannot be repaired alone: the whole zoo would be sent.)
+HD.placeTwice = function(fn, a)
+  local res = fn(a)
+  if type(res) ~= "string" or not res:match("^REFUSED|P%u+|%d+[|:]%d+") then return res end
+  L("this game refuses to place, tried once more: " .. res:sub(1, 80))
+  for _ = 1, 30 do coroutine.yield() end
+  return fn(a)
+end
+H.PLACE = function(a) return HD.placeTwice(HD.place, a) end
 -- the ground under a ride: what the tool of the sender asked (only what those tools ever ask: flatten, or nothing)
 HD.rideGround = function(comp, s)
   local n = math.tointeger(tonumber(s))
@@ -2786,7 +2801,7 @@ HD.ridesIn = function(clh, t)
   return true
 end
 -- PARTS|item<30>item...   several PLACE and MOVE at once (their "|" written <29>), one change
-H.PARTS = function(a)
+HD.parts = function(a)
   local tR = HD.ridesOf(a[2])
   if not tR then return "REFUSED|PARTS|a ride this game does not have" end
   local clh, tok, t, tMap, nSkip = newHier(), api.entity.CreateRequestCompletionToken(), {}, {}, 0
@@ -2824,6 +2839,11 @@ H.PARTS = function(a)
     if #tMoved > 0 and nFrom ~= 0 and MPZ.Mend and not MPZ.bNoMend then MPZ.Mend.Force(nFrom, tMoved) end
   end
   return (bOk and "OK" or "REFUSED") .. "|PARTS|" .. table.concat(r, ",")
+end
+H.PARTS = function(a)   -- (only parts to place: those to move are told again, and a ride is not taken twice)
+  local s = "\30" .. tostring(a[2])
+  if s:find("\30MOVE\29", 1, true) or s:find("\30RIDE\29", 1, true) then return HD.parts(a) end
+  return HD.placeTwice(HD.parts, a)
 end
 -- guest k refused to change these parts (its numbers): they are told again once, then the zoo is sent, as for anything that cannot be done
 HD.tRefused = {}

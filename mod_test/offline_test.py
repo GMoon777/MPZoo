@@ -194,6 +194,12 @@ r, out, eq = fromlist(); check('liste : celui que l\'hote n\'a pas s\'en va, une
 G.eval('function(e) %s:SetSalary(e, 5) end' % ST)(E(G, 's1')); G.execute('MPZ.tOut = {}'); r, out, eq = fromlist(); check('liste : le salaire de l\'hote', eq and out == 0, (r, H.eval('MPZ.StaffSync.List()'), G.eval('MPZ.StaffSync.List()')))
 H.eval('function(e) MPZ.Mock.tE[e].lvl = 3 end')(E(H, 's1')); G.eval('function(e) MPZ.Mock.tE[e].lvl = 1 end')(E(G, 's1')); G.execute('MPZ.Mock.tE[MPZ.StaffSync.tByKey.s3].lvl = 5'); r, out, eq = fromlist(); lv = lambda k: G.eval('function(e) return MPZ.Mock.tE[e].lvl end')(E(G, k)); l1 = lv('s1'); n1 = G.eval('MPZ.StaffSync.Train()'); l2 = lv('s1'); n2 = G.eval('MPZ.StaffSync.Train()')
 check('liste : un employe reprend le niveau de l\'hote, un cran a la fois, sans message ; jamais moins', (l1, l2, n1, n2, lv('s3'), out) == (2, 3, 1, 0, 5, 0), (l1, l2, n1, n2, lv('s3'), out, r))
+# the host trains one more, or gives it up, while the guest is still catching up; one asked for at the host's when the list leaves is counted
+H.eval('function(e) MPZ.Mock.tE[e].lvl = 3 MPZ.Mock.tE[e].sched = true end')(E(H, 's1')); G.eval('function(e) MPZ.Mock.tE[e].lvl = 1 end')(E(G, 's1')); fromlist(); a1 = G.eval('MPZ.StaffSync.tLevel.s1'); H.eval('function(e) MPZ.Mock.tE[e].sched = nil end')(E(H, 's1'))
+G.eval('MPZ.Deliver')('STAFF|CALL|staff|SetScheduledLevelUp|s1|'); a2 = G.eval('MPZ.StaffSync.tLevel.s1'); a3 = lv('s1'); G.eval('MPZ.Deliver')('STAFF|CALL|staff|ClearScheduledLevelUp|s1|'); a4 = G.eval('MPZ.StaffSync.tLevel.s1')
+for _ in range(9): G.eval('MPZ.StaffSync.Train()')
+check('liste : une formation prevue chez l\'hote compte, et celles qu\'il ajoute ou annule pendant le rattrapage', (a1, a2, a3, a4, lv('s1'), G.eval('next(MPZ.StaffSync.tLevel)')) == (4, 5, 2, 4, 4, None), (a1, a2, a3, a4, lv('s1')))
+H.eval('function(e) MPZ.Mock.tE[e].lvl = 4 end')(E(H, 's1')); G.execute('MPZ.tOut = {}')
 check('liste : un invite n\'en donne pas, l\'hote n\'en prend pas', G.eval('MPZ.Deliver')('STAFFQ').startswith('REFUSED') and H.eval('MPZ.Deliver')('STAFFA|').startswith('REFUSED'))
 H.eval('MPZ.StaffSync.Uninstall()'); H.eval('function(e) %s:SetSalary(e, 1) end' % ST)(E(H, 's1')); check('apres retrait : plus rien n\'est envoye', pump() == [])
 # animals

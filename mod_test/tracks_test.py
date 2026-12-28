@@ -146,16 +146,22 @@ r = [ANS('RFIX', 'later')]; L.execute('H.RIDEDEL({ "RIDEDEL", "10.13,2,7" })'); 
 check('... un manege demoli pendant que sa reparation etait en route : le zoo n\'est pas envoye ; inconnu sans demolition : il l\'est', r == ['RFIX', 'RFIX', 'gone', 'gone', 'RFIX'], r)
 # the tool of the ways in and out, with one in hand, on the ride another player changes (the real HD.leaveTrack)
 i = co.index('HD.leaveTrack = function'); j = co.index('\n-- once a change of a track is done', i)
-def hand(nDown, bStays=False):
-    L = lupa.LuaRuntime(unpack_returned_tuples=True); L.execute("""HD, NOW, CLOSED = {}, 0, nil function L() end MODE = { rideStationEntity = 5, bRestoreOldModelOnCancel = true }
+def hand(nDown, bStays=False, nUndo=None, nMsg=1):
+    L = lupa.LuaRuntime(unpack_returned_tuples=True); L.execute("""HD, NOW, CLOSED = { tUndoAsk = {} }, 0, nil function L() end MODE = { rideStationEntity = 5, bRestoreOldModelOnCancel = true }
 local M = { GetModeHelperEntity = function() return 1 end, SetNewMode = function() if MODE and MODE.rideStationEntity and not MODE.bDidCommitPreview then BAD = true end CLOSED = NOW MODE = nil end } function require() return M end
-api = { world = { GetWorldAPIs = function() return { ModeHelperComponent = { GetCurrentMode = function() return MODE end }, rides = { GetStationsForRide = function() return { 5 } end } } end }, track = { GetTrackEntity = function() end } }
+api = { time = { GetTotalTimeUnscaled = function() return NOW / 30 end }, world = { GetWorldAPIs = function() return { ModeHelperComponent = { GetCurrentMode = function() return MODE end }, rides = { GetStationsForRide = function() return { 5 } end } } end }, track = { GetTrackEntity = function() end } }
 MPZ = { SetSync = { RideAt = function(s) return s == "here" and 1 or nil end } } """ + co[i:j])
-    L.execute('C = coroutine.create(function() R = tostring(HD.leaveTrack("here")) end)'); f = 0
-    while L.eval('R') is None and f < 3000:
-        if f == nDown: L.execute('MODE = nil' if bStays else 'MODE.bDidCommitPreview = true')
-        L.execute('NOW = NOW + 1 assert(coroutine.resume(C))'); f += 1
-    return L.eval('R'), f, L.eval('BAD')
-r = [hand(200), hand(200, True), hand(99999)]
-check("une entree de manege dans la main du joueur : attendue, puis l'outil est ferme ; vingt secondes au plus", r[0][0] == r[1][0] == 'true' and 200 <= r[0][1] < 210 and 200 <= r[1][1] < 210 and r[2][0] == 'false' and r[2][1] < 1210 and not any(x[2] for x in r), r)
+    f, r = 0, []
+    for _ in range(nMsg):
+        L.execute('R = nil C = coroutine.create(function() R = tostring(HD.leaveTrack("here")) end)')
+        while L.eval('R') is None and f < 3000:
+            if f == nDown: L.execute('MODE = nil' if bStays else 'MODE.bDidCommitPreview = true')
+            if f == nUndo: L.execute('HD.tUndoAsk[1] = {}')
+            L.execute('NOW = NOW + 1 assert(coroutine.resume(C))'); f += 1
+        r.append(L.eval('R'))
+    return r, f, L.eval('BAD')
+r = [hand(200), hand(200, True), hand(99999), hand(99999, nMsg=6)]
+check("une entree de manege dans la main du joueur : attendue, puis l'outil est ferme ; dix secondes au plus, meme a 30 images par seconde", r[0][0] == r[1][0] == ['true'] and 200 <= r[0][1] < 210 and 200 <= r[1][1] < 210 and r[2][0] == ['false'] and 290 < r[2][1] < 310 and not any(x[2] for x in r), r)
+check("... six changements de suite : dix secondes en tout, pas soixante", r[3][0] == ['false'] * 6 and r[3][1] < 320, r[3])
+r = hand(99999, nUndo=50); check("... il la rend (son annulation attend) : on lui laisse la place tout de suite", r[0] == ['false'] and r[1] < 55, r)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

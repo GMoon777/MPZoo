@@ -175,6 +175,7 @@ end
 local tAllowed = {}
 for sApi, t in pairs(tCalls) do for _, sFn in ipairs(t) do tAllowed[sApi .. ":" .. sFn] = true end end
 local A = {}
+M.tLevel = {}   -- (key -> the level to reach, see M.Train)
 A.CALL = function(a)
   local sApi, sFn, sKey = a[3], a[4], a[5]
   local prev = M.tPrev[tostring(sApi) .. ":" .. tostring(sFn)]
@@ -186,6 +187,12 @@ A.CALL = function(a)
   -- the game's own screen pays the rehire fee before calling RehireStaffMember; only the host's cash counts
   if sFn == "RehireStaffMember" and not MPZ.sCoopPeer then
     pcall(function() W.money:ModifyCash(-num(S:GetStaffRehireCost(e)), W.park.ExpenditureCategory_StaffWages, true) end)
+  end
+  -- (still being trained up to the host's level, below: one more to reach, or one less)
+  if M.tLevel[sKey] and (sFn == "SetScheduledLevelUp" or sFn == "ClearScheduledLevelUp") then
+    M.tLevel[sKey] = M.tLevel[sKey] + (sFn == "SetScheduledLevelUp" and 1 or -1)
+    local nHere = try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)
+    if sFn == "SetScheduledLevelUp" or not nHere or nHere < M.tLevel[sKey] then return "OK|STAFF|CALL|" .. sFn .. "|" .. sKey end
   end
   local ok, err = apply(function() return prev(tApi[sApi], e, table.unpack(t, 1, n)) end)
   if not ok then return "ERROR|STAFF|CALL|" .. sFn .. "|" .. tostring(err) end
@@ -202,7 +209,7 @@ M.List = function()
   for sKey, e in pairs(M.tByKey) do
     if try(function() return S:GetStaffMemberType(e) end) ~= nil then
       local sPos = not M.tLate[sKey] and try(pos, e)   -- (one that has no place yet is told a moment later)
-      if sPos then r[#r + 1] = sKey .. "~" .. staffType(e) .. "~" .. sPos .. "~" .. flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z") .. "~" .. (gone(e) and "1" or "0") .. "~" .. string.format("%.9g", try(function() return num(S:GetSalary(e)) end) or 0) .. "~" .. string.format("%d", math.floor(tonumber(try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)) or 0)) end
+      if sPos then r[#r + 1] = sKey .. "~" .. staffType(e) .. "~" .. sPos .. "~" .. flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z") .. "~" .. (gone(e) and "1" or "0") .. "~" .. string.format("%.9g", try(function() return num(S:GetSalary(e)) end) or 0) .. "~" .. string.format("%d", math.floor(tonumber(try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)) or 0) + (try(function() return S:IsScheduledLevelUp(e) end) == true and 1 or 0)) end
     end
   end
   table.sort(r)
@@ -212,8 +219,8 @@ end
 M.Forget = function() for sKey, e in pairs(M.tByKey) do if try(function() return S:GetStaffMemberType(e) end) == nil then M.tByKey[sKey] = nil M.tKeyOf[e] = nil end end end
 -- the guest asks: somebody hired here after that is not in the answer, and stays (driftsync.lua)
 M.Ask = function() M.tAsked = api.time.GetTotalTimeUnscaled() MPZ.Coop.N.send("STAFFQ") end
--- somebody hired again from that list begins at the first level: trained up to the host's, one level at a time (the game takes them one by one)
-M.tLevel = {}
+-- somebody hired again from that list begins at the first level: trained up to the host's (the one asked for there counted), one level
+-- at a time, each when the game allows it: it may take months of the game
 M.Train = function()
   local n = 0
   for sKey, nLevel in pairs(M.tLevel) do
@@ -222,16 +229,15 @@ M.Train = function()
     if not nHere or nHere >= nLevel or gone(e) then M.tLevel[sKey] = nil
     else
       n = n + 1
-      if try(function() return S:IsScheduledLevelUp(e) end) == false then apply(function() M.tPrev["staff:SetScheduledLevelUp"](S, e) end) end
+      if try(function() return S:IsScheduledLevelUp(e) end) == false and try(function() return (S:CanStaffMemberBeTrainedNow(e)) end) ~= false then apply(function() M.tPrev["staff:SetScheduledLevelUp"](S, e) end) end
     end
   end
   if n > 0 and not M.bTraining then
     M.bTraining = true
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
-      local t0 = api.time.GetTotalTimeUnscaled()
       repeat
         for _ = 1, 120 do if api.task.YieldFrame() or MPZ.StaffSync ~= M then return end end
-      until M.Train() == 0 or api.time.GetTotalTimeUnscaled() - t0 > 1200
+      until M.Train() == 0
       M.bTraining = nil
     end)
   end

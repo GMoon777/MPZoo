@@ -182,4 +182,14 @@ for role in ('host', 'guest'):
     U.execute('function DO(id, bGone) HD.tMended = {} HD.mendAll(id, "lamp", bGone) local k = HD.US:Key() HD.US.tMend[k] = HD.tMended HD.US:Quiet(k) HD.US:Made({ k }) HD.US:Mark() SAID = "" end DO(5)')
     U.execute('HD.took("UNDO")'); a = U.eval('SAID'); U.execute('P[6] = nil DO(6, true) P[6] = "lamp" HD.took("UNDO")'); b = U.eval('SAID'); U.execute('SAID = "" P[6] = nil HD.took("REDO")'); d = U.eval('SAID')
     want = ('F1:5 F2:5 ', 'F1:6 F2:6 ', 'F1: F2: ') if role == 'host' else ('W5 ', 'W6 ', 'W6@33 '); check('annuler puis refaire ce qui avait ete repare (%s) : dit aux autres' % role, (a, b, d) == want, (a, b, d))
+# parts to place, refused once because somebody was passing there (the real H.PLACE and H.PARTS around the placing itself)
+C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read().replace('\r\n', '\n'); i = C.index('HD.placeTwice = function'); j = C.index('H.PARTS = function(a)')
+def twice(sAsk, *tAns):
+    U = lupa.LuaRuntime(); U.execute('HD, H, N, ANS = {}, {}, 0, {} function L() end ' + C[i:C.index('-- the ground under a ride', i)] + C[j:C.index('-- guest k refused', j)] + ' local function f() N = N + 1 return ANS[N] end HD.place = f HD.parts = f')
+    U.execute('H.PLACE = function(a) return HD.placeTwice(HD.place, a) end')
+    for n, x in enumerate(tAns): U.globals().ANS[n + 1] = x
+    U.globals().ASK = sAsk; U.execute('C = coroutine.create(function() R = H[ASK:match("^%u+")]({ "", ASK:match("|(.*)") }) end) F = 0 while coroutine.status(C) ~= "dead" do assert(coroutine.resume(C)) F = F + 1 end'); return U.eval('R'), U.eval('N'), U.eval('F')
+r = [twice('PLACE|7', 'REFUSED|PLACE|7|55', 'OK|PLACE|7|56'), twice('PARTS|PLACE\x1d7', 'REFUSED|PARTS|7:55,8:56', 'OK|PARTS|7:57,8:58'), twice('PLACE|7', 'OK|PLACE|7|55'), twice('PLACE|7', 'REFUSED|PLACE|7|unknown part'),
+     twice('PARTS|PLACE\x1d7\x1eMOVE\x1d3', 'REFUSED|PARTS|7:55'), twice('PARTS|RIDE\x1dx', 'REFUSED|PARTS|a ride of the selection|7:55')]
+check('un objet refuse a la pose : essaye une seconde fois ; pas ceux a deplacer, ni un manege', [(x[0][:2], x[1]) for x in r] == [('OK', 2), ('OK', 2), ('OK', 1), ('RE', 1), ('RE', 1), ('RE', 1)] and r[0][2] == 31, r)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
