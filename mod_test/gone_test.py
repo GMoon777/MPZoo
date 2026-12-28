@@ -12,13 +12,23 @@ pv = function(s) return s end L = function() end
 chunkAt = function(v) if v == "far" then return 13, 0.8 end return HERE[v], HERE[v] and 0.01 end
 volHier = function() return { CreateCompositeObject = function() return { Destroy = function() DONE[#DONE + 1] = "x" end } end,
   AddVolumeChunkToCompositeObject = function(_, _, id) DONE[#DONE + 1] = id end, EndVolumeModificationsBlock = function() end } end
-commitVol = function() return true, "" end''')
+NO, YIELDS, HD = 0, 0, {} coroutine = { yield = function() YIELDS = YIELDS + 1 end }
+commitVol = function() if NO > 0 then NO = NO - 1 return false, "can=false" end return true, "" end''')
+L.execute(cut(read('coop.lua'), 'HD.twice = function(fn)', '\nend\n'))
 L.execute(cut(read('coop.lua'), 'H.DELCHUNK = function(a)', '\nend\n'))
 def chunk(s): L.execute('DONE = {}'); r = L.eval('function(s) return H.DELCHUNK({ "DELCHUNK", s }) end')(s); return r, list(L.eval('DONE').values())
 r = chunk('a;b'); check('pieces of path that are all here: demolished', r[0].startswith('OK|DELCHUNK|2') and r[1] == [11, 12, 'x'], r)
 r = chunk('a;gone;b;far'); check('one is not here, one is another: the others are demolished all the same', r[0].startswith('OK|DELCHUNK|2') and r[1] == [11, 12, 'x'], r)
 r = chunk('a;a'); check('the same piece named twice: once', r[1] == [11, 'x'], r)
 r = chunk('gone'); check('none is here: nothing done, no zoo asked for', r == ('OK|DELCHUNK|0|already gone', []), r)
+L.execute('NO = 1'); r = chunk('a'); check('the game refuses once: tried again half a second later', r[0].startswith('OK|DELCHUNK|1') and r[1] == [11, 'x', 11, 'x'] and L.eval('YIELDS') == 30, r)
+L.execute('NO = 2'); r = chunk('a'); check('... twice: refused, with the reason', r[0] == 'REFUSED|DELCHUNK|1|can=false', r)
+# the answer of another game to a change of path: a refusal is never left there (the real rule)
+rule = next(l for l in read('coop.lua').split('\n') if 'a path the other game could not make' in l)
+A = L.eval('function(x) local a, s = x, "s" local r local function uncovered(w) r = w end %s return r end' % rule.strip())
+def ans(*t): return A(L.table(*t))
+check('a path, a hole or a demolition the other game refused, or that stopped there: the zoo is shared', all(ans(k, c, 'x') for k in ('REFUSED', 'ERROR') for c in ('PATH', 'DELCHUNK', 'DELVOL', 'OUTLINE')))
+check('... not one that was made, nor one refused because the zoo is being sent', not ans('OK', 'PATH', 'nil') and not ans('REFUSED', 'PATH', 'synchronising') and not ans('REFUSED', 'PARTS', 'x'))
 # an animal dead in the zoo of the host, that this game still counts among the living
 D = lupa.LuaRuntime(unpack_returned_tuples=True); s = read('driftsync.lua')
 D.execute('''KILLED, ASKED, LIVE = {}, 0, { g1 = 1, g2 = 2 } M = { tBad = {}, bAuto = true } MPZ = { sCoopPeer = "host", Coop = { H = {} }, log = function() end } L = function() end

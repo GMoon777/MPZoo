@@ -3055,14 +3055,24 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
+    local sWhy = "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
+    pcall(function() local t = {} for k, v in pairs(tUndoPrev.GetCommitFailReasons(pt) or {}) do if v then t[#t + 1] = tostring(k) end end table.sort(t) sWhy = sWhy .. " " .. table.concat(t, ","):gsub("[|%c]", " "):sub(1, 120) end)
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
-    return false, "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
+    return false, sWhy
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
   if tCheckpoint ~= false then api.undo.Checkpoint(tCheckpoint or {}) end   -- (false: the next message is part of the same step)
   return true
+end
+-- a change of path this game refuses is tried once more, half a second later: what stood in the way may only have been passing
+HD.twice = function(fn)
+  local ok, why = fn()
+  if ok then return ok, why end
+  L("this game refuses a path, tried once more: " .. tostring(why))
+  for _ = 1, 30 do coroutine.yield() end
+  return fn()
 end
 -- A hierarchy for a path, set up as the game's path tools set theirs (VolumeEditHelper.BeginPreview): the ground may be
 -- edited under a path whatever stands there, and lakes are not looked at.
@@ -3084,6 +3094,7 @@ end
 H.PATH = function(a)
   local vStart, vEnd = pv(a[2]), pv(a[3])
   local fl = decList(a[4])
+  local ok, why = HD.twice(function()
   local clh = volHier()
   local mo = tVolPrev.CreateMoveObjectForVolumeSpline(vol, clh, TransformQ.FromOrPos(Quaternion.Identity, vStart), fl[1], fl[2], fl[3], fl[4])
   clh:SetErrorOnPathMergeUnchangedModifyVolumes(false)
@@ -3105,7 +3116,8 @@ H.PATH = function(a)
   volTerrain(mo, a[9])
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vEnd)
-  local ok, why = commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
+  return commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
+  end)
   return (ok and "OK" or "REFUSED") .. "|PATH|" .. tostring(why)
 end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
@@ -3138,12 +3150,14 @@ H.DELCHUNK = function(a)
     elseif not seen[id] then seen[id] = true ids[#ids + 1] = id end
   end
   if #ids == 0 then return "OK|DELCHUNK|0|already gone" end
-  local clh = volHier()
-  local comp = clh:CreateCompositeObject({})
-  for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, false, false) end
-  clh:EndVolumeModificationsBlock()
-  comp:Destroy()
-  local ok, why = commitVol(clh, {})
+  local ok, why = HD.twice(function()
+    local clh = volHier()
+    local comp = clh:CreateCompositeObject({})
+    for _, id in ipairs(ids) do clh:AddVolumeChunkToCompositeObject(comp, id, false, false) end
+    clh:EndVolumeModificationsBlock()
+    comp:Destroy()
+    return commitVol(clh, {})
+  end)
   return (ok and "OK" or "REFUSED") .. "|DELCHUNK|" .. #ids .. "|" .. tostring(why)
 end
 -- CHUNKS|place of each chunk;...|copy|movement (10 fields)|terrain action|"+" when parts of the same selection follow:
@@ -3224,7 +3238,7 @@ end
 H.DELVOL = function(a)
   local v = pv(a[2])
   local nDist, nVol = tVolPrev.Raycast(vol, v:PlusY(3), Vector3:new(0, -1, 0))
-  if not nVol or not vol:IsEditableVolume(nVol) then return "REFUSED|DELVOL|no path under " .. a[2] end
+  if not nVol or not vol:IsEditableVolume(nVol) then return "OK|DELVOL|already gone" end
   local clh = volHier()
   clh:RemoveVolume(nVol, false)
   clh:EndVolumeModificationsBlock()
@@ -3232,7 +3246,7 @@ H.DELVOL = function(a)
   return (ok and "OK" or "REFUSED") .. "|DELVOL|" .. tostring(why)
 end
 -- OUTLINE|outline table|clip priority|grounded request|stamp min,max,init|px|...|scale
-H.OUTLINE = function(a)
+HD.outline = function(a)
   local tOutline = deser(a[2], 1)
   local clh = volHier()
   local comp = clh:CreateCompositeObject({})
@@ -3253,7 +3267,10 @@ H.OUTLINE = function(a)
   end
   clh:EndVolumeModificationsBlock()
   clh:SetCashPos(vPos)
-  local ok, why = commitVol(clh, {})
+  return commitVol(clh, {})
+end
+H.OUTLINE = function(a)
+  local ok, why = HD.twice(function() return HD.outline(a) end)
   return (ok and "OK" or "REFUSED") .. "|OUTLINE|" .. tostring(why)
 end
 local function idle0() return not api.undo.IsBusy() and not api.undo.IsPreviewingChangeList() end
@@ -4901,6 +4918,8 @@ HD.atTools(function()
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" then uncovered("a water pipe the other game could not join: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
+            -- (in a real game of 25/12/2026 a path the other game refused was missing there to the end, and nobody was told)
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" then uncovered("a path the other game could not make: " .. s:sub(1, 160)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" then uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
