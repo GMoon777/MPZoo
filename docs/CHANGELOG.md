@@ -27,7 +27,7 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
   sent when that did not help. (GMoon777) Somebody hired again that way is trained up to the level the host's has.
 - **Fixed: a path one of the games refused to build was missing there to the end, and nobody was told.** That game now tries once more; if it
-  still cannot, the zoo is sent. A blueprint is tried twice too, and a water pipe waits two seconds for a filter that is not there yet.
+  still cannot, the zoo is sent. A blueprint, a shop or an object is tried twice too, and a water pipe waits two seconds for a filter that is not there yet.
 - **New: the shop a vendor is assigned to** is sent. (GMoon777)
 - **New: the pinned species of the habitats are compared**: a pin lost when a zoo was loaded comes back. (GMoon777)
 - **New: a habitat or an exhibit has the same name for everybody**, the host's: each game numbered its own, and "Habitat 1" could be another
