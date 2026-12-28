@@ -585,8 +585,10 @@ M.WatchArrivalWait = function()
   end
   M.tArrivalWait = nil
   -- all in their habitat or their exhibit: made one by one in the other games, nobody loads the zoo (twin.lua, exhibit.lua)
-  if sWhy == "the new animals are in their habitat" and MPZ.Twin and MPZ.Exhibit and not MPZ.bNoTwin and M.sHostMode ~= "ScenarioCareer" then
-    if M.sRole == "host" then L("new animals: the other players' games make them") return end
+  local bTwin = MPZ.Twin and MPZ.Exhibit and not MPZ.bNoTwin and M.sHostMode ~= "ScenarioCareer"
+  -- (the host's, also when it takes its time to place them: they are made in the other games once they are in their habitat)
+  if bTwin and M.sRole == "host" then L("new animals: the other players' games make them (" .. sWhy .. ")") return end
+  if bTwin and sWhy == "the new animals are in their habitat" then
     local okG, bGiven = pcall(MPZ.Twin.Give, w.tGuids, M.nHubSpent, M.nHubSpentCc)
     if okG and bGiven then return end
     if not okG then L("new animals not told: " .. tostring(bGiven)) MPZ.Twin.tGive = nil end

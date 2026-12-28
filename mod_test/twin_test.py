@@ -171,6 +171,7 @@ G.execute('''KE = ADD({ g = "k1", sSpecies = "Boar", nG = 0, bAdult = true, h = 
 check('un animal dans son enclos mais encore dans sa caisse : attendu, le zoo n\'est pas envoye', G.eval('AW.GAVE') == 0 and not G.eval('AW.M.bHandoffPending') and G.eval('AW.M.tArrivalWait ~= nil') and list(G.eval('AW.SENT').values()) == ['HANDOFF|PLACING'], (G.eval('AW.GAVE'), list(G.eval('AW.SENT').values()), list(G.eval('AW.SAID').values())))
 G.execute('AN[KE].bBox = false AW.tick(3)'); check('... sorti de sa caisse : il part seul, une fois', G.eval('AW.GAVE') == 1 and not G.eval('AW.M.bHandoffPending'), G.eval('AW.GAVE'))
 G.execute('AN[KE].bBox = true AW.start("k1") AW.tick(120)'); check('... jamais sorti en 90 secondes : le zoo est partage comme avant', G.eval('AW.M.tArrivalWait == nil') and G.eval('AW.GAVE') == 1, (G.eval('AW.GAVE'), list(G.eval('AW.SAID').values())))
+G.execute('AW.M.sRole = "host" AW.start("k1") AW.set = {} AW.tick(400)'); check('l\'hote met plus de cinq minutes a placer le sien : personne ne recharge', G.eval('AW.M.tArrivalWait == nil') and not G.eval('AW.M.bWantSync') and not G.eval('AW.M.bOwed'), list(G.eval('AW.SAID').values()))
 G.execute('AN[KE] = nil MPZ.Twin.Give = AW.fGive OUT = {} nSeq, NOW = AW.nSeq, AW.NOW')
 # ---- the exhibits
 def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())
