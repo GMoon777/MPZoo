@@ -12,6 +12,7 @@ GO = "local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode
 CHAT = "(function() for i=#MPZ.Lobby.tChat,math.max(1,#MPZ.Lobby.tChat-6),-1 do local s=MPZ.Lobby.tChat[i].text if s:find('hub') then return s end end return 'none' end)()"
 # every animal of the zoo, wherever it is: one that got out or waits in a box is in no habitat for a while
 ALL = "(function() local n=0 for _ in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities()) do n=n+1 end return tostring(n) end)()"
+CRATE = "(function() local W=api.world.GetWorldAPIs() local n=0 for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if W.animals:IsAnimalBoxed(e) then n=n+1 end end return tostring(n) end)()"
 def arrived(n, sec):   # as soon as both zoos have them and nothing is being exchanged (nobody loads the zoo any more: waiting for a load took the whole time given)
     t = time.time()
     while time.time() - t < sec and not (both(ALL) == (str(n), str(n)) and rest(30)): time.sleep(4)
@@ -32,7 +33,9 @@ check('l\'hote envoie un animal ; celui de l\'invite reste au hub', a == 'true' 
 for pc in (1, 2): lua(pc, GO, 3)
 for pc in (1, 2): dt, r = wait(pc, W, 'sandbox game', 120); check('PC %d de retour' % pc, dt is not None, r)
 time.sleep(10); print('   placement :', lua(1, PLACE_ARR, 4)[0], flush=True)
-x, y = arrived(n0 + 1, 300); check('l\'animal de l\'hote est chez les deux', x == y == str(n0 + 1), (n0, x, y))
+x, y = arrived(n0 + 1, 300); crate = val(1, CRATE)
+# in a used zoo the host's keepers can leave it in its crate for longer: the guest waits for it, and must not load the zoo
+check('l\'animal de l\'hote est chez les deux, ou encore dans sa caisse chez l\'hote', x == y == str(n0 + 1) or (x == str(n0 + 1) and crate != '0'), (n0, x, y, 'en caisse : ' + crate))
 check('la voie est libre pour l\'invite', val(2, 'tostring(MPZ.Link.ArrivalsTaken())') == 'nil', val(2, 'tostring(MPZ.Link.ArrivalsTaken())'))
 s1 = syncs(1); lua(2, HUB, 3); wait(2, W, 'startscreenglobe', 60); time.sleep(8); lua(2, BUY0, 3); time.sleep(3); lua(2, BUY, 5); time.sleep(6)
 b = lua(2, SENDONE % 3, 4)[0]; check('l\'invite envoie le sien maintenant', b == 'true', b); time.sleep(2)
