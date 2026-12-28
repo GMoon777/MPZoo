@@ -191,6 +191,21 @@ local function find(track, sPieces)
   return nil
 end
 M.Find = find
+-- the same pieces, one selection each: those of a track that has a gap do not follow one another in this game (three taken away over a gap: refused, 28/12/2026)
+local function findEach(track, sPieces)
+  local t, tSeen = {}, {}
+  for s in (sPieces .. ";"):gmatch("([^;]*);") do
+    local okS, k = pcall(sign, s)
+    if not okS or #t >= MAXP then return nil end
+    if not tSeen[k] then
+      tSeen[k] = true
+      local one = find(track, s)
+      if not one then return nil end
+      t[#t + 1] = one
+    end
+  end
+  return #t > 0 and t or nil
+end
 -- What the tool asks of the game while it prepares a change: kept in the record of the hierarchy (coop.lua, tHier).
 -- rec.tTrack = { sKind, sKey, ops } ; sBad when something of it could not be described (the whole zoo goes then).
 function M.Hook(tHier, fnRemote, fnXform, fnOwner)
@@ -325,17 +340,20 @@ function M.Track(a, x)
   if not track then return "REFUSED|TRACK|no such ride" end
   local sType = K.GetRideType(track)
   local tRes = db().BuildTrackResData(sType)
-  local tDo, sWhy = {}, nil
+  local tDo, sWhy, nOp = {}, nil, 0
   for op in (tostring(a[3]) .. "^"):gmatch("([^^]*)^") do
     local k, b, p1, p2 = op:match("^([ADR])~([01]+)~([^~]*)~?([^~]*)$")
-    if not k or #tDo > 20 then return "REFUSED|TRACK|not understood" end
+    nOp = nOp + 1
+    if not k or nOp > 21 then return "REFUSED|TRACK|not understood" end
     local d = { k = k, b1 = b:sub(1, 1) == "1", b2 = b:sub(2, 2) == "1" }
-    if k ~= "A" then d.old = find(track, p1) if not d.old then return "REFUSED|TRACK|pieces this game does not have" end end
+    local tEach = nil
+    if k ~= "A" then d.old = find(track, p1) if not d.old and k == "D" then tEach = findEach(track, p1) d.old = tEach and tEach[1] end if not d.old then return "REFUSED|TRACK|pieces this game does not have" end end
     if k ~= "D" then d.new, sWhy = makeAll(track, sType, k == "A" and p1 or p2, tRes) if not d.new then return "REFUSED|TRACK|" .. sWhy end end
     -- (one piece cannot be put in the place of another by itself here when there are several: a station would lose its name,
     -- its rules and its gates)
     if k == "R" and #d.new ~= 1 then for i = 1, d.old:GetLength() do if K.IsStationElement(track, K.GetElementName(d.old:GetSection(i))) then return "REFUSED|TRACK|a station among several pieces replaced" end end end
     tDo[#tDo + 1] = d
+    for i = 2, tEach and #tEach or 0 do tDo[#tDo + 1] = { k = "D", old = tEach[i] } end
     if d.b1 or d.b2 then M.tTun[e] = true end
   end
   return (change(e, track, tDo, x) and "OK" or "REFUSED") .. "|TRACK"
