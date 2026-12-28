@@ -597,10 +597,11 @@ M.WatchArrivalWait = function()
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
   end
 end
--- the host has the animals this guest brought / could not make them (bPaid: it took what they cost off the money already)
+-- the host has the animals this guest brought and took what they cost / did not take them, nothing was paid
 M.GiveDone = function() M.nHubSpent, M.nHubSpentCc = nil, nil send("HANDOFF|PLACED") end
-M.GiveFailed = function(bPaid)
-  if bPaid then M.nHubSpent, M.nHubSpentCc = nil, nil end
+M.GivePaid = function() M.nHubSpent, M.nHubSpentCc = nil, nil end   -- (its word came late)
+M.IsPlacing = function(k, bAgain) local t = M.tPlacing and M.tPlacing[k] if t and bAgain then M.tPlacing[k] = now() end return t and now() - t < 330 or false end
+M.GiveFailed = function()
   send("HANDOFF|PLACING")
   M.sWhyShare = "animals brought from the hub"
   M.bHandoffPending = true
@@ -926,7 +927,9 @@ M.Tick = function()
     M.tShareAt, M.tLastShare = nil, t
     if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.sWhySync = M.sWhyShare M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end
   end
-  if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
+  -- (the animals this game made for the host first get their own genes: this zoo becomes everybody's)
+  if not M.bHandoffPending then M.tGenesWait = nil elseif not M.tGenesWait then M.tGenesWait = t end
+  if M.bHandoffPending and (t - M.tGenesWait > 60 or not MPZ.Twin or MPZ.nTicks % 30 == 0 and MPZ.Twin.Pending() == 0) and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending = false
     M.sHandoff = "asked" M.tHandoffAsked = t
     send("HANDOFF|ASK|" .. whyOf(M.sWhyShare))

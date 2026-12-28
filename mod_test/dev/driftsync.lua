@@ -194,6 +194,7 @@ end
 local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or MPZ.Twin and MPZ.Twin.tGive) and true or false end
 M.Sharing = sharing
 MPZ.Coop.H.DRIFTA = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|DRIFTA|host" end   -- (nobody but the host says which animals there are)
   M.nListAsked = nil
   if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0

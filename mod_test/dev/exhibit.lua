@@ -9,7 +9,8 @@ local W = api.world.GetWorldAPIs()
 local X = W.exhibits
 local M = { tSince = {}, tTry = {}, nMade = 0, nGone = 0, nPaired = 0, nTries = 5 }
 MPZ.Exhibit = M
-local nSess = MPZ.nSess
+MPZ.nExhibitGen = (MPZ.nExhibitGen or 0) + 1   -- (not the number of the session: this file is read before it changes)
+local nGen = MPZ.nExhibitGen
 local function L(s) MPZ.log("EXHIBIT " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function each(f)
@@ -66,7 +67,7 @@ end
 local function dress(uid, d)   -- (by the game's own functions: nothing is sent)
   if d.sex == 2 then return end
   local t = MPZ.SetSync and MPZ.SetSync.tPrev or {}
-  if d.sName ~= "" then pcall(t["exhibits:SetExhibitAnimalNameUsingUID"] or X.SetExhibitAnimalNameUsingUID, X, uid, d.sName) end
+  if d.sName ~= "" and #d.sName <= 200 then pcall(t["exhibits:SetExhibitAnimalNameUsingUID"] or X.SetExhibitAnimalNameUsingUID, X, uid, d.sName) end
   pcall(t["exhibits:SetExhibitAnimalUsingContraceptiveUsingUID"] or X.SetExhibitAnimalUsingContraceptiveUsingUID, X, uid, d.con)
 end
 -- Called by a handler (it waits for the game). -> how many
@@ -79,7 +80,7 @@ local function make(tDo)
   for _ = 1, 120 do
     if #tNew == 0 then break end
     coroutine.yield()
-    if MPZ.nSess ~= nSess or MPZ.Exhibit ~= M then return n end
+    if MPZ.nExhibitGen ~= nGen then return n end
     local tIs = {}
     each(function(a) tIs[a.nEntityID] = true end)
     for i = #tNew, 1, -1 do
@@ -148,7 +149,7 @@ MPZ.Coop.H.EXA = function(a)
     end
   end
   M.nGone = M.nGone + nOut
-  if nOut > 0 then for _ = 1, 5 do coroutine.yield() end if MPZ.nSess ~= nSess then return "OK|EXA|stopped" end end   -- (their resting points are free then)
+  if nOut > 0 then for _ = 1, 5 do coroutine.yield() end if MPZ.nExhibitGen ~= nGen then return "OK|EXA|stopped" end end   -- (their resting points are free then)
   local tDo = {}
   for g in pairs(M.tTry) do if not tHost[g] then M.tTry[g] = nil end end
   for _, d in ipairs(tMissing) do
@@ -159,5 +160,5 @@ MPZ.Coop.H.EXA = function(a)
   return "OK|EXA|" .. nMade .. "|" .. nOut
 end
 M.State = function() return string.format("exhibits made=%d gone=%d paired=%d failed=%d", M.nMade, M.nGone, M.nPaired, M.Failed()) end
-M.Uninstall = function() if MPZ.Coop and MPZ.Coop.H then MPZ.Coop.H.EXQ, MPZ.Coop.H.EXA = nil, nil end if MPZ.Exhibit == M then MPZ.Exhibit = nil end end
+M.Uninstall = function() MPZ.nExhibitGen = MPZ.nExhibitGen + 1 if MPZ.Coop and MPZ.Coop.H then MPZ.Coop.H.EXQ, MPZ.Coop.H.EXA = nil, nil end if MPZ.Exhibit == M then MPZ.Exhibit = nil end end
 return "exhibits ready"

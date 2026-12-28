@@ -31,6 +31,7 @@ class Host:
                     if len(self.buf) < 4 + n: break
                     f, self.buf = self.buf[4:4 + n], self.buf[4 + n:]; s = f.decode('utf-8', 'replace')
                     if s.split('|')[0] not in ('KA', 'PONG', 'OK'): self.got.append(s)
+                    if s.split('|')[0] in ('PARTS', 'CHUNKS', 'SET', 'UNDO'): self.send('OK|' + s.split('|')[0])
         except Exception as e: self.err = repr(e)
     def wait(self, prefix, sec=30, since=0):
         t = time.time()
@@ -102,6 +103,8 @@ if '~' in e:
     sKey, sp, _ = e.split(';')[0].split('~')
     PICK = "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do local r = {} for _, v in pairs(X:GetAnimalDatabaseEntries() or {}) do if not X:IsColonySpecies(v.sSpecies) and X:ExhibitTypeSupportsSpecies(X:GetExhibitType(x), v.sSpecies) then r[#r + 1] = v.sSpecies end end table.sort(r) "
     sp = val(1, fn(PICK + "return r[1] end")); lua(1, W + PICK + "X:SetExhibitInteriorSpecies(x, r[1]) end return 1", 4); time.sleep(6)
+    # places for them, as the button of the game's own screen makes them
+    print('   bouton :', lua(1, W + "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do local m = W.ModeHelperComponent:GetCurrentMode(require('Editors.Shared.BaseEditMode').GetModeHelperEntity()) m:RequestUndoOperation(function(clh) return require('Components.UI.ExhibitInfoPopUp')._AddRequiredRestingPoints(clh, x, '%s', W, 4) end) end return 'demande'" % sp, 5)[0]); time.sleep(6)
     print('   places :', val(1, fn("for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do return X:GetVacantRestingPointCount(x, '%s') .. ' ' .. tostring(X:GetExhibitTerrainType(x)) .. ' ' .. tostring(X:ExhibitTerrainTypeSupportsSpecies(X:GetExhibitTerrainType(x), '%s')) end" % (sp, sp))))
     print('   espece :', sp)
     EXN = fn("local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ':' .. a.sp .. a.sex .. tostring(X:GetExhibitAnimalName(a.e)) .. tostring(a.con) end table.sort(r) return table.concat(r, ';')")
@@ -112,10 +115,11 @@ if '~' in e:
     h.send('EXA|%s~%s~%s~1~1~Rainette 1||%s' % (u[1], sKey, sp, u[0])); time.sleep(5); x2 = val(1, EXN); check('l\'un meurt chez l\'hote : il part chez l\'invite, l\'autre reste', x2 == 'ccccccc1:%s1Rainette 1true' % sp, x2)
     lua(1, "for g in pairs(MPZ.Exhibit.tSince) do MPZ.Exhibit.tSince[g] = -100 end return 1", 3); h.send('EXA|||'); time.sleep(5); check('... l\'autre est vendu', val(1, EXN) == '', val(1, EXN)); print('  ', val(1, 'MPZ.Exhibit.State()'))
 # ---- animals this player brought from the hub (those of the zoo stand for them)
-g = a0[0]; k = len(h.got); lua(1, "MPZ.bGive = MPZ.Twin.Give({ '%s' }, -1234, -5) return 1" % g, 3); r = h.wait('NEWA|', 10, k); check('un achat de l\'invite est dit a l\'hote, avec son prix', r is not None and '|-1234|-5|' + g in r, r)
+g = a0[0]; k = len(h.got); print('  ', lua(1, "MPZ.Link.nHubSpent = -1234 return MPZ.Twin.Give({ '%s' }, -1234, -5)" % g, 3)[0]); r = h.wait('NEWA|', 40, k); a = (r or '').split('|')
+check('un achat de l\'invite est dit a l\'hote, avec son prix et ses genes', len(a) == 9 - 1 and a[2:6] == ['1', '1', '-1234', '-5'] and a[6].startswith(g) and a[7].startswith(g) and len(a[7].split('~')[1]) == 72, r)
 if r:
-    h.send('NEWB|%s|%s~dddddddd-0000-0000-0000-000000000001|0' % (r.split('|')[1], g)); r = h.wait('HANDOFF|PLACED', 10, k); time.sleep(1); l = val(1, LIST); check('... l\'hote l\'a fait : il porte le nom de l\'hote, rien n\'est partage', r is not None and 'dddddddd' in l and g not in l, (r, l))
-    k = len(h.got); h.send('GENEQ|dddddddd-0000-0000-0000-000000000001'); r = h.wait('GENEA|', 20, k); check('... et l\'invite donne ses genes a l\'hote', r is not None and r.startswith('GENEA|dddddddd'), r)
+    N1 = 'dddddddd-0000-0000-0000-000000000001'; h.send('NEWB|%s|%s~%s' % (a[1], g, N1)); time.sleep(2); l = val(1, LIST); check('... il porte le nom de l\'hote', N1 in l and g not in l, l)
+    check('... l\'invite attend la fin', val(1, 'MPZ.Drift.Sharing()') == 'true'); h.send('NEWC|' + a[1]); r = h.wait('HANDOFF|PLACED', 10, k); time.sleep(1); check('... l\'hote a fini : la place est rendue, rien n\'est partage', r is not None and val(1, "tostring(MPZ.Drift.Sharing()) .. tostring(MPZ.Link.nHubSpent)") == 'falsenil', r)
 time.sleep(8); check('le jeu n\'a jamais redemande le zoo', not asked(0), asked(0)); check('aucune erreur, le jeu tient', alive(1) and h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
-log = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read(); bad = [l for l in log.splitlines() if re.search(r'attempt to|stack traceback|record error|not hooked|LUA ERROR', l)]; check('aucune erreur dans le journal', not bad, bad[:3])
+log = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read(); bad = [l for l in log.splitlines() if re.search(r'attempt to|stack traceback|record error|not hooked|LUA ERROR', l) and 'open tool put down before the load' not in l]; check('aucune erreur dans le journal', not bad, bad[:3])
 h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)

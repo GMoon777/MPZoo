@@ -23,7 +23,7 @@ local A = { EntityIDToAnimalGUID = function(_, e) return an(e).g end, IsAlive = 
   GetSpecies = function(_, e) return an(e).sSpecies end, GetAppearanceColourValue = function(_, e) return an(e).col end, GetAppearancePatternValue = function(_, e) return an(e).pat end, GetName = function(_, e) return an(e).sName end,
   SetName = function(_, e, s) an(e).sName = s end, SetAppearanceColourValue = function(_, e, v) an(e).col = v end, SetAppearancePatternValue = function(_, e, v) an(e).pat = v end,
   GetSpeciesPlacementOptions = function(_, s) if s ~= "Lion" and s ~= "Boar" then error("no species") end return true, false end, GetAge = function(_, e) return an(e).nAge / 3600 end,
-  GetGenes = function(_, e) local s, r = an(e).sGenes, {} for i, k in ipairs({ "tSize", "tLongevity", "x", "tFertility", "tImmunity" }) do r[k] = {} for j = 1, 12 do r[k][j] = ("ABCD"):sub(s:byte((i - 1) * 12 + j) - 47, s:byte((i - 1) * 12 + j) - 47) end end return r end,
+  GetGenes = function(_, e) if not AN[e] then STOPPED = true end local s, r = an(e).sGenes, {} for i, k in ipairs({ "tSize", "tLongevity", "x", "tFertility", "tImmunity" }) do r[k] = {} for j = 1, 12 do r[k][j] = ("ABCD"):sub(s:byte((i - 1) * 12 + j) - 47, s:byte((i - 1) * 12 + j) - 47) end end return r end,
   GetDeadAnimalGUIDsForUI = function() return DEAD or {} end, KillAnimal = function(_, e) an(e).bDead = true DEAD = DEAD or {} DEAD[#DEAD + 1] = an(e).g end, RemoveAnimal = function(_, e) an(e) AN[e] = nil end,
   SetDisableMating = function() end, SetDisableDeath = function() end, SetDisableAgeDeath = function() end, SetEnableEscapes = function() end, SetDisableInfection = function() end, SetDisableInjury = function() end }
 local function all(bHab) local r = {} for e, x in pairs(AN) do if not (bHab and x.bStore) then r[#r + 1] = e end end table.sort(r) return r end
@@ -60,7 +60,9 @@ GIVE = function(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1]
 def game(off, guest):
     L = lupa.LuaRuntime(unpack_returned_tuples=True); L.eval('function(s, n) assert(load(s, "mock"))(n) end')(MOCK, off)
     if guest: L.execute('MPZ.sCoopPeer = "host"')
+    L.execute('MPZ.nSess = 1')
     for f in ('twin.lua', 'exhibit.lua', 'driftsync.lua'): L.eval('function(s, f) return assert(load(s, f))() end')(read(f), f)
+    L.execute('MPZ.nSess = 2')
     return L
 H, G = game(1000, False), game(5000, True); WIRE = []
 def pump():
@@ -103,7 +105,7 @@ G.execute('BROKEN = true'); birth('no-way')
 for _ in range(5): lists()
 a = G.eval('#ASK'); lists(); lists(); check('le jeu refuse de le fabriquer six fois de suite : le zoo est demande, comme avant', a == 0 and G.eval('#ASK') >= 1, (a, G.eval('#ASK')))
 G.execute('BROKEN = nil MADE = 0')
-bad = [G.eval('GIVE')('TWINA|' + s + '|') for s in ('x', 'g~1.00,2.00,3.00#10.1~1~1~Dragon~1,2,3~1~1~n', 'g~9.00,2.00,3.00#10.1~1~1~Lion~1,2,3~1~1~n', 'g~1.00,2.00,3.00#10.1~1~1~Lion~1,nan,1e99~1~1~n', 'g~1.00,2.00,3.00#10.1~1.5~1~Lion~1,2,3~1~1~n')]
+bad = [G.eval('GIVE')('TWINA|' + s + '|') for s in ('x', 'g~1.00,2.00,3.00#10.1~1~1~Dragon~1,2,3~1~1~n', 'g~9.00,2.00,3.00#10.1~1~1~Lion~1,2,3~1~1~n', 'g~1.00,2.00,3.00#10.1~1~1~Lion~1,nan,1e99~1~1~n', 'g~1.00,2.00,3.00#10.1~1.5~1~Lion~1,2,3~1~1~n', 'g~1.00,2.00,3.00#10.1~7~1~Lion~1,2,3~1~1~n', 'g~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~x~1~n', 'g~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~1e999~1~n')]
 check('un message absurde ne fabrique rien et n\'arrete rien', G.eval('MADE') == 0 and all(b == 'OK|TWINA|0' for b in bad), (G.eval('MADE'), bad))
 r = G.eval('GIVE')('GENEA|old-1~%s~5~%s' % ('0' * 72, '00' * 12)); run(3); check('les genes d\'un animal qui n\'est pas un jumeau ne sont jamais touches', r == 'OK|GENEA|0' and G.eval('(function() for e, x in pairs(AN) do if x.g == "old-1" then return x.sGenes end end end)()') == GENES, r)
 G2 = game(7000, True); G2.execute('LIB.blind = true MPZ.Link = { sRole = "guest", Resync = function() ASK = (ASK or 0) + 1 end }'); G2.eval('GIVE')('TWINA|a-1~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~0.5~0.5~n|'); G2.eval('GIVE')('GENEA|a-1~%s~5~%s' % ('0' * 72, '00' * 12)); G2.execute('TICK(1500)')
@@ -111,24 +113,36 @@ check('la bibliotheque ne le trouve pas : quatre essais, puis le zoo est demande
 # ---- animals a guest brought from the hub
 ALL = "(function() local r = {} for _, e in ipairs(W.animalsDataHelpers:GetAllAnimalEntities(1)) do local x = AN[e] if not x.bDead then r[#r + 1] = MPZ.GuidOf(e) .. x.sName .. x.sSpecies .. x.col end end table.sort(r) return table.concat(r, ' ') end)()"
 for L in (H, G): L.execute('CASH, CC = 1000, 50 W.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, GetConservationCredits = function() return CC end, SetConservationCredits = function(_, v) CC = v end } AN = {}')
-G.execute('DONE, FAILED = 0, nil MPZ.Link.GiveDone = function() DONE = DONE + 1 end MPZ.Link.GiveFailed = function(b) FAILED = tostring(b) end')
-def bring(names, fail=False):
+H.execute('PLACING = true MPZ.Link = { IsPlacing = function() return PLACING end }')
+G.execute('DONE, FAILED, LATE = 0, 0, 0 MPZ.Link.GiveDone = function() DONE = DONE + 1 end MPZ.Link.GiveFailed = function() FAILED = FAILED + 1 end MPZ.Link.GivePaid = function() LATE = LATE + 1 end')
+def st(): return (G.eval('DONE'), G.eval('FAILED'), H.eval('CASH'), H.eval('CC'))
+def bring(names, cash=-300, cc=-7):
     G.execute('BR = {}')
     for i, n in enumerate(names): G.execute('ADD({ g = "%s", sSpecies = "Boar", nG = 0, bAdult = true, h = 5900, x = %d, y = 0, z = 3, col = 0.3, pat = 0.6, sName = "%s", sGenes = "%s", nAge = 7200, sTail = "0102030405060708090a0b0c" }) BR[#BR + 1] = "%s"' % (n, 2 + i, n, GENES, n))
-    r = G.eval('MPZ.Twin.Give(BR, -300, -7)'); return r
-bring(['b%d' % i for i in range(1, 8)]); a = G.eval('MPZ.Drift.Sharing()'); lists(); pump()
-check('sept animaux ramenes du hub par un invite : l\'hote les fabrique, meme nom partout', a and H.eval(ALL) == G.eval(ALL) and len(H.eval(ALL).split()) == 7, (H.eval(ALL), G.eval(ALL)))
-check('... payes une seule fois, et la zone de partage est rendue', (H.eval('CASH'), H.eval('CC')) == (700, 43) and G.eval('DONE') == 1 and not G.eval('MPZ.Drift.Sharing()') and G.eval('FAILED') is None, (H.eval('CASH'), H.eval('CC'), G.eval('DONE')))
-H.execute('for e, x in pairs(AN) do GQ = MPZ.GuidOf(e) end'); r = H.eval('GIVE')('GENEQ|' + H.eval('GQ')); check('... un animal qui attend encore ses genes ne les donne pas a un autre invite', str(r).startswith('OK|GENEQ|0'), r)
-run(80); s = str(H.eval('(function() local s = "" for _, x in pairs(AN) do s = s .. x.sGenes .. ":" .. math.floor(x.nAge / 60) .. " " end return s end)()')).split()
-check('... puis leurs genes et leur age', len(s) == 7 and all(x.startswith(GENES + ':12') for x in s), s[:2])
+    return G.eval('MPZ.Twin.Give(BR, %d, %d)' % (cash, cc))
+ok = bring(['b%d' % i for i in range(1, 8)]); a = G.eval('MPZ.Drift.Sharing()'); G.execute('TICK(60)'); pump(); mid = st(); H.execute('for e, x in pairs(AN) do GQ = MPZ.GuidOf(e) end'); r = H.eval('GIVE')('GENEQ|' + str(H.eval('GQ')))
+check('un animal qui attend encore ses genes ne les donne pas a un autre invite, rien n\'est encore paye', str(r).startswith('OK|GENEQ|0') and mid == (0, 0, 1000, 50), (r, mid))
+run(60); check('sept animaux ramenes du hub par un invite : l\'hote les fabrique, meme nom partout', ok and a and H.eval(ALL) == G.eval(ALL) and len(H.eval(ALL).split()) == 7, (H.eval(ALL), G.eval(ALL)))
+check('... payes une seule fois, et la place est rendue', st() == (1, 0, 700, 43) and not G.eval('MPZ.Drift.Sharing()'), st())
+s = str(H.eval('(function() local s = "" for _, x in pairs(AN) do s = s .. x.sGenes .. ":" .. math.floor(x.nAge / 60) .. ":" .. tostring(x.sTail) .. " " end return s end)()')).split()
+check('... avec leurs genes et leur age', len(s) == 7 and all(x.startswith(GENES + ':12') and x.endswith(':0102030405060708090a0b0c') for x in s), s[:2])
 n = H.eval('MADE'); w = [x for x in WIRE if x.startswith('NEWA|')][-2]; H.eval('GIVE')(w); check('le meme message recu deux fois ne fait rien de plus', H.eval('MADE') == n and H.eval('CASH') == 700, (n, H.eval('MADE'), H.eval('CASH')))
-lists(); check('les listes sont pareilles, personne ne charge le zoo', named(G) == named(H) and G.eval('#ASK') >= 0 and G.eval('MADE') == 0, (named(H), named(G)))
-H.execute('BROKEN = true'); bring(['c1']); pump(); check('l\'hote ne peut pas le faire : le zoo de l\'invite est partage comme avant, sans payer deux fois', G.eval('FAILED') == 'true' and H.eval('CASH') == 400, (G.eval('FAILED'), H.eval('CASH')))
-H.execute('BROKEN = nil'); G.execute('FAILED = nil'); bring(['d1']); G.execute('OUT = {} TICK(700)'); check('l\'hote ne repond pas pendant une minute : pareil, et rien n\'est paye', G.eval('FAILED') == 'nil' and H.eval('CASH') == 400, (G.eval('FAILED'), H.eval('CASH')))
-H.execute('LIB.blind = true'); G.execute('FAILED = nil DONE = 0'); bring(['e1']); pump(); run(200)
-check('l\'hote ne sait pas lui donner ses genes : le zoo de l\'invite est partage, une fois, sans payer deux fois', G.eval('FAILED') == 'true' and G.eval('DONE') == 1 and H.eval('CASH') == 100, (G.eval('FAILED'), G.eval('DONE'), H.eval('CASH'))); H.execute('LIB.blind = nil')
+lists(); check('les listes sont pareilles, personne n\'a charge le zoo', named(G) == named(H) and G.eval('MADE') == 0, (named(H), named(G)))
+H.execute('BROKEN = true'); nH = len(named(H)); bring(['c1']); run(40); check('l\'hote ne peut pas le faire : rien n\'est paye, le zoo de l\'invite est partage comme avant', st() == (1, 1, 700, 43) and len(named(H)) == nH, st()); H.execute('BROKEN = nil')
+def clean(): G.execute('for e, x in pairs(AN) do if x.sName:match("^[c-k]%d") then AN[e] = nil end end')
+clean(); H.execute('LIB.blind = true'); bring(['d1', 'd2']); run(200); check('l\'hote ne sait pas leur donner leurs genes : il les retire, rien n\'est paye, partage comme avant', st() == (1, 2, 700, 43) and len(named(H)) == nH, (st(), named(H))); H.execute('LIB.blind = nil')
+clean(); G.execute('LIB.blind = true'); bring(['e1']); run(200); check('l\'invite ne sait pas lire leurs genes : l\'hote n\'en sait rien, partage comme avant', st() == (1, 3, 700, 43) and len(named(H)) == nH, (st(), named(H))); G.execute('LIB.blind = nil')
+# the host is in the hub: everything it is told waits, and is handled in one go when it is back
+clean(); bring(['f1']); KEPT = []
+for _ in range(400): G.execute('TICK(10)'); KEPT += list(G.eval('OUT').values()); G.execute('OUT = {}')
+KEPT = [x for x in KEPT if x.startswith('NEW')]; check('... l\'hote au hub : l\'invite renonce apres deux minutes', len(KEPT) == 2 and KEPT[1].startswith('NEWX|') and st()[2] == 700, KEPT)
+for x in KEPT: r = H.eval('GIVE')(x)
+pump(); run(30); check('... de retour, l\'hote fabrique puis retire : rien n\'est paye deux fois, aucun animal en trop', st() == (1, 4, 700, 43) and len(named(H)) == nH, (st(), named(H)))
+clean(); PL = H.execute('PLACING = false'); n = H.eval('MADE'); bring(['g1']); run(40); check('un invite dont ce n\'est pas le tour ne fait rien fabriquer', H.eval('MADE') == n and st() == (1, 5, 700, 43), st()); H.execute('PLACING = true')
+clean(); G.execute('BR = {} for e, x in pairs(AN) do BR[1] = MPZ.GuidOf(e) end'); H.execute('TW = MPZ.Twin.tMade'); n = H.eval('MADE'); G.eval('MPZ.Twin.Give(BR, -1, 0)'); run(40); check('un animal que l\'hote a deja n\'est pas fabrique une deuxieme fois', H.eval('MADE') == n and st() == (1, 6, 700, 43), (n, H.eval('MADE'), st()))
 check('un animal qui n\'est pas dans un habitat : pas par ce chemin', G.eval('MPZ.Twin.Give({ "unknown" }, 0, 0)') is False)
+n = len(named(H)); r = H.eval('GIVE')('DRIFTA||'); check('un invite ne peut pas faire enlever les animaux de l\'hote', len(named(H)) == n and n > 0 and 'REFUSED' in str(r), (r, n))
+n = H.eval('MADE'); X = 'x-%d~1.00,2.00,3.00#10.1~0~1~Boar~1,2,3~0.5~0.5~n'; H.eval('GIVE')('NEWA|77|1|1|0|0|%s|%s' % (';'.join(X % i for i in range(300)), ';'.join('x-%d~%s~5~%s' % (i, GENES, '00' * 12) for i in range(300)))); check('trois cents animaux dans un message : refuse, et rien ne reste', len(named(H)) == nH, len(named(H)))
 G.execute('OUT = {}')
 # ---- the exhibits
 def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())
@@ -152,5 +166,6 @@ G.execute('NREST = 0'); H.execute('EXADD("Frog", 0, "Trop", 0, "h-11")')
 for _ in range(6): exs()
 check('plus de place dans le vivarium de l\'invite : cinq essais, puis le zoo sera demande', G.eval('MPZ.Exhibit.Failed()') == 1 and G.eval('#ASK') == a0, (G.eval('MPZ.Exhibit.Failed()'), G.eval('#ASK')))
 bad = [G.eval('GIVE')(m) for m in ('EXA|x||', 'EXA|a~8.00,2.00,3.00#5.1~Dragon~0~0~n||', 'EXA|a~1.00,2.00,3.00#10.1~Frog~0~0~n||')]; check('un message absurde n\'arrete rien', all(x.startswith('OK|EXA|0') for x in bad), bad)
+check('aucun animal inconnu n\'est jamais demande au jeu', not H.eval('STOPPED') and not G.eval('STOPPED'))
 G.execute('MPZ.Twin.Uninstall()'); check('la session finie, plus aucun de ces messages n\'est ecoute', G.eval('MPZ.Coop.H.TWINA') is None)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

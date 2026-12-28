@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -159,6 +159,27 @@ if 'twin' in DO:
             check('... genes, nom, espece, sexe et couleurs de l\'original', x[0] == y[0] and x[2:6] == y[2:6], (x, y)); check('... et son age', abs(float(x[1]) - float(y[1])) < 0.1, (x[1], y[1])); check('... il porte le nom de l\'autre jeu', y[6] == f0, y[6])
             settle(6); check('... il vit : six secondes plus tard rien n\'a change', val(1, see % 'MPZ.eTw').split(';')[0] == x[0] and alive(1))
             lua(1, "local A = api.world.GetWorldAPIs().animals ;(MPZ.AnimalSync.tPrev['animals:RemoveAnimal'] or A.RemoveAnimal)(A, MPZ.eTw) return 1", 3); settle(2)
+if 'give' in DO:
+    # a guest brings animals from the hub: made here with their genes, paid once; then one that cannot be taken
+    CASHV = "string.format('%d %d', math.floor(api.world.GetWorldAPIs().money:GetCash()), math.floor(api.world.GetWorldAPIs().money:GetConservationCredits()))"
+    LIVE = "(function() local r = {} for _, e in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = MPZ.GuidOf(e) end table.sort(r) return table.concat(r, ',') end)()"
+    a = val(1, LIVE).split(','); k = len(g.got); g.send('TWINQ|' + ','.join(a[:5])); r = g.wait('TWINA|', 15, k); DS = [x for x in told(r).split('|')[1].split(';') if x]
+    GN = ''.join(str(j * 5 % 4) for j in range(72)); T12 = '0102030405060708090a0b0c'
+    def give(num, tag, genes=GN):
+        n = [x.replace(x.split('~')[0], '%s-%d' % (tag, i), 1) for i, x in enumerate(DS)]; k = len(g.got)
+        g.send('NEWA|%d|1|1|-1000|-3|%s|%s' % (num, ';'.join(n), ';'.join('%s-%d~%s~7200~%s' % (tag, i, genes, T12) for i in range(len(n))))); return k
+    c0 = val(1, CASHV); k = give(1, 'brought'); r = g.wait('NEWX|1', 15, k); check('un joueur dont ce n\'est pas le tour : refuse', r is not None and val(1, LIVE).split(',') == a, r)
+    g.send('HANDOFF|PLACING'); settle(1); t = time.time(); k = give(2, 'brought'); b = g.wait('NEWB|2', 30, k); r = g.wait('NEWC|2', 60, k) if b else None; dt = time.time() - t
+    check('%d animaux ramenes par un invite : faits ici avec leurs genes' % len(DS), r is not None, (b, [x for x in g.got[k:] if x.startswith('NEW')])); print('   en %.0f s' % dt, val(1, 'MPZ.Twin.State()'))
+    if r:
+        new = [x.split('~')[1] for x in told(b).split('|')[2].split(';')]; l = val(1, LIVE).split(',')
+        check('... ils sont la, et payes une fois', all(x in l for x in new) and len(l) == len(a) + len(DS), (len(a), len(l))); c1 = val(1, CASHV); print('   argent', c0, '->', c1)
+        q = val(1, "(function() local r = {} for _, e in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do if MPZ.GuidOf(e) == '%s' then return MPZ.Twin.Shown(e) .. ' ' .. string.format('%%.2f', api.world.GetWorldAPIs().animals:GetAge(e)) end end end)()" % new[0]); check('... genes et age de l\'original', q[:24] == GN[:24] and q[36:60] == GN[36:60] and abs(float(q.split()[1]) - 2.0) < 0.1, q)
+        k = len(g.got); give(2, 'brought'); r = g.wait('NEWC|2', 10, k); check('... dit deux fois : fait une seule fois', r is not None and len(val(1, LIVE).split(',')) == len(l), r)
+        g.send('HANDOFF|PLACING'); settle(1); k = give(3, 'again', GN[:-1] + '9'); r = g.wait('NEWX|3', 15, k); check('... des genes absurdes : rien n\'est fait', r is not None and len(val(1, LIVE).split(',')) == len(l), r)
+        k = give(4, 'left'); b = g.wait('NEWB|4', 20, k); g.send('NEWX|4'); r = g.wait('NEW', 15, len(g.got) - 1); settle(4); n = len(val(1, LIVE).split(',')); end = [x for x in g.got[k:] if x.startswith(('NEWX|4', 'NEWC|4'))]
+        check('... l\'invite renonce en route : tout est repris, ou tout est fait', len(end) >= 1 and n == (len(l) if end[0].startswith('NEWX') else len(l) + len(DS)), (end, n, len(l)))
+    g.send('HANDOFF|PLACED')
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
