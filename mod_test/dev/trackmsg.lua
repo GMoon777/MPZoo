@@ -292,7 +292,10 @@ function M.Text(t, rec)
   if t.sKind == "TRACK" then
     if #t.ops == 0 then return nil, "nothing in it" end
     local r = {}
-    for i, op in ipairs(t.ops) do r[i] = op[1] .. (op[2] and M.Pieces(op[2]) or "") end
+    for i, op in ipairs(t.ops) do
+      r[i] = op[1] .. (op[2] and M.Pieces(op[2]) or "")
+      if op[1]:match("^[AR]~%d*1") then local e = MPZ.SetSync.RideAt(t.sKey) if e then M.tTun[e] = true end end
+    end
     return "TRACK|" .. t.sKey .. "|" .. table.concat(r, "^")
   elseif t.sKind == "RIDECOL" then return "RIDECOL|" .. t.sKey .. "|" .. t.ops[1][1]
   elseif t.sKind == "RIDEDEL" then return "RIDEDEL|" .. t.sKey
@@ -315,6 +318,7 @@ function M.Release()
   if e then TR:RequestRemoveNormalTrainsOnTrackedRide(e, false) TR:NotifyTrackedRideOfTrackEdit(e, false) end
 end
 local change
+M.tTun = {}   -- rides whose track was drawn with the tunnels of the tool: put right with them too, or the ground would not be dug there
 function M.Track(a, x)
   local e = MPZ.SetSync.RideAt(tostring(a[2]))
   local track = e and K.GetTrackHolder(e)
@@ -332,6 +336,7 @@ function M.Track(a, x)
     -- its rules and its gates)
     if k == "R" and #d.new ~= 1 then for i = 1, d.old:GetLength() do if K.IsStationElement(track, K.GetElementName(d.old:GetSection(i))) then return "REFUSED|TRACK|a station among several pieces replaced" end end end
     tDo[#tDo + 1] = d
+    if d.b1 or d.b2 then M.tTun[e] = true end
   end
   return (change(e, track, tDo, x) and "OK" or "REFUSED") .. "|TRACK"
 end
@@ -365,7 +370,13 @@ function M.Whole(sKey)
   local e = MPZ.SetSync.RideAt(tostring(sKey))
   local track = e and K.GetTrackHolder(e)
   if not track then return nil end
-  return "RFIX|" .. MPZ.SetSync.RideKey(e) .. "|" .. M.Pieces(K.CreateSelectionOfWholeTrack(track)) .. "|" .. M.Print(track) .. "|" .. M.Way(e)
+  return "RFIX|" .. MPZ.SetSync.RideKey(e) .. "|" .. M.Pieces(K.CreateSelectionOfWholeTrack(track)) .. "|" .. M.Print(track) .. "|" .. M.Way(e) .. "|" .. (M.tTun[e] and "1" or "0")
+end
+-- the track of an RFIX is this game's already
+function M.FixDone(a)
+  local e = MPZ.SetSync.RideAt(tostring(a[2]))
+  local track = e and K.GetTrackHolder(e)
+  return track and M.Print(track) == tostring(a[4]) and M.Same({ "RPRINT", a[2], a[4], a[5] }) == "OK|RPRINT" or false
 end
 -- what differs: which pieces of mine go, which of theirs are to be made. mine, theirs: lists of pieces as M.Piece writes them
 function M.Differ(mine, theirs)
@@ -400,7 +411,8 @@ function M.Fix(a, x)
     if #tAdd > 0 then tNew, sWhy = makeAll(track, sType, table.concat(tAdd, ";"), db().BuildTrackResData(sType)) end
     if not tNew then return "REFUSED|RFIX|" .. sWhy end
     for _, i in ipairs(tDel) do tDo[#tDo + 1] = { k = "D", old = M.One(whole, i) } end
-    if #tNew > 0 then tDo[#tDo + 1] = { k = "A", new = tNew, b1 = false, b2 = false } end
+    if #tNew > 0 then tDo[#tDo + 1] = { k = "A", new = tNew, b1 = a[6] == "1", b2 = a[6] == "1" } end
+    if a[6] == "1" then M.tTun[e] = true end
     M.sFixed = #tDel .. "/" .. #tAdd
     MPZ.log("TRACK put right: " .. #tDel .. " pieces taken away, " .. #tAdd .. " made")
     if not change(e, track, tDo, x) then return "REFUSED|RFIX|the game does not take the pieces" end

@@ -5,7 +5,7 @@
 -- (ground, paths, rides, fences) the player is told, and Ctrl+Z pressed again does what it always did: it takes back what the other did too.
 -- coop.lua calls this file; the names of the changes and the steps are those of undosync.lua. Tested without the game: ownundo_test.py
 if MPZ.OwnUndo and MPZ.OwnUndo.Uninstall then pcall(MPZ.OwnUndo.Uninstall) end
-local M = { nMost = 200, nDone = 0, nTold = 0, tOld = {} }
+local M = { nMost = 200, nDone = 0, nTold = 0, tOld = {}, tGroup = {} }   -- tGroup: a building that was built again -> its new number
 MPZ.OwnUndo = M
 local function L(s) MPZ.log("OWNUNDO " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
@@ -182,11 +182,11 @@ local function warn(st)
     "Ctrl+Z: your action cannot be undone alone, another player built since. Press again to undo the last action, which is theirs.") end
 end
 -- Ctrl+Z was pressed. "game": the game undoes its last step, as ever. nil: nothing is done. Else a token to wait for
-local function later(s)
+local function later(s, bAll)   -- (bAll: once nothing is on its way between the games. Several steps undone at once, in games that hold them in another order, cannot all be done again)
   local w = { n = MPZ.nTicks }
-  local q = MPZ.Coop.tInject
-  q[#q + 1] = { k = 0, s = s }
+  local function put() if M.tWait == w then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = s } end end
   M.tWait = w
+  if bAll then C().clear(400, put) else put() end
   return { fnDone = function() return w.bDone or M.tWait ~= w or MPZ.nTicks - w.n > 600 or MPZ.OwnUndo ~= M end }
 end
 M.Ask = function()
@@ -199,7 +199,7 @@ M.Ask = function()
     -- (on top of it stand changes that took back what this player did: undone alone, they would bring that back)
     local o, US = S()
     local top = US.tSteps[#US.tSteps]
-    if not US.tOpen and top and (any(top, o.tInv) or any(top, o.tSpent)) then return later("OWNPAST|") end
+    if not US.tOpen and top and (any(top, o.tInv) or any(top, o.tSpent)) then return later("OWNPAST|", true) end
     return "game"
   end
   if st == nil then warn() return nil end
@@ -221,6 +221,7 @@ end
 local function regroup(s, tGone)
   return (s:gsub("(\29T%d*)G(%d+)([^\29N]*)$", function(sHead, g)
     local r = {}
+    if PL:GetPartResourceName(math.tointeger(tonumber(g))) == nil then g = tostring(M.tGroup[tonumber(g)] or g) end   -- (its building was built again, with another number)
     for _, id in ipairs(C().mates and C().mates(math.tointeger(tonumber(g)), tGone) or {}) do r[#r + 1] = "\5" .. id .. "\6" end
     return sHead .. "G" .. g .. (r[1] and ":" .. table.concat(r, ",") or "")
   end))
@@ -253,6 +254,9 @@ local function take(st)
         t[n] = y.s
         if y.i.sKind == "DELETE" and tId[y.i.id] then   -- (built again: it has a new number)
           tNew[y.i.id] = tId[y.i.id]
+          local gOld = tonumber(y.i.sOld:match("\29T%d*G(%d+)[^\29N]*$"))
+          local gNew = gOld and PL:GetPartResourceName(gOld) == nil and C().group and C().group(tId[y.i.id])
+          if gNew then M.tGroup[gOld] = gNew end
           t[n] = y.s:gsub("^PLACE\29%d+", "PLACE\29" .. tId[y.i.id])
         end
       end
@@ -309,9 +313,12 @@ handler("OWNPAST", function()
     if not C().undo() then break end
     if nReal == 1 then break end
   end
+  local nNot = 0
   for n = #tBack, 1, -1 do
-    for i = #US.tSteps, 1, -1 do if US.tSteps[i].t[tBack[n]] then take(US.tSteps[i]) break end end
+    for i = #US.tSteps, 1, -1 do if US.tSteps[i].t[tBack[n]] then if not take(US.tSteps[i]) then nNot = nNot + 1 end break end end
   end
+  if nNot > 0 then say("Ctrl+Z : l'action de l'autre joueur est annulée, mais des objets à vous que vous aviez annulés sont revenus.",
+    "Ctrl+Z: the other player's action is undone, but objects of yours that you had undone are back.") end
   L("the last action of another player undone, " .. #tBack .. " of this player's taken back again")
   return "OK|OWNPAST"
 end)

@@ -107,10 +107,12 @@ local function flexi(nPart)
   return t
 end
 local tLinked = {}
+local tHist, tHistOrder = {}, {}   -- name of a change -> { [part] = { its settings before, after } }: an undo gives them back
 local tById = {}   -- the last settings of each part changed in this session, whoever changed it
 M.Keep = function(id, tSets)
   if type(id) ~= "number" or not tSets then return end
-  local q = { tSets = tById[id] or {} }
+  local q = { tSets = {} }   -- (a list of its own: the one of before is kept with the change)
+  for i, x in ipairs(tById[id] or {}) do q.tSets[i] = x end
   for _, x in ipairs(tSets) do
     remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil)
     if x.sKey:find("SeatingArea", 1, true) or x.sKey:find("VistaPoint", 1, true) or x.sKey:find("Spawner", 1, true) then
@@ -119,7 +121,24 @@ M.Keep = function(id, tSets)
       if type(a) == "table" and type(a.p) == "number" then tLinked[a.p] = true end
     end
   end
+  local sKey = MPZ.Coop and MPZ.Coop.KeyNow and MPZ.Coop.KeyNow()
+  if sKey then
+    if not tHist[sKey] then
+      tHist[sKey] = {} tHistOrder[#tHistOrder + 1] = sKey
+      if #tHistOrder > 200 then tHist[table.remove(tHistOrder, 1)] = nil end
+    end
+    local h = tHist[sKey][id] or { tById[id] }
+    h[2] = q.tSets
+    tHist[sKey][id] = h
+  end
   tById[id] = q.tSets
+end
+-- these changes were undone, or done again: the parts have the settings of before, or of after (the pose or the kind of a part cannot be read)
+M.Back = function(sDone, tKeys)
+  for n = 1, #(tKeys or {}) do
+    local h = tHist[tKeys[sDone == "REDO" and n or #tKeys + 1 - n]]
+    for id, x in pairs(h or {}) do tById[id] = x[sDone == "REDO" and 2 or 1] end
+  end
 end
 -- a part tied to another one (the seats of a talk point, what a view point looks at): built again from its description, it would not be
 M.Linked = function(id, s) return tLinked[id] == true or tostring(s):find("TalkPoint", 1, true) ~= nil or tostring(s):find("VistaPoint", 1, true) ~= nil end

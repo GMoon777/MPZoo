@@ -1392,6 +1392,23 @@ HD.movesOf = function(s)   -- the parts moved, turned or painted by a message (n
   for sId in ("\30" .. s):gmatch("\30%u*|?MOVE[|\29][\1\3]?(%d+)") do r[#r + 1] = math.tointeger(tonumber(sId)) end
   return r
 end
+-- f is called once every other game has answered: what this one told before is done there, and what they told before that is done here
+HD.tSeen, HD.nSeen = {}, 0
+HD.clear = function(nMost, f)
+  HD.nSeen = HD.nSeen + 1
+  local n, tk, n0 = HD.nSeen, peers(), MPZ.nTicks
+  for _, k in ipairs(tk) do HD.tell(k, "SEEN|" .. n) end
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    while MPZ.nTicks - n0 < nMost do
+      local b, tNow = true, {}
+      for _, k in ipairs(peers()) do tNow[k] = true end
+      for _, k in ipairs(tk) do if tNow[k] and (HD.tSeen[k] or 0) < n then b = false end end
+      if b then f() return end
+      if api.task.YieldFrame() or bStop then return end
+    end
+    L("no answer from every player in time: nothing done")
+  end)
+end
 HD.kind = function(sKey, s)
   local t = HD.US.tKind
   if HD.US.tLoose[sKey] ~= false then HD.US.tLoose[sKey] = HD.partsOnly(s, true) end
@@ -1873,6 +1890,7 @@ HD.took = function(sWhat)
   local t, tAll, sDone = HD.US:Took(sWhat)
   if t and MPZ.OwnUndo then MPZ.OwnUndo.Took(sDone, tAll) end
   if t and HD.fixedAgain then HD.fixedAgain() end
+  if t and MPZ.PartSet and MPZ.PartSet.Back then MPZ.PartSet.Back(sDone, tAll) end
   for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and tAll or {}) do
     for _, x in ipairs(HD.US.tMend[k] or {}) do
       local bHere = PL:GetPartResourceName(x.id) == x.s
@@ -2055,6 +2073,10 @@ rawset(undo, "CommitPreview", function(pt, ...)
         out(tLake[pt]) return
       end
       if not rec then L(tPost[pt] and "commit of what the game adds after a placement (the other games make their own)" or "commit of unknown change list") return end
+      if rec.tTrack and rec.tTrack.track then
+        local okE, sR = pcall(function() return MPZ.SetSync.RideKey(api.track.GetTrackEntity(rec.tTrack.track)) end)
+        if okE and sR then HD.tRideMine[sR] = (HD.tRideMine[sR] or 0) + 1 end
+      end
       if rec.tTrack then HD.rideDone(rec.tTrack.sKind ~= "GATE" and rec.tTrack.sKey or nil) end
       -- the tools that work on a selection hold the ride in a composite: moved, removed with it (demolition), or given a colour
       if rec.tTrack and rec.tTrack.sKind == "RIDEMOVE" and not rec.tTrack.sBad then
@@ -2626,7 +2648,8 @@ MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, NextName = HD.ne
 MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, uncovered = HD.uncovered, hands = function() acquire() wait(function() return not api.undo.IsBusy() end) end,
   -- something built here is not told, or not answered, yet
   busy = function(k) return tQueue[k] ~= nil or HD.nLater > 0 or not tMapped[k] or next(tPend[k] or {}) ~= nil or #bpq(tBpMineOf, k) > 0 end }
-MPZ.Coop.Own = { US = function() return HD.US end, pid = pid, hands = function() MPZ.Coop.Mend.hands() MPZ.Coop.StrokeEnd() end, undo = function() return HD.undoOut() end, mates = function(...) return HD.mates(...) end, keys = function(k) HD.tKeys = { k } end, out = function(s, k) HD.sKey = k out(s) HD.sKey = nil end }
+MPZ.Coop.KeyNow = function() return bRemote and HD.tKeys and HD.tKeys[1] or HD.sKey end   -- (the name of the change being made: partset.lua)
+MPZ.Coop.Own = { US = function() return HD.US end, clear = function(...) return HD.clear(...) end, group = function(id) local ok, g = pcall(function() return HD.SG:TryGetBuildingGroupForPart(id) end) return ok and g or nil end, pid = pid, hands = function() MPZ.Coop.Mend.hands() MPZ.Coop.StrokeEnd() end, undo = function() return HD.undoOut() end, mates = function(...) return HD.mates(...) end, keys = function(k) HD.tKeys = { k } end, out = function(s, k) HD.sKey = k out(s) HD.sKey = nil end }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -2808,6 +2831,7 @@ local placementAPI = api.world.GetWorldAPIs().placement
 local function exists(id) return id ~= nil and placementAPI:GetPartResourceName(id) ~= nil end
 MPZ.Coop.Exists = exists
 MPZ.Coop.Mend.name = partName
+H.SEEN = function(a) return "OK|SEEN|" .. (tostring(a[2]):match("^%d+$") or "0") end
 H.MOVE = function(a)
   if not exists(tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
@@ -2820,7 +2844,10 @@ H.MOVE = function(a)
   local tG = {}
   HD.groupIn(clh, obj, a, tG)
   if next(tG) ~= nil then HD.groupsEnd(clh) end
-  return (commit(clh, vPos) and "OK" or "REFUSED") .. "|MOVE|" .. a[2]
+  if commit(clh, vPos) then return "OK|MOVE|" .. a[2] end
+  -- (as for PARTS: the guest that moved it gets the host's back; a guest that could not is told again, HD.partsRefused)
+  if not MPZ.sCoopPeer and nFrom ~= 0 and MPZ.Mend and not MPZ.bNoMend then MPZ.Mend.Force(nFrom, { math.tointeger(tonumber(a[2])) }) end
+  return "REFUSED|MOVE|" .. a[2]
 end
 -- DELETE|id,id,...
 -- Two players who demolish at the same moment: what the other one took first is skipped, the rest still goes (one missing part refused all of
@@ -4512,24 +4539,47 @@ for sK, sF in pairs({ TRACK = "Track", RIDE = "Ride", RIDEDEL = "Remove", RIDEMO
     if not MPZ.TrackMsg then return "REFUSED|" .. sK .. "|no track module" end
     -- (both games found the other's track wrong: the host's stays)
     if sK == "RFIX" and not MPZ.sCoopPeer and HD.fixOut(nFrom, a[2]) then return "REFUSED|RFIX|the host's first" end
+    if sK == "RFIX" then
+      -- (this player went on with this track since the change it refused: the other game has not seen that yet. Its pieces would go for nothing)
+      local sR = HD.rideId(a[2])
+      local nMine, nRef = HD.tRideMine[sR] or 0, HD.tRideRef[sR]
+      HD.tRideRef[sR] = nMine
+      if nRef and nMine ~= nRef then return "REFUSED|RFIX|later|" .. tostring(a[2]) end
+      acquire() wait(idle)
+      local okD, bD = pcall(MPZ.TrackMsg.FixDone, a)
+      if okD and bD then return "OK|RFIX" end   -- (the same already: the editor of this player stays open)
+    end
     if (sK == "TRACK" or sK == "RIDEDEL" or sK == "RIDEMOVE" or sK == "RFIX") and not HD.leaveTrack(tostring(a[2])) then return "REFUSED|" .. sK .. "|a tool holds this ride" end
     if sK ~= "RPRINT" then HD.rideDone(sK ~= "GATE" and sK ~= "RIDE" and a[2] or nil) end
     acquire() wait(idle) strokeEnd()
     if sK == "RPRINT" then for _ = 1, 4 do coroutine.yield() end wait(idle) end
-    if sK == "RFIX" then HD.tFixed[tostring(a[2])] = true end
+    if sK == "RFIX" then HD.tFixed[HD.rideId(a[2])] = true end
     local res = MPZ.TrackMsg[sF](a, { newHier = newHier, commit = commit, setXform = setXform, rigid = HD.rigid, wait = wait, move = api.track.MoveTrack, applyMove = HD.applyMove, ground = HD.rideGround })
     -- (which ride: the game that told the change puts it right, HD.rideFix)
-    if (sK == "TRACK" or sK == "RPRINT") and res:sub(1, 7) == "REFUSED" then res = "REFUSED|" .. sK .. "|" .. (res:match("^REFUSED|%u+|(.*)$") or "") .. "|" .. tostring(a[2]) end
+    if (sK == "TRACK" or sK == "RPRINT") and res:sub(1, 7) == "REFUSED" then
+      local sR = HD.rideId(a[2])
+      HD.tRideRef[sR] = HD.tRideMine[sR] or 0
+      res = "REFUSED|" .. sK .. "|" .. (res:match("^REFUSED|%u+|(.*)$") or "") .. "|" .. tostring(a[2]) end
+    -- (two players may have put each other right at the same moment: the host's word is the last)
+    if sK == "RFIX" and res == "OK|RFIX" and not MPZ.sCoopPeer then
+      local e = MPZ.SetSync.RideAt(tostring(a[2]))
+      local track = e and api.track.GetTrackHolder(e)
+      if track then HD.trackLater(track)() end
+    end
     return res
   end
 end
 -- Another game refused what this one said of the track of a ride, or has another one: it is told all of it, and changes what differs
 -- (trackmsg.lua, M.Fix). False: not possible, or five times in five minutes already
+HD.tRideMine, HD.tRideRef = {}, {}   -- ride -> how many changes this player made to its track; the same when one of another game was refused
+HD.rideId = function(sKey) local ok, k = pcall(function() local e = MPZ.SetSync.RideAt(tostring(sKey)) return e and MPZ.SetSync.RideKey(e) end) return ok and k or tostring(sKey) end   -- (two games may round its place differently)
 HD.tFixSent, HD.tFixed = {}, {}   -- (tFixSent: "player/ride" -> { bWait = not answered yet, the times })
-HD.fixOut = function(k, sKey) local t = HD.tFixSent[k .. "/" .. tostring(sKey)] return t and t.bWait and api.time.GetTotalTimeUnscaled() - t[#t] < 30 or false end
+HD.fixOut = function(k, sKey) local t = HD.tFixSent[k .. "/" .. HD.rideId(sKey)] return t and t.bWait and api.time.GetTotalTimeUnscaled() - t[#t] < 30 or false end
 HD.fixAnswered = function(k) for x, t in pairs(HD.tFixSent) do if x:match("^(%d+)/") == tostring(k) then t.bWait = false end end end
-HD.rideFix = function(k, sKey)
+HD.rideFix = function(k, sKey, bLater)   -- (bLater: that player went on building, nothing was tried)
   if MPZ.bNoRideFix or not MPZ.TrackMsg or not sKey or not MPZ.SetSync or not MPZ.SetSync.RideAt(sKey) then return false end
+  sKey = HD.rideId(sKey)
+  if bLater then local t = HD.tFixSent[k .. "/" .. sKey] if t then table.remove(t) t.bWait = false end end
   if HD.fixOut(k, sKey) then return true end   -- (the change was refused, and what the track looks like after it: one answer to both)
   local x, now, t = k .. "/" .. sKey, api.time.GetTotalTimeUnscaled(), { bWait = true }
   for _, v in ipairs(HD.tFixSent[x] or {}) do if now - v < 300 then t[#t + 1] = v end end
@@ -4543,6 +4593,9 @@ HD.rideFix = function(k, sKey)
 end
 H.RFIXTELL = function(a)
   if nFrom ~= 0 then return "REFUSED|RFIXTELL" end
+  if not MPZ.SetSync.RideAt(tostring(a[3])) then return "OK|RFIXTELL|gone" end
+  -- (what this player just built is told first: it would be in the whole track, then come once more)
+  for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end
   acquire() wait(idle)
   local ok, s = pcall(MPZ.TrackMsg.Whole, a[3])
   if not ok or not s then L("track not described: " .. tostring(s)) HD.uncovered("the track of a ride this game could not describe to the others") return "OK|RFIXTELL|no" end
@@ -4556,6 +4609,7 @@ HD.fixedAgain = function()
     for _ = 1, 30 do if api.task.YieldFrame() or bStop then return end end
     local n = 0
     while (MPZ.Coop.bBusy or api.undo.IsBusy() or HD.tUndoPrev.IsPreviewingChangeList()) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
+    if n >= 900 then return end   -- (a tool shows its next piece: it would be read with the track)
     for sKey in pairs(HD.tFixed) do
       local e = MPZ.SetSync.RideAt(sKey)
       local track = e and api.track.GetTrackHolder(e)
@@ -4835,7 +4889,10 @@ HD.atTools(function()
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
             -- (not CloseAttraction: the tool that has just placed a ride closes its station before the others have it)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "SET" and HD.tRideSet[a[3]] then uncovered("a setting of a ride the other game could not change: " .. s:sub(1, 80)) end
-            if a[2] == "RFIX" then HD.fixAnswered(k) end
+            if a[2] == "SEEN" then HD.tSeen[k] = tonumber(a[3]) end
+            if a[1] == "REFUSED" and a[2] == "MOVE" and not MPZ.sCoopPeer and tostring(a[3]):match("^%d+$") then HD.partsRefused(k, a[3]) end
+            if a[2] == "RFIX" and a[3] == "later" then if HD.rideFix(k, a[4], true) then a[3] = "the host's first" end end
+            if a[2] == "RFIX" and a[3] ~= "the host's first" then HD.fixAnswered(k) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TRAINS" or a[2] == "TRACK" or a[2] == "RIDE" or a[2] == "RIDEDEL" or a[2] == "RIDEMOVE" or a[2] == "GATE" or a[2] == "RIDECOL" or a[2] == "RPRINT" or a[2] == "RFIX") and a[3] ~= "the host's first"
               and not ((a[2] == "TRACK" or a[2] == "RPRINT") and HD.rideFix(k, a[4])) then uncovered("a ride the other game could not change: " .. s:sub(1, 80)) end
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end

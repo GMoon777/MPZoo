@@ -48,7 +48,7 @@ local function out(s, k)   -- numbers become names every game knows
   s = s:gsub("[\1\3](%d+)[\2\4]", function(i) return "<" .. UID[tonumber(i)] .. ">" end):gsub("PLACE\29(%d+)", function(i) return "PLACE\29<" .. UID[tonumber(i)] .. ">" end)
   OUT[#OUT + 1] = s .. "\31" .. k
 end
-MPZ.Coop = { H = H, tInject = {}, From = function() return FROM end, Own = { US = function() return US end, keys = function(k) KEYS = { k } end, hands = function() strokeEnd() end, undo = function() return UNDOOUT() end, pid = function(i) return "\1" .. i .. "\2" end, out = out } }
+MPZ.Coop = { H = H, tInject = {}, From = function() return FROM end, Own = { US = function() return US end, keys = function(k) KEYS = { k } end, clear = function(n, f) CLEAR = f end, hands = function() strokeEnd() end, undo = function() return UNDOOUT() end, pid = function(i) return "\1" .. i .. "\2" end, out = out } }
 MPZ.Mend = { Describe = function(id, bMove) local p = P[id] if not p or p.s == "shop" and not bMove then return nil, "no" end return (bMove and "MOVE\29\3" .. id .. "\4" or "PLACE\29" .. id .. "\29" .. p.s) .. "\29" .. txt(p), nil, { tSets = { { sKey = "colour" } } } end }
 -- this player
 function ACT(what, t, x, c, key)
@@ -68,13 +68,18 @@ function ACT(what, t, x, c, key)
 end
 local function step(w) if not engine(w) then return nil end return took(w) or {} end
 function UNDOOUT() local t = step("UNDO") if not t then return false end local x = US:Text(t) if x then OUT[#OUT + 1] = "UNDO|" .. x end return true end
+-- what was asked of the game comes to its turn
+local function turn(r)
+  FROM = 0 KEYS = {} local a = table.remove(MPZ.Coop.tInject, 1).s if BEFORE then BEFORE() end if LATE then MPZ.nTicks = MPZ.nTicks + 700 end local x = MPZ.Coop.H[a:match("^%u+")]({ a:match("^%u+"), a:match("|(.*)") }) assert(r.fnDone()) return x
+end
+function CLEARED() local f, r = CLEAR, PEND CLEAR, PEND = nil, nil if not f then return "" end f() return turn(r) end
 function PRESS(w)
   MPZ.nTicks = MPZ.nTicks + 1
   if not OLD then
     local r if w == "UNDO" then r = MPZ.OwnUndo.Ask() else r = MPZ.OwnUndo.Redo() end
     if r == "undo" then w = "UNDO"
     elseif r == nil then return "nothing"
-    elseif r ~= "game" then assert(not r.fnDone()) FROM = 0 KEYS = {} local a = table.remove(MPZ.Coop.tInject, 1).s if BEFORE then BEFORE() end if LATE then MPZ.nTicks = MPZ.nTicks + 700 end local x = MPZ.Coop.H[a:match("^%u+")]({ a:match("^%u+"), a:match("|(.*)") }) assert(r.fnDone()) return x end
+    elseif r ~= "game" then assert(not r.fnDone()) if CLEAR then PEND = r return "CLEAR" end return turn(r) end
   end
   local t = step(w) if not t then return "none" end
   local x = US:Text(t) if x then OUT[#OUT + 1] = "UNDO|" .. x end
@@ -121,9 +126,22 @@ class Net:
             k = [k for k, v in s.q.items() if v]
             if not k or r and r.random() < 0.4: return
             a = r.choice(k) if r else k[0]; s.g[a[1]].g.RECV(s.q[a].pop(0))
+    def push(s, i, w):
+        """a press; when the game waits for the others' answers (HD.clear), what was on its way arrives first"""
+        r = s.g[i].g.PRESS(w)
+        if r != 'CLEAR': return r
+        for a, b in [(i, j) for j in range(len(s.g)) if j != i] + [(j, i) for j in range(len(s.g)) if j != i]:
+            s.take()
+            for m in s.q.pop((a, b), []): s.g[b].g.RECV(m)
+        return s.g[i].g.CLEARED()
+    def take(s):
+        for i, x in enumerate(s.g):
+            for m in [m for m in x.g.TAKE().split('\0') if m]:
+                for j in range(len(s.g)):
+                    if j != i: s.q.setdefault((i, j), []).append(m)
     def act(s, i, what, t=None, x='0', c='red', key=None):
         k = s.g[i].g.ACT(what, t, x, c, key); s.flow(); return k
-    def press(s, i, w='UNDO', wait=20): s.g[i].L.execute('NOW = NOW + %s' % wait); r = s.g[i].g.PRESS(w); s.flow(); return r
+    def press(s, i, w='UNDO', wait=20): s.g[i].L.execute('NOW = NOW + %s' % wait); r = s.push(i, w); s.flow(); return r
     def same(s): return len({x.zoo() for x in s.g}) == 1
     def last(s, i): return s.g[i].L.eval('nNext')
     def of(s, i, j, n): return s.g[j].L.eval('ID["%s"]' % s.g[i].L.eval('UID[%d]' % n))
@@ -162,7 +180,7 @@ r = [f(x) for x in ('PARTS|MOVE\x1d\x0312\x04\x1d1\x1eMOVE\x1d13\x1d1', 'MOVE|14
 b = lambda n, t='': '\x1d'.join(['MOVE', '12'] + ['0'] * n + ([t] if t else [])); L.execute('HD.tPartMsg = { PARTS = true, MOVE = true, PLACE = true } ed = { TerrainActionType_None = 0 } ' + co[(i := co.index('HD.partsOnly = function')):i + co[i:].index('\nend') + 4]); f = L.eval('HD.partsOnly')
 r = [bool(f('PARTS|' + x, y)) for x in (b(10), b(10, 'T0G5'), b(12), b(12, 'T0'), b(10, 'T2')) for y in (False, True)]; check('un objet repeint se reprend a part (ses couleurs sont lues avant), un sol aplani non', r == [True, True, True, True, False, True, False, True, False, False], r)
 # many players at random, one message at a time: every game is the same after each action, and nobody ever loses what is not theirs without being told
-def run(seed, players, late, old=False, own=False):
+def run(seed, players, late, old=False, own=False, fast=0):
     r = random.Random(seed); n = Net(players, old); mine = {}; bad = []; nOwn = 0
     for step in range(120):
         i = r.randrange(players); G = n.g[i]; parts = [k for k in G.L.eval('P') if k != 0 and (not own or G.L.eval('UID[%d]' % k)[0] == 'abc'[i])]; x = r.random(); before = {l for l in n.g[i].g.ZOO(True).split('\n') if l}
@@ -171,13 +189,15 @@ def run(seed, players, late, old=False, own=False):
         elif x < 0.58: G.g.ACT('delete', G.ids(*r.sample(parts, min(len(parts), r.randint(1, 2)))))
         elif x < 0.62: own or G.g.ACT('terrain', None, str(step), '')
         else:
-            G.L.execute('NOW = NOW + 20 STEP0 = {} for i, st in ipairs(US.tSteps) do if i > #US.tSteps - 48 then for k in pairs(st.t) do STEP0[k] = true end end end'); w = 'UNDO' if x < 0.88 else 'REDO'; q = G.g.PRESS(w); nOwn += 'OWNUNDO' in q
+            G.L.execute('NOW = NOW + %d STEP0' % (2 if r.random() < fast else 20) + ' = {} for i, st in ipairs(US.tSteps) do if i > #US.tSteps - 48 then for k in pairs(st.t) do STEP0[k] = true end end end'); w = 'UNDO' if x < 0.88 else 'REDO'; q = n.push(i, w); nOwn += 'OWNUNDO' in q or 'OWNPAST' in q
             gone = G.L.eval('(function() local n = 0 local t = {} for _, st in ipairs(US.tSteps) do for k in pairs(st.t) do t[k] = true end end for k in pairs(STEP0) do if not t[k] and k:sub(1, #US.sMe + 1) ~= US.sMe .. ":" then n = n + 1 end end return n end)()')
-            if gone and not late: bad.append((seed, step, w, q, gone))
+            if gone and not late and not fast: bad.append((seed, step, w, q, gone))
         n.flow(r if late else None)
         if not late and not n.same(): bad.append((seed, step, 'differ', [g.zoo()[:120] for g in n.g])); break
     n.flow(); return bad, nOwn, n.same(), sum(g.L.eval('REFUSED or 0') for g in n.g), [l for g in n.g for l in g.L.eval('table.concat(LOG, "\\0")').split('\0') if 'rror' in l]
 R = [run(s, 2 + s % 2, False) for s in range(60)]; check('60 parties au hasard a deux ou trois : les zoos restent pareils, personne ne defait le travail d\'un autre', not [b for x in R for b in x[0]] and not [e for x in R for e in x[4]], ([b for x in R for b in x[0]][:2], [e for x in R for e in x[4]][:2])); print('   %d annulations faites a part' % sum(x[1] for x in R))
 A, B = [[run(1000 + s, 2, True, o, True) for s in range(200)] for o in (True, False)]; f = lambda R: (sum(x[2] for x in R), sum(x[3] for x in R))
 print('   avec du retard, zoos pareils sur 200 et annulations refusees : avant %s, maintenant %s' % (f(A), f(B))); check('... avec du retard : pas plus d\'ecarts qu\'avant, aucune erreur', f(B)[0] >= f(A)[0] - 6 and f(B)[1] <= f(A)[1] and not [e for x in B for e in x[4]], (f(A), f(B)))
+R = [run(2000 + s, 2 + s % 2, False, fast=0.6) for s in range(40)]; check('40 parties ou l\'on appuie encore apres l\'avertissement : les zoos restent pareils, aucun refus', not [b for x in R for b in x[0]] and not [e for x in R for e in x[4]] and sum(x[3] for x in R) == 0, ([b for x in R for b in x[0]][:2], sum(x[3] for x in R)))
+B = [run(3000 + s, 2, True, False, True, 0.6) for s in range(100)]; A = [run(3000 + s, 2, True, True, True, 0.6) for s in range(100)]; print('   ... avec du retard, sur 100 : avant %s, maintenant %s' % (f(A), f(B)))
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
