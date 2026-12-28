@@ -157,9 +157,15 @@ MPZ.Coop.H.DRIFT = function(a)
         if (M.tBad[k] == 2 or M.tBad[k] == 6) and MPZ.StaffSync and MPZ.StaffSync.Ask then L("the staff differs, the host's list is asked for") MPZ.StaffSync.Ask() end
         bList = M.tBad[k] < 10
       end
+      -- the parts: only those that differ are made, moved or taken away (mend.lua). The zoo is asked for only when that did not help
+      if k == "parts" and MPZ.Mend and not MPZ.bNoMend then
+        if M.tBad[k] % 3 == 2 then MPZ.Mend.Ask() end   -- (what was put off: below)
+        bList = M.tBad[k] < 9 and not MPZ.Mend.Failed()
+      end
       if M.tBad[k] >= 3 and not bList then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
-    else M.tBad[k] = 0 end
+    else M.tBad[k] = 0 if k == "parts" and MPZ.Mend then MPZ.Mend.Same() end end
   end
+  if MPZ.Mend and not MPZ.bNoMend then MPZ.Mend.Again() end
   if #tWhy > 0 then
     M.sLast = table.concat(tWhy, ", ")
     -- the animals of the exhibits alone (a birth, a death in the host's game): the host's zoo is asked for at most every ten

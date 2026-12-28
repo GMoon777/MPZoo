@@ -60,6 +60,46 @@ for x in ('SPEED|1|1', 'LOBBY|WAIT|done'): h.send(x)
 time.sleep(8)
 MODS = "tostring(MPZ.Twin ~= nil) .. tostring(MPZ.Exhibit ~= nil) .. tostring(MPZ.sCoopPeer) .. ' ' .. tostring(MPZ.bSession)"
 print('  ', val(1, MODS), val(1, 'MPZ.Link.State()'))
+if 'mend' in sys.argv:
+    # ---- parts that are not the same in the two zoos (what the host has: recorded by solo_test.py mend record)
+    import math
+    names, body, items = open(os.path.join(LOGS, 'solo_parts.txt'), encoding='utf8', newline='').read().split('\n'); NM = names.split(';'); items = {x.split('\x1d')[1]: x for x in items.split('\x1e')}
+    HOST = {x.split(',')[0]: [int(x.split(',')[1])] + [float(v) for v in x.split(',')[2:]] for x in body.split(';')}
+    def hsh(s):
+        v = 0
+        for c in s.encode(): v = (v * 31 + c) % 1000000007
+        return v
+    def cell(p): return '%d,%d' % (math.floor(p[1] / 64), math.floor(p[3] / 64))
+    def cells():
+        n = {}
+        for p in HOST.values(): c = cell(p); q = n.setdefault(c, [0, 0]); q[0] += 1; q[1] = (q[1] + hsh(NM[p[0] - 1]) + math.floor(p[1] + 0.5) * 7919 + math.floor(p[3] + 0.5) * 104729) % 1000000007
+        return {c: '%d,%d' % tuple(q) for c, q in n.items()}
+    key = [0]
+    def answer(q):
+        theirs = {','.join(x.split(',')[:2]): ','.join(x.split(',')[2:]) for x in q.split('|')[1].split(';') if x}; mine = cells(); diff = {c for c in set(mine) | set(theirs) if mine.get(c) != theirs.get(c)}
+        key[0] += 1; h.send('MENDL|%s|%s|%s\x1fabc:%d' % (';'.join(sorted(diff)), names, ';'.join('%s,%d,%.2f,%.2f,%.2f' % ((i,) + tuple(p)) for i, p in HOST.items() if cell(p) in diff), key[0])); return len(diff)
+    def parts(t): key[0] += 1; h.send('PARTS|%s\x1fabc:%d' % ('\x1e'.join(t), key[0]))
+    def inject(s): lua(1, "local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = %r } return 1" % s, 3); time.sleep(3)
+    h.send('IDS|LIST|%s|%s' % (names, body)); r = h.wait('IDS|MAP|', 20); check('les numeros des objets sont mis d\'accord', r is not None, r)
+    N = "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) then n = n + 1 end end return n end)()"
+    AT = "(function() for id, p in pairs(MPZ.tMendTest or {}) do end local W = api.world.GetWorldAPIs() for id = 1, 30000 do if W.placement:GetPartResourceName(id) == '%s' then local ok, p = pcall(function() return W.transform:CalculateWorldPosition(W.scenery_puppets:PlacementIDToEntityID(id)) end) if ok and p and math.abs(p:GetX() - %.2f) < 0.3 and math.abs(p:GetZ() - %.2f) < 0.3 and math.abs(p:GetY() - %.2f) < 1 then return id end end end return 0 end)()"
+    def at(i, dx=0): p = HOST[i]; return int(val(1, AT % (NM[p[0] - 1], p[1] + dx, p[3], p[2])))
+    k = len(h.got); h.send('MENDN|'); q = h.wait('MENDQ|', 20, k); n = answer(q) if q else None; time.sleep(3); check('l\'invite dit ce qu\'il a, rien a reparer', q is not None and not [x for x in h.got[k:] if x.startswith('MENDW')], [x[:200] for x in h.got[k:]]); print('   question de %d octets, %s cases a regarder' % (len(q or ''), n)); n0 = int(val(1, N)); time.sleep(6)
+    alone = [i for i in items if i in HOST and sum(1 for p in HOST.values() if p[0] == HOST[i][0] and abs(p[1] - HOST[i][1]) < 1 and abs(p[3] - HOST[i][3]) < 1) == 1]; X = alone[0]; Y = alone[1]; nm = NM[HOST[X][0] - 1]
+    # one lost: seen by the ordinary comparison
+    d0 = val(1, 'MPZ.Drift.Read()'); act = 1; inject('DELETE|%d~%s' % (at(X), nm)); check('un objet perdu chez l\'invite (%s)' % nm, at(X) == 0 and int(val(1, N)) < n0, (at(X), n0))
+    k = len(h.got); t = time.time(); q = None
+    while time.time() - t < 60 and not q: h.send('DRIFT|%s|%d' % (d0, act)); q = h.wait('MENDQ|', 6, k)
+    check('... la comparaison des zoos le voit et demande les objets, pas le zoo', q is not None and not [x for x in h.got[k:] if x.startswith('RESYNC')], [x[:100] for x in h.got[k:]]); print('   vu en %.0f s' % (time.time() - t))
+    if q:
+        c = answer(q); r = h.wait('MENDW|', 15, k); check('... il demande cet objet, lui seul', r is not None and r.split('|')[1] == X and r.split('|')[2].split('\x1f')[0] == '', r); print('   %d cases' % c); parts([items[X]]); time.sleep(4); check('... le voila', at(X) > 0 and int(val(1, N)) == n0, (at(X), val(1, N), n0))
+    # one too many
+    time.sleep(3); e = items[Y].split('\x1d'); e[1] = '960000'; e[4] = '%.4f' % (float(e[4]) + 60); e = [v for v in e if not (v.startswith('T') and 'G' in v)]; inject('PARTS|' + '\x1d'.join(e)); n1 = int(val(1, N)); k = len(h.got); h.send('MENDN|'); q = h.wait('MENDQ|', 20, k); q and answer(q); time.sleep(5); check('un objet de trop chez l\'invite : retire', n1 == n0 + 1 and int(val(1, N)) == n0, (n0, n1, val(1, N)))
+    # one moved at the host's
+    time.sleep(6); p = HOST[Y]; p[1] += 2; k = len(h.got); h.send('MENDN|'); q = h.wait('MENDQ|', 20, k); q and answer(q); r = h.wait('MENDW|', 10, k); e = items[Y].split('\x1d'); w = at(Y, -2); e = ['MOVE', str(w), '%.4f' % (float(e[3]) + 2)] + [v for v in e[4:] if not (v.startswith('T') and 'G' in v)]; ok = r is not None and r.split('|')[2].split('\x1f')[0] == Y
+    parts(['\x1d'.join(e)]); time.sleep(4); check('un objet deplace chez l\'hote : deplace, pas refait', ok and at(Y) == w and w > 0 and int(val(1, N)) == n0, (r, w, at(Y), val(1, N), n0))
+    print('  ', val(1, 'MPZ.Mend.State()')); check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith('RESYNC|ASK')]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
+    h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 W = "local W = api.world.GetWorldAPIs() local A, X = W.animals, W.exhibits "
 def fn(s): return "(function() %s %s end)()" % (W, s)
 LIST = fn("local r = {} for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if A:IsAlive(e) then r[#r + 1] = MPZ.GuidOf(e) end end table.sort(r) return table.concat(r, ',')")

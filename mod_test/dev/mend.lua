@@ -1,0 +1,307 @@
+-- The placed parts, kept the same without a load. When driftsync.lua saw twice that a guest's zoo does not hold the host's parts, the whole zoo
+-- was sent again, for one bench. Here the guest says what stands in each square of its zoo, the host tells what stands in those that differ, and
+-- only the parts that differ are taken away, moved or made. The zoo is asked for, as before, when that did not help.
+--   MENDQ|x,z,count,sum;...              guest -> host: the squares (64 m) of its zoo
+--   MENDL|squares|names|id,n,x,y,z;...   host -> guest: the parts of the squares that differ (the lists as in IDS|LIST)
+--   MENDW|id,...|id,...                  guest -> host: made here, please | moved, please. The host answers with ordinary PARTS messages
+--   MENDX|reason                         host -> guest: this cannot be done part by part
+--   MENDN                                host -> guest: something was changed that this guest may not have, look now
+-- What was built here and is not told or not answered yet is never taken away. Tested without the game: mend_test.py
+if MPZ.Mend and MPZ.Mend.Uninstall then pcall(MPZ.Mend.Uninstall) end
+local W = api.world.GetWorldAPIs()
+local PL, PU, TRF = W.placement, W.scenery_puppets, W.transform
+local M = { nCell = 64, nMost = 300, nRuns = 0, nMade = 0, nGone = 0, nMoved = 0, tRuns = {}, tWant = {}, tWantGone = {} }
+MPZ.Mend = M
+MPZ.nMendGen = (MPZ.nMendGen or 0) + 1
+local nGen = MPZ.nMendGen
+local function L(s) MPZ.log("MEND " .. tostring(s)) end
+local function now() return api.time.GetTotalTimeUnscaled() end
+local function C() return MPZ.Coop and MPZ.Coop.Mend end
+local function hash(s) local h = 0 for i = 1, #s do h = (h * 31 + s:byte(i)) % 1000000007 end return h end
+local function int(x) return math.floor(x + 0.5) end
+
+-- the parts that stand in this zoo, with their places: not what a tool only shows. Spread over frames. nil: the session ended meanwhile
+M.List = function()
+  local r, last, id = {}, 0, 1
+  while id <= 30000 and id <= last + 8000 do
+    for _ = 1, 1500 do
+      local s = PL:GetPartResourceName(id)
+      if s then
+        last = id
+        local ok, p = pcall(function()
+          if PL.HasCommittedData and not PL:HasCommittedData(id) then return nil end
+          local e = PU:PlacementIDToEntityID(id)
+          return e and TRF:CalculateWorldPosition(e)
+        end)
+        if ok and p then r[id] = { id = id, s = s, x = p:GetX(), y = p:GetY(), z = p:GetZ() } end
+      end
+      id = id + 1
+    end
+    coroutine.yield()
+    if MPZ.nMendGen ~= nGen then return nil end
+  end
+  return r
+end
+local function cellOf(p) return math.floor(p.x / M.nCell) .. "," .. math.floor(p.z / M.nCell) end
+-- { ["x,z"] = "count,sum" }. The places are rounded to the metre: one on the edge of a metre makes its square looked at for nothing, no more
+M.Cells = function(t)
+  local n, h, r = {}, {}, {}
+  for _, p in pairs(t) do
+    local c = cellOf(p)
+    n[c] = (n[c] or 0) + 1
+    h[c] = ((h[c] or 0) + hash(p.s) + int(p.x) * 7919 + int(p.z) * 104729) % 1000000007
+  end
+  for c, x in pairs(n) do r[c] = x .. "," .. h[c] end
+  return r
+end
+local function cellsText(t) local r = {} for c, s in pairs(t) do r[#r + 1] = c .. "," .. s end table.sort(r) return table.concat(r, ";") end
+local function cellsRead(s)
+  local r = {}
+  for x, z, n, h in tostring(s or ""):gmatch("(%-?%d+),(%-?%d+),(%d+),(%d+)") do r[x .. "," .. z] = n .. "," .. h end
+  return r
+end
+local function listText(t)
+  local tNo, tNames, r = {}, {}, {}
+  for _, p in ipairs(t) do
+    if not tNo[p.s] then tNames[#tNames + 1] = p.s tNo[p.s] = #tNames end
+    r[#r + 1] = string.format("%d,%d,%.2f,%.2f,%.2f", p.id, tNo[p.s], p.x, p.y, p.z)
+  end
+  return table.concat(tNames, ";") .. "|" .. table.concat(r, ";")
+end
+local function listRead(sNames, sList)
+  local tNames, r = {}, {}
+  for x in tostring(sNames or ""):gmatch("[^;]+") do tNames[#tNames + 1] = x end
+  for sId, n, x, y, z in tostring(sList or ""):gmatch("(%d+),(%d+),(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)") do
+    local s, id = tNames[tonumber(n)], math.tointeger(tonumber(sId))
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if s and id and x and y and z then r[#r + 1] = { id = id, s = s, x = x, y = y, z = z } end
+  end
+  return r
+end
+-- Pairs the parts of the two lists: the nearest of a kind first, no further than bNear allows (the ground can put a part a little higher or
+-- lower in another game). Returns pairs { mine, theirs }, mine left over, theirs left over
+M.Pair = function(mine, theirs)
+  local g, r, lM, lT = {}, {}, {}, {}
+  for _, p in ipairs(mine) do g[p.s] = g[p.s] or { {}, {} } g[p.s][1][#g[p.s][1] + 1] = p end
+  for _, p in ipairs(theirs) do g[p.s] = g[p.s] or { {}, {} } g[p.s][2][#g[p.s][2] + 1] = p end
+  for _, x in pairs(g) do
+    local d, tAt = {}, {}
+    for j, b in ipairs(x[2]) do local c = int(b.x) .. "," .. int(b.z) tAt[c] = tAt[c] or {} table.insert(tAt[c], j) end
+    for i, a in ipairs(x[1]) do
+      for dx = -1, 1 do for dz = -1, 1 do
+        for _, j in ipairs(tAt[(int(a.x) + dx) .. "," .. (int(a.z) + dz)] or {}) do
+          local b = x[2][j]
+          local n = math.max(math.abs(a.x - b.x), math.abs(a.z - b.z))
+          if n < 0.3 and math.abs(a.y - b.y) < 1.5 then d[#d + 1] = { n = int((n + math.abs(a.y - b.y)) * 100), i = i, j = j } end
+        end
+      end end
+    end
+    table.sort(d, function(p, q) if p.n ~= q.n then return p.n < q.n end if p.i ~= q.i then return p.i < q.i end return p.j < q.j end)
+    local uM, uT = {}, {}
+    for _, c in ipairs(d) do if not uM[c.i] and not uT[c.j] then uM[c.i], uT[c.j] = true, true r[#r + 1] = { x[1][c.i], x[2][c.j] } end end
+    for i, a in ipairs(x[1]) do if not uM[i] then lM[#lM + 1] = a end end
+    for j, b in ipairs(x[2]) do if not uT[j] then lT[#lT + 1] = b end end
+  end
+  table.sort(lM, function(a, b) return a.id < b.id end) table.sort(lT, function(a, b) return a.id < b.id end)
+  return r, lM, lT
+end
+
+---------------------------------------------------------------- the guest
+M.Mine = function(ids, n) for id, x in pairs(ids) do if x == n and PL:GetPartResourceName(id) then return id end end return nil end
+-- asks, unless something is still on its way. true: asked, or about to be
+M.Ask = function()
+  local c = C()
+  if not c or not (MPZ.Link and MPZ.Link.sRole == "guest") then return false end
+  if M.nAsked and now() - M.nAsked < 20 then return true end
+  M.nAsked = now()
+  -- (as a message of this game to itself: done between two actions of the others, with nothing held in a tool's preview)
+  local q = MPZ.Coop.tInject
+  q[#q + 1] = { k = 0, s = "MEND|" }
+  return true
+end
+-- ... without waiting for a difference in the count. Too soon after the last time: at the next comparison (driftsync.lua)
+M.Now = function()
+  if M.nAsked and now() - M.nAsked < 5 then M.bAgain = true return end
+  M.nAsked, M.bAgain = nil, false
+  M.Ask()
+end
+M.Again = function() if M.bAgain then M.Now() end end
+-- This player moved a part, or took one away (tPlace: where it stood), that has no number at the host's: said once the lists are compared
+M.Want = function(id, sName, tPlace)
+  if tPlace == nil then M.tWant[id] = sName elseif #M.tWantGone < 300 then M.tWantGone[#M.tWantGone + 1] = tPlace end
+  M.Now()
+end
+-- whether it did not help: said so by the host, or three times in five minutes and the zoos still differ
+M.Failed = function()
+  local n = 0
+  for _, t in ipairs(M.tRuns) do if now() - t < 300 then n = n + 1 end end
+  return M.sFail ~= nil or n >= 3
+end
+M.Same = function() if #M.tRuns > 0 or M.sFail then M.tRuns, M.sFail = {}, nil end end
+MPZ.Coop.H.MEND = function()
+  if MPZ.Coop.From() ~= 0 or not (MPZ.Link and MPZ.Link.sRole == "guest") then return "REFUSED|MEND" end
+  local c = C()
+  local function later() M.bAgain = true return "OK|MEND|later" end
+  if c.busy(1) then return later() end   -- (what was built here is not told or not answered yet)
+  c.hands()
+  local t = M.List()
+  if not t then return "REFUSED|MEND|stopped" end
+  if c.busy(1) then return later() end
+  M.tSnap = t
+  M.tRuns[#M.tRuns + 1] = now()
+  if #M.tRuns > 10 then table.remove(M.tRuns, 1) end
+  M.nRuns = M.nRuns + 1
+  L("the parts differ: the host is asked for those of the squares that do")
+  MPZ.Coop.N.send("MENDQ|" .. cellsText(M.Cells(t)))
+  return "OK|MEND"
+end
+-- the host changed parts it has no number for in this game: looked at now, even if the count is the same
+MPZ.Coop.H.MENDN = function(a)
+  if not (MPZ.Link and MPZ.Link.sRole == "guest") then return "REFUSED|MENDN|only the host" end
+  M.Now()
+  return "OK|MENDN"
+end
+MPZ.Coop.H.MENDL = function(a)
+  if not (MPZ.Link and MPZ.Link.sRole == "guest") then return "REFUSED|MENDL|only the host" end
+  local c, tSnap = C(), M.tSnap
+  M.tSnap = nil
+  if not tSnap then return "REFUSED|MENDL|not asked" end
+  local tIn, theirs, mine = {}, listRead(a[3], a[4]), {}
+  for s in tostring(a[2]):gmatch("%-?%d+,%-?%d+") do tIn[s] = true end
+  for id, p in pairs(tSnap) do if tIn[cellOf(p)] then mine[#mine + 1] = p end end
+  local r, lM, lT = M.Pair(mine, theirs)
+  local ids, tMine, tMap = MPZ.Coop.IdsOf(1), {}, {}
+  for _, x in ipairs(r) do
+    -- (a wrong or missing number for a part both have: what named it was refused)
+    if ids[x[1].id] ~= x[2].id then ids[x[1].id] = x[2].id tMap[#tMap + 1] = x[2].id .. ":" .. x[1].id end
+  end
+  if #tMap > 0 then MPZ.Coop.N.send("IDMAP|" .. table.concat(tMap, ",")) L("numbers put right: " .. #tMap) end
+  -- what this player changed and the host could not be told: it is now, with the host's number
+  local tSay, tMemo, nSaid = {}, { tMemo = {} }, 0
+  for i = #lM, 1, -1 do
+    local p = lM[i]
+    if M.tWant[p.id] == p.s and not ids[p.id] then
+      local nBest, dBest
+      for j, q in ipairs(lT) do
+        local d = (q.x - p.x) ^ 2 + (q.z - p.z) ^ 2
+        if q.s == p.s and not M.Mine(ids, q.id) and (not dBest or d < dBest) then nBest, dBest = j, d end
+      end
+      if nBest then ids[p.id] = lT[nBest].id MPZ.Coop.N.send("IDMAP|" .. lT[nBest].id .. ":" .. p.id) table.remove(lT, nBest) else tMemo[p.id] = true end
+      local ok, s, sWhy = pcall(M.Describe, p.id, nBest ~= nil, tMemo)
+      if ok and s then tSay[#tSay + 1] = s nSaid = nSaid + 1 table.remove(lM, i) else L("not told: " .. tostring(ok and sWhy or s)) end
+    end
+  end
+  local tGone = {}
+  for _, w in ipairs(M.tWantGone) do
+    for j, q in ipairs(lT) do
+      if q.s == w.s and math.abs(q.x - w.x) < 0.3 and math.abs(q.z - w.z) < 0.3 and math.abs(q.y - w.y) < 1.5 then tGone[#tGone + 1] = q.id .. "~" .. q.s nSaid = nSaid + 1 table.remove(lT, j) break end
+    end
+  end
+  M.tWant, M.tWantGone = {}, {}
+  if #tSay > 0 then c.tell(1, "PARTS|" .. table.concat(tSay, "\30"), true) end
+  if #tGone > 0 then c.tell(1, "DELETE|" .. table.concat(tGone, ","), true) end
+  if nSaid > 0 then L("told to the host, now that it has a number for it: " .. #tSay .. " moved, " .. #tGone .. " taken away") end
+  -- a part this game knows by the host's number, that stands elsewhere: moved
+  local tLeft, tMove, tMake, tDel = {}, {}, {}, {}
+  for _, p in ipairs(lM) do local n = ids[p.id] if n then tLeft[n] = p end tMine[p.id] = p end
+  for _, q in ipairs(lT) do
+    local p = tLeft[q.id]
+    if p and p.s == q.s then tMove[#tMove + 1] = q.id tMine[p.id] = nil else tMake[#tMake + 1] = q.id end
+  end
+  for id, p in pairs(tMine) do
+    -- only what stood here when the host was asked, still stands there, and was told to the host
+    local ok, bSame = pcall(function()
+      if PL:GetPartResourceName(id) ~= p.s or c.sent(id) then return false end
+      local v = TRF:CalculateWorldPosition(PU:PlacementIDToEntityID(id))
+      return math.abs(v:GetX() - p.x) + math.abs(v:GetZ() - p.z) < 0.1
+    end)
+    if ok and bSame then tDel[#tDel + 1] = id .. "~" .. p.s end
+  end
+  table.sort(tDel)
+  L(#mine .. " parts here, " .. #theirs .. " at the host's: " .. #tDel .. " to take away, " .. #tMove .. " moved, " .. #tMake .. " to make")
+  if #tDel + #tMove + #tMake > M.nMost then M.sFail = "too many" return "OK|MENDL|too many" end
+  if #tMove + #tMake > 0 then MPZ.Coop.N.send("MENDW|" .. table.concat(tMake, ",") .. "|" .. table.concat(tMove, ",")) end
+  if #tDel > 0 then
+    local res = c.delete({ "DELETE", table.concat(tDel, ","), sKey = a.sKey })
+    L("taken away: " .. tostring(res):sub(1, 120))
+    if tostring(res):sub(1, 2) == "OK" then M.nGone = M.nGone + #tDel else M.sFail = "could not take away" end
+  end
+  M.nMade, M.nMoved = M.nMade + #tMake, M.nMoved + #tMove
+  if MPZ.Drift then MPZ.Drift.tMine = nil end   -- (worked out again before the next comparison)
+  return "OK|MENDL"
+end
+MPZ.Coop.H.MENDX = function(a)
+  if not (MPZ.Link and MPZ.Link.sRole == "guest") then return "REFUSED|MENDX|only the host" end
+  M.sFail = tostring(a[2]):sub(1, 80)
+  L("the host cannot put it right part by part: " .. M.sFail)
+  return "OK|MENDX"
+end
+
+---------------------------------------------------------------- the host
+MPZ.Coop.H.MENDQ = function(a)
+  if not (MPZ.Link and MPZ.Link.sRole == "host") then return "REFUSED|MENDQ|only a guest asks" end
+  local k = MPZ.Coop.From()
+  C().hands()
+  local t = M.List()
+  if not t then return "REFUSED|MENDQ|stopped" end
+  local mine, theirs, tIn, tCells, r = M.Cells(t), cellsRead(a[2]), {}, {}, {}
+  for c, s in pairs(mine) do if theirs[c] ~= s then tIn[c] = true end end
+  for c in pairs(theirs) do if mine[c] == nil then tIn[c] = true end end
+  for c in pairs(tIn) do tCells[#tCells + 1] = c end
+  table.sort(tCells)
+  for _, p in pairs(t) do if tIn[cellOf(p)] then r[#r + 1] = p end end
+  table.sort(r, function(x, y) return x.id < y.id end)
+  L("guest " .. k .. " asks: " .. #tCells .. " squares differ, " .. #r .. " parts in them")
+  C().tell(k, "MENDL|" .. table.concat(tCells, ";") .. "|" .. listText(r), true)
+  return "OK|MENDQ"
+end
+-- what a standing part looks like, as the message of a player who places it (or moves it) says it. nil and why when that would not be all of it
+M.Describe = function(id, bMove, tMemo)
+  local s = PL:GetPartPresentedResourceName(id) or PL:GetPartResourceName(id)
+  local e = PU:PlacementIDToEntityID(id)
+  if type(s) ~= "string" or not e then return nil, "gone" end
+  if not C().name(s) then return nil, "not a part a player places (" .. s .. ")" end
+  if not bMove and W.facilities:IsFacility(e) then return nil, "a facility (" .. s .. ")" end   -- (its shop, its animals, its pipes)
+  local t = TRF:CalculateWorldTransform(e)
+  local v, q = t:GetPos(), t:GetOr()
+  local f, u = q:GetF(), q:GetU()
+  local okS, d = pcall(W.scenery.GetPartScaleData, W.scenery, id)
+  local r = { v:GetX(), v:GetY(), v:GetZ(), f:GetX(), f:GetY(), f:GetZ(), u:GetX(), u:GetY(), u:GetZ(), okS and type(d) == "table" and tonumber(d.nScale) or 1 }
+  for i = 1, 10 do if r[i] ~= r[i] or math.abs(r[i]) > 1e6 then return nil, "no place" end r[i] = string.format("%.9g", r[i]) end
+  local p = { obj = { GetPlacementPartID = function() return id end } }
+  if MPZ.PartSet then MPZ.PartSet.FromCopy(p, id) end
+  local sHead = bMove and "MOVE|\3" .. id .. "\4" or "PLACE|" .. id .. "|" .. s
+  return ((sHead .. "|" .. table.concat(r, "|") .. C().text(p) .. C().group(nil, id, tMemo)):gsub("|", "\29"))
+end
+MPZ.Coop.H.MENDW = function(a)
+  if not (MPZ.Link and MPZ.Link.sRole == "host") then return "REFUSED|MENDW|only a guest asks" end
+  local k, t, n, sNo = MPZ.Coop.From(), {}, 0, nil
+  local tMemo = { tMemo = {} }
+  for i = 2, 3 do
+    for sId in tostring(a[i] or ""):gmatch("%d+") do
+      local id = math.tointeger(tonumber(sId))
+      n = n + 1
+      if n > M.nMost then break end
+      if id and MPZ.Coop.Exists(id) and (not PL.HasCommittedData or PL:HasCommittedData(id)) then
+        if i == 2 then tMemo[id] = true elseif MPZ.Coop.TheirId(k, id) == nil then goto next end
+        local ok, s, sWhy = pcall(M.Describe, id, i == 3, tMemo)
+        if ok and s then t[#t + 1] = s else sNo = sNo or tostring(ok and sWhy or s) end
+      end
+      ::next::
+      if n % 40 == 0 then coroutine.yield() if MPZ.nMendGen ~= nGen then return "REFUSED|MENDW|stopped" end end
+    end
+  end
+  for i = 1, #t, 40 do C().tell(k, "PARTS|" .. table.concat(t, "\30", i, math.min(#t, i + 39)), true) end
+  M.nMade = M.nMade + #t
+  L("guest " .. k .. " lacks " .. n .. " parts: " .. #t .. " described" .. (sNo and ", not all: " .. sNo or ""))
+  if sNo then MPZ.Coop.N.send_to(k, "MENDX|" .. (sNo:gsub("[|%c]", " "):sub(1, 80))) end
+  return "OK|MENDW"
+end
+
+M.State = function() return string.format("mend runs=%d made=%d gone=%d moved=%d fail=%s", M.nRuns, M.nMade, M.nGone, M.nMoved, tostring(M.sFail)) end
+M.Uninstall = function()
+  MPZ.nMendGen = MPZ.nMendGen + 1
+  if MPZ.Coop and MPZ.Coop.H then for _, s in ipairs({ "MEND", "MENDN", "MENDQ", "MENDL", "MENDW", "MENDX" }) do MPZ.Coop.H[s] = nil end end
+  if MPZ.Mend == M then MPZ.Mend = nil end
+end
+return "mend ready"

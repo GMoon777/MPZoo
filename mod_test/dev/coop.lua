@@ -1309,6 +1309,7 @@ end
 local tPend = {}
 HD.sentNow = function(id) for _, tP in pairs(tPend) do if tP[id] then return true end end return false end   -- (told, not answered yet)
 local uncovered
+HD.tPartMsg = { PLACE = true, PARTS = true, MOVE = true, DELETE = true }
 local function trySend(k, s)   -- true: gone (or lost for good), false: it has to wait
   if not tMapped[k] then return false end
   local bMissing, bWait = false, false
@@ -1321,7 +1322,9 @@ local function trySend(k, s)   -- true: gone (or lost for good), false: it has t
   if bWait then return false end
   if bMissing or bList and nNone > 0 then
     tStats.nLost = (tStats.nLost or 0) + 1
-    if uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have") end   -- (in a commit, it is counted there)
+    -- (told by the host: that guest looks at what it has, and is given what it lacks: mend.lua)
+    if HD.tPartMsg[s:match("^%u+")] and MPZ.Mend and not MPZ.bNoMend and not MPZ.sCoopPeer then HD.nMendable = (HD.nMendable or 0) + 1 N.send_to(k, "MENDN|")
+    elseif uncovered and not MPZ.bInCommit then uncovered("a part peer " .. k .. " does not have") end   -- (in a commit, it is counted there)
   end
   if bMissing then L("NOT SENT to peer " .. k .. " (it does not know a part of it): " .. sK:sub(1, 80)) return true end
   local n = s:match("^PLACE|(%d+)|")
@@ -1360,6 +1363,12 @@ local function out(s, nExcept)
   end
 end
 HD.send = out
+-- to one peer only, in its turn. bKey: a change with a name of its own (undosync.lua)
+HD.tell = function(k, s, bKey)
+  if bKey then s = s .. "\31" .. HD.US:Key() end
+  local q = tQueue[k]
+  if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
+end
 -- the answer to a PLACE or PARTS came: the numbers it brought may free what waits
 local function answered(k, ids) local tP = tPend[k] if tP then for _, id in ipairs(ids) do tP[id] = nil end end flush(k) end
 local function lateFlush()   -- an answer that never came: no reason to keep the rest back
@@ -1790,6 +1799,23 @@ local function release()
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 HD.uncovered = function(sWhy) return uncovered(sWhy) end
+-- the host changed a part no guest has a number for: they look at what they have (once the change is made: their question waits its turn)
+-- A guest did: its own comparison tells the host what it changed. bGone: taken away
+HD.mendAll = function(id, sName, bGone)
+  if not MPZ.Mend or MPZ.bNoMend then return end
+  if not MPZ.sCoopPeer then
+    HD.nMendable = (HD.nMendable or 0) + 1
+    for _, k in ipairs(peers()) do N.send_to(k, "MENDN|") end
+    return
+  end
+  local tAt
+  if bGone then
+    for _, p in ipairs(tStartParts or {}) do if p.id == id and p.s == sName then tAt = p break end end
+    if not tAt then return end
+  end
+  HD.nMendable = (HD.nMendable or 0) + 1
+  MPZ.Mend.Want(id, sName, tAt)
+end
 -- The roofs of the habitats: the change list does not say what is asked for which habitat, so what the tool asks it is noted. Not one
 -- message told of a roof before (25/12/2026): it was in one game only. Noted for the last few change lists only, forgotten once told
 -- and with the zoo: a change list of a zoo that is gone must not be kept (link.lua, DropWorld).
@@ -1948,7 +1974,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
   local sName
   if not bRemote then
     if HD.tHeld then HD.held() end   -- (another change comes: the step marked after it is not the one of the gate)
-    local nSent0, nLost0 = tStats.nSent, tStats.nLost or 0
+    local nSent0, nLost0, nMend0 = tStats.nSent, tStats.nLost or 0, HD.nMendable or 0
     MPZ.bInCommit = true
     HD.sKey = HD.US:Key()
     sName = HD.sKey
@@ -2232,7 +2258,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local sT = HD.lastField(nT1, id, HD.newIds(rec))
         if p.sKind == "PLACE" then out("PLACE|" .. tostring(id) .. "|" .. tostring(p.sName) .. "|" .. xform(p.obj) .. partText(p) .. sT)
         elseif known(id) then out("MOVE|" .. pid(id) .. "|" .. xform(p.obj) .. partText(p) .. sT)
-        else tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
+        else tStats.nLost = (tStats.nLost or 0) + 1 HD.mendAll(id, PL:GetPartResourceName(id)) L("NOT SENT: move of part " .. tostring(id) .. ", the peer's id for it is unknown") end
       end end
       if #rec.tChunks > 0 then
         local t, nMoved = {}, 0
@@ -2281,9 +2307,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local t, nLost = {}, 0
         for _, id in ipairs(rec.tDel) do
           if tonumber(id) and sName then HD.tGoneBy[id] = sName end
-          if known(id) then t[#t + 1] = pid(id) .. "~" .. tostring(rec.tDelName[id] or "") else nLost = nLost + 1 end
+          if known(id) then t[#t + 1] = pid(id) .. "~" .. tostring(rec.tDelName[id] or "") else nLost = nLost + 1 tStats.nLost = (tStats.nLost or 0) + 1 HD.mendAll(tonumber(id), rec.tDelName[id], true) end
         end
-        if nLost > 0 then tStats.nLost = (tStats.nLost or 0) + 1 L("NOT SENT: delete of " .. nLost .. " part(s), the peer's ids for them are unknown") end
+        if nLost > 0 then L("NOT SENT: delete of " .. nLost .. " part(s), the peer's ids for them are unknown") end
         if #t > 0 then out("DELETE|" .. table.concat(t, ",")) end
       end
     end)
@@ -2293,8 +2319,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
     local rec = tOwner[pt]
     local sWhy = sUncovered or sUncoveredLake
     sUncovered, sUncoveredLake = nil, nil
-    if not sWhy and (tStats.nLost or 0) > nLost0 then sWhy = "a part of it could not be sent" end
-    if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
+    -- (what the host could not tell because no number is known for it: each guest looks at the parts it has, mend.lua)
+    if not sWhy and (tStats.nLost or 0) > nLost0 + (HD.nMendable or 0) - nMend0 then sWhy = "a part of it could not be sent" end
+    if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and (HD.nMendable or 0) == nMend0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
     if sWhy then uncovered(sWhy)
@@ -2489,6 +2516,9 @@ local NP = setmetatable({ send = function(s)
   return N.send(s)
 end }, { __index = N })
 MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, NextName = HD.nextName, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
+MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, hands = acquire,
+  -- something built here is not told, or not answered, yet
+  busy = function(k) return tQueue[k] ~= nil or HD.nLater > 0 or not tMapped[k] or next(tPend[k] or {}) ~= nil or #bpq(tBpMineOf, k) > 0 end }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -2644,6 +2674,7 @@ end
 local placementAPI = api.world.GetWorldAPIs().placement
 local function exists(id) return id ~= nil and placementAPI:GetPartResourceName(id) ~= nil end
 MPZ.Coop.Exists = exists
+MPZ.Coop.Mend.name = partName
 H.MOVE = function(a)
   if not exists(tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
   local clh, tok = newHier(), api.entity.CreateRequestCompletionToken()
@@ -2718,6 +2749,7 @@ HD.bpMove = function(s)   -- a movement read from a message
   return { R = { { S[1], U[1], F[1] }, { S[2], U[2], F[2] }, { S[3], U[3], F[3] } }, t = { n[1], n[2], n[3] } }
 end
 -- BLUEPRINT|file|px|...|scale|with the ground or not|how it was moved from where the file has it  (game-provided blueprint files only)
+MPZ.Coop.Mend.delete = H.DELETE
 H.BLUEPRINT = function(a)
   if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
   local xG, zG = tonumber(a[3]) or 0, tonumber(a[5]) or 0   -- (where the other game looks at the ground)

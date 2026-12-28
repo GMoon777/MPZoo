@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -180,6 +180,39 @@ if 'give' in DO:
         k = give(4, 'left'); b = g.wait('NEWB|4', 20, k); g.send('NEWX|4'); r = g.wait('NEW', 15, len(g.got) - 1); settle(4); n = len(val(1, LIVE).split(',')); end = [x for x in g.got[k:] if x.startswith(('NEWX|4', 'NEWC|4'))]
         check('... l\'invite renonce en route : tout est repris, ou tout est fait', len(end) >= 1 and n == (len(l) if end[0].startswith('NEWX') else len(l) + len(DS)), (end, n, len(l)))
     g.send('HANDOFF|PLACED')
+if 'mend' in DO:
+    # the parts told one by one: what a guest that lacks them would get, built here a second time higher up, must look like the original
+    f0 = fps(); k = len(g.got); t = time.time(); g.send('MENDQ|'); r = g.wait('MENDL|', 20, k); dt = time.time() - t; b = told(r or '|||').split('|'); names = b[2].split(';'); LIST = [x.split(',') for x in b[3].split(';') if x]
+    n = int(val(1, "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) then n = n + 1 end end return n end)()"))
+    check('l\'hote dit tous ses objets', len(LIST) > 1000 and len(LIST) <= n, (len(LIST), n)); print('   %d objets sur %d, %d Ko, en %.1f s ; images/s avant %.0f' % (len(LIST), n, len(r or '') // 1024, dt, f0))
+    seen = {}
+    for x in LIST: seen.setdefault(names[int(x[1]) - 1], x)
+    pick = [x for s, x in seen.items() if not s.startswith('FAC')][:60]; k = len(g.got); g.send('MENDW|%s|' % ','.join(x[0] for x in pick)); g.pump(6)
+    items = [i for m in g.got[k:] if m.startswith('PARTS|') for i in told(m)[6:].split('\x1e')]; no = [m for m in g.got[k:] if m.startswith('MENDX')]
+    check('... et decrit ceux qu\'on lui demande, un de chaque sorte', len(items) >= len(pick) * 0.7 and len(items) > 5, (len(items), len(pick), no)); print('   %d sortes, %d decrites' % (len(pick), len(items)), no[:1])
+    if g.keep: open(os.path.join(HERE, 'logs', 'solo_parts.txt'), 'w', encoding='utf8', newline='\n').write(b[2] + '\n' + b[3] + '\n' + '\x1e'.join(items))
+    DESC = "(function() local ok, s, w = pcall(MPZ.Mend.Describe, %s, false, { tMemo = {}, [%s] = true }) return tostring(ok and s or w or s) end)()"
+    same = made = 0; odd = []
+    for i in range(0, len(items), 10):
+        sent = []
+        for j, it in enumerate(items[i:i + 10]):
+            q = it.split('\x1d'); q[1] = str(950000 + i + j); q[4] = '%.6f' % (float(q[4]) + 60)
+            if q[-1].startswith('T') and 'G' in q[-1]: q = q[:-1]
+            sent.append((it, q))
+        for part in ([sent] if len(sent) > 1 else []) + [[x] for x in sent]:
+            k, _ = tell('PARTS|' + '\x1e'.join('\x1d'.join(q) for _, q in part)); a = g.wait('OK|PARTS', 15, k) or g.wait('REFUSED|PARTS', 0.5, k) or g.wait('ERROR|PARTS', 0.5, k)
+            if a and told(a).startswith('OK|PARTS|'):
+                ids = dict(x.split(':') for x in told(a).split('|')[2].split(','))
+                for it, q in part:
+                    made += 1; d = val(1, DESC % ((ids[q[1]],) * 2)).split('\x1d'); w = it.split('\x1d')
+                    near = lambda u, v: abs(float(u) - float(v)) < 0.002
+                    ok = len(d) > 12 and d[2] == w[2] and near(d[3], w[3]) and near(d[5], w[5]) and all(near(d[n], w[n]) for n in range(6, 13)) and (d[14] if len(d) > 14 else '') == (w[14] if len(w) > 14 else '')
+                    same += ok
+                    if not ok: odd.append((w[2:15], d[2:15]))
+                if len(part) > 1: break
+            elif len(part) == 1: odd.append((part[0][0].split('\x1d')[2], a))
+    check('... refaits ici d\'apres ces mots : meme objet, meme sens, meme taille, memes couleurs', made > 5 and same >= made * 0.95, odd[:3]); print('   %d refaits, %d pareils' % (made, same), [str(x)[:200] for x in odd[:4]])
+    print('  ', val(1, 'MPZ.Mend.State()'))
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
