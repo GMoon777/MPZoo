@@ -1,6 +1,6 @@
 """One PC only, the other way round: this script is the host, the game of this PC is its guest. It loads the zoo a real host sent (kept by
 solo_test.py record), then the host's animals are born, die and are bought without a load. For what needs a real game but not two.
-  python guest_test.py [mend | soak]   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
+  python guest_test.py [mend | soak | relay]   (the game of this PC on its main menu; logs/solo_zoo.bin and logs/solo_start.txt there)"""
 import re, sys, time, os, struct, socket, threading
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
@@ -68,7 +68,7 @@ for x in ('SPEED|1|1', 'LOBBY|WAIT|done'): h.send(x)
 time.sleep(8)
 MODS = "tostring(MPZ.Twin ~= nil) .. tostring(MPZ.Exhibit ~= nil) .. tostring(MPZ.sCoopPeer) .. ' ' .. tostring(MPZ.bSession)"
 print('  ', val(1, MODS), val(1, 'MPZ.Link.State()'))
-if 'soak' in sys.argv:
+if 'soak' in sys.argv or 'relay' in sys.argv:
     h.soak = True; key = [0]; SYNCS = 'MPZ.Link.nSyncs'; n0 = val(1, SYNCS)
     class G:
         ids = {}; got = h.got
@@ -78,7 +78,7 @@ if 'soak' in sys.argv:
     def tell(s): key[0] += 1; n = len(h.got); h.send('%s\x1fabc:%d' % (s, key[0])); return n, 'abc:%d' % key[0]
     def told(s): return s.split('\x1f')[0]
     def named(s): return s.split('\x1f')[1] if '\x1f' in s else None
-    name = named; exec(open(os.path.join(HERE, 'soak_rand.py'), encoding='utf8').read())
+    name = named; exec(open(os.path.join(HERE, 'relay_rand.py' if 'relay' in sys.argv else 'soak_rand.py'), encoding='utf8').read())
     check('le jeu n\'a jamais redemande le zoo', not [x for x in h.got if x.startswith(('RESYNC|ASK', 'HANDOFF|ASK'))]); check('le jeu tient, sans erreur', h.err is None and val(1, 'MPZ.Coop.tStats.nError') == '0', (h.err, val(1, 'MPZ.Coop.tStats.nError')))
     h.stop = True; n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
 if 'mend' in sys.argv:

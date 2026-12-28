@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mixed', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL + ['soak']] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mixed', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL + ['soak', 'relay']] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -186,6 +186,7 @@ if 'give' in DO:
         k = give(4, 'left'); b = g.wait('NEWB|4', 20, k); g.send('NEWX|4'); r = g.wait('NEW', 15, len(g.got) - 1); settle(4); n = len(val(1, LIVE).split(',')); end = [x for x in g.got[k:] if x.startswith(('NEWX|4', 'NEWC|4'))]
         check('... l\'invite renonce en route : tout est repris, ou tout est fait', len(end) >= 1 and n == (len(l) if end[0].startswith('NEWX') else len(l) + len(DS)), (end, n, len(l)))
     g.send('HANDOFF|PLACED')
+if 'relay' in DO: exec(open(os.path.join(HERE, 'relay_rand.py'), encoding='utf8').read())
 if 'soak' in DO: exec(open(os.path.join(HERE, 'soak_rand.py'), encoding='utf8').read())
 if 'mixed' in DO:
     # a shoal that lives in an exhibit and in a habitat, carried there and back by another player (the messages the game's own tool sends)
