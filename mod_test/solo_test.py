@@ -1,0 +1,100 @@
+"""One PC only: the game hosts, this script is the other player. What the host tells is given back to it as a guest would, and what the game makes of
+it is compared with what its own tool made. For what needs a real game but not two.
+  python solo_test.py [section ...]   (the game of this PC on its main menu, nobody else in the lobby)
+  sections: start blueprint delete copy fence"""
+import re, sys, time, os
+from tlib import *
+src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
+exec(src[src.index('import socket'):])
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence']; DO = [x for x in sys.argv[1:] if x in ALL] or ALL
+class Guest(Fake):
+    def on(self, f):
+        super().on(f); a = f.split('|')
+        if a[0] in ('PARTS', 'UNDO', 'REDO', 'CHUNKS', 'BARRIER', 'PATH', 'LPRINT', 'HPRINT', 'IDS'): self.send('OK|' + a[0])
+    def wait(self, prefix, sec=30, since=0):
+        t = time.time()
+        while time.time() - t < sec:
+            self.pump(0.2)
+            for x in self.got[since:]:
+                if x.startswith(prefix): return x
+        return None
+g = Guest('Script'); key = [0]
+def tell(s): key[0] += 1; n = len(g.got); g.send('%s\x1fabc:%d' % (s, key[0])); return n, 'abc:%d' % key[0]
+def told(s): return s.split('\x1f')[0]
+def name(s): return s.split('\x1f')[1] if '\x1f' in s else None
+SNAP = """MPZ.Solo = MPZ.Solo or {} local W = api.world.GetWorldAPIs()
+MPZ.Solo.snap = function() local r = {} for id = 1, 40000 do local s = W.placement:GetPartResourceName(id) if s then local ok, p = pcall(function() local e = W.scenery_puppets:PlacementIDToEntityID(id) return e and W.transform:CalculateWorldPosition(e) end)
+  r[id] = { s, ok and p and p:GetX() or 0, ok and p and p:GetY() or 0, ok and p and p:GetZ() or 0 } end end return r end
+MPZ.Solo.new = function(a, b) local r, n = {}, 0 for id, x in pairs(b) do if not a[id] then r[id] = x n = n + 1 end end return r, n end
+MPZ.Solo.far = function(a, b) local n, w = 0, 0 for _, x in pairs(a) do local best = 99 for _, y in pairs(b) do if x[1] == y[1] then local d = math.max(math.abs(x[2] - y[2]), math.abs(x[3] - y[3]), math.abs(x[4] - y[4])) if d < best then best = d end end end
+  if best > 0.1 then n = n + 1 end if best > w then w = best end end return n .. ' ' .. string.format('%.2f', w) end return 1"""
+SYNCS = "MPZ.Link.nSyncs"
+def settle(sec=4): g.pump(sec)
+def undo(): lua(1, "api.undo.Undo() return 1", 3); settle(5)
+def errors(): return val(1, "MPZ.Coop.tStats.nError .. '/' .. tostring(MPZ.Link.bHostSyncing)")
+
+lua(1, "MPZ.N.js_push([[MPZ.open()]]) return 1", 2); page(1, ('host', test_save(), '')); time.sleep(2); g.connect(); g.pump(2)
+page(1, ('start',)); t = time.time(); dt, r = wait(1, "MPZ.Link.State()", 'state=idle session=true', 240, g)
+check('la partie demarre, le joueur ecrit a recu le zoo', dt is not None and g.files > 1000000, r)
+if dt is None: sys.exit('no session')
+settle(8); lua(1, SNAP, 3); n0 = val(1, SYNCS); e0 = errors()
+if 'start' in DO:
+    log = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read()
+    bad = [l for l in log.splitlines() if re.search(r'attempt to|stack traceback|record error|not hooked|LUA ERROR', l)]
+    check('aucune erreur du mod au demarrage', not bad, bad[:3]); check('version annoncee', VERSION in val(1, 'MPZ.sVersion'), val(1, 'MPZ.sVersion'))
+
+def blueprint(path, x, z, fx, fz):
+    lua(1, "MPZ.Solo.a = MPZ.Solo.snap() return 1", 4); k = len(g.got)
+    lua(1, "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=%s,fz=%s} return dofile('%st_bp2.lua')" % (path, x, z, fx, fz, D), 4)
+    m = g.wait('BLUEPRINT|', 60, k); r = val(1, "tostring(MPZ.sBp)")
+    if not m: check('plan %s pose par l\'outil' % path, False, r); return
+    settle(4); n = int(val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6) or 0)
+    a = told(m).split('|'); check('plan %s, tourne %s %s : pose, et son mouvement est dit' % (path, fx, fz), n > 0 and len(a) == 14 and len(a[13].split(',')) == 10, (n, a[2:]))
+    # the answer of a game that numbered the parts the other way round
+    ids = val(1, "(function() local r = {} for id, x in pairs(MPZ.Solo.own) do r[#r + 1] = string.format('%d~%s~%.2f~%.2f~%.2f', id, x[1], x[2], x[3], x[4]) end return #r <= 250 and table.concat(r, ',') or '' end)()", 6)
+    if ids:
+        P = [p.split('~') for p in ids.split(',')]; mine = {700000 - int(p[0]): int(p[0]) for p in P}; k = len(g.got)
+        g.send('OK|BLUEPRINT|' + ','.join('~'.join([str(700000 - int(p[0]))] + p[1:]) for p in P) + '|0;'); q = g.wait('IDMAP|', 15, k)
+        pairs = [tuple(map(int, x.split(':'))) for x in told(q).split('|')[1].split(',')] if q else []
+        at = {int(p[0]): p[1:] for p in P}   # (parts of a kind at the same place can be taken one for the other)
+        bad = [(u, v) for u, v in pairs if mine.get(u) != v and at[mine[u]] != at[v]]
+        check('... chaque piece associee a celle du meme endroit', len(pairs) == len(P) and not bad, (len(pairs), len(P), bad[:3]))
+    undo(); left = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6); check('... annule', left == '0', left)
+    k, _ = tell('|'.join(a)); r = g.wait('OK|BLUEPRINT', 60, k) or g.wait('REFUSED|BLUEPRINT', 1, k); settle(2)
+    c = val(1, "(function() local t, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n .. ' ' .. MPZ.Solo.far(MPZ.Solo.own, t) end)()", 8).split()
+    check('... le meme plan recu d\'un autre joueur : les memes pieces aux memes places', r and r.startswith('OK|') and c[:2] == [str(n), '0'], (str(r)[:80], c))
+    if r and r.startswith('OK|'): check('... la reponse dit la place des pieces', told(r).split('|')[2].split(',')[0].count('~') >= 1 and '~' in told(r), told(r)[:120])
+    g.send('UNDO|abc:%d~1' % key[0]); settle(6); left = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6); check('... annule par cet autre joueur', left == '0', left)
+if 'blueprint' in DO:
+    for path, x, z in (('HAB_Cust_Afri_Hoofstock', -420, -250),):
+        for fx, fz in ((0.6, 0.8), (1, 0), (0, -1)): blueprint(path, x, z, fx, fz)
+
+if 'delete' in DO:
+    k = len(g.got); act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); has = "tostring(api.world.GetWorldAPIs().placement:GetPartResourceName(%s))" % a
+    nm = val(1, has); k = len(g.got); act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a); d = g.wait('DELETE|', 20, k); settle(2); check('une piece demolie par l\'hote', m and d and val(1, has) == 'nil', (m, d))
+    k, mine = tell('DELETE|%s~%s' % (a, nm)); r = g.wait('OK|DELETE', 15, k) or g.wait('REFUSED|DELETE', 1, k); check('... demolie au meme moment par l\'autre joueur : rien de refuse', r and told(r).startswith('OK|DELETE|already gone'), r)
+    k = len(g.got); g.send('UNDO|%s~1' % mine); r = g.wait('OK|UNDO', 15, k) or g.wait('REFUSED|UNDO', 1, k); settle(3); check('... son Ctrl+Z la fait revenir ici aussi', r and val(1, has).lower() == nm.lower(), (r, val(1, has)))
+    u = [x for x in g.got[k:] if x.startswith('UNDO|')]; check('... et l\'hote dit que sa demolition est annulee', name(d) and any(name(d) + '~1' in x for x in u), (name(d), u))
+    act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a); settle(3)
+
+if 'copy' in DO:
+    P = []
+    for z in (-380, -404): act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=%d" % z); settle(2); P.append(val(1, 'MPZ.nLanPart'))
+    lua(1, "MPZ.Solo.a = MPZ.Solo.snap() return 1", 4); k = len(g.got)
+    lua(1, "MPZ.tPartTest={ids={%s},sMany='clone',bComposite=true,fn=function(o,i,W) local p=o:GetPosition() o:SetTransform(require('TransformQ').FromOrPos(o:GetQuaternion(),require('Vector3'):new(p:GetX()+25,p:GetY(),p:GetZ())),{}) end} return dofile('%st_part.lua')" % (','.join(P), D), 4)
+    m = g.wait('PARTS|', 25, k); settle(2); n = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6)
+    check('deux batiments copies ensemble : le jeu tient, les deux copies sont dites avec leur nom', m and told(m).lower().count('fac_guest_toilet') == 2 and alive(1), (val(1, 'MPZ.sPartTest'), n, str(m)[:160]))
+    undo()
+    for p in P: act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % p); settle(2)
+
+if 'fence' in DO:
+    r = val(1, """(function() local W = api.world.GetWorldAPIs() local hb, H, n, nBad, s = W.habitatboundary, W.habitat, 0, 0, ''
+      local function count(t) local r = {} for _, k in ipairs({ 'tPanels', 'tControlPosts', 'tAttachableProps', 'tRoofPillars', 'tRoofs' }) do local c = 0 for _ in pairs(type(t) == 'table' and t[k] or {}) do c = c + 1 end r[#r + 1] = c end return table.concat(r, '/') end
+      for _, h in ipairs(H:GetHabitats() or {}) do local ok, t = pcall(function() return hb:GetBoundaryObjectsForHabitat(H:GetHabitatIDFromEntityID(h)) end)
+        for o in pairs(ok and t and t.tPanels or {}) do n = n + 1 local a, _, b = MPZ.Coop.FenceSel(o) if b == nil then b = _ end a, b = count(a), count(b) if a ~= b then nBad = nBad + 1 s = a .. ' instead of ' .. b end break end end
+      return n .. ' ' .. nBad .. ' ' .. s end)()""", 8)
+    c = r.split(); check('clotures : la meme selection que la fonction du jeu, pour chaque habitat', len(c) >= 2 and c[0].isdigit() and int(c[0]) > 0 and c[1] == '0', r)
+
+settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
+check('le jeu tient', alive(1)); g.close()
+n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)

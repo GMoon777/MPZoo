@@ -49,6 +49,14 @@ function U:Made(tKeys)
   self.tOpen = self.tOpen or { t = {} }
   for _, k in ipairs(tKeys) do known(self, k) self.tMade[k] = true self.tOpen.t[k] = true end
 end
+-- a change of that name (k) had nothing left to do here: the change kHere had done it already. The step that holds kHere holds both now
+function U:Join(k, kHere)
+  known(self, k)
+  for _, st in ipairs({ self.tOpen or false, table.unpack(self.tSteps) }) do
+    if st and st.t[kHere] then st.t[k] = true self.tMade[k] = true return true end
+  end
+  return false
+end
 -- a message of that name came, whether or not it changed anything in this game
 function U:Heard(k) known(self, k) end
 -- a change of this player the others neither have nor need (what the game adds by itself): never told
