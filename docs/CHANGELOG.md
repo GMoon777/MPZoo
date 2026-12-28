@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.11 - fewer reloads for the staff, who is doing what, reports sent in one click
+
+Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
+them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Thank you!
+
+- **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
+  game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
+  sent when that did not help. (GMoon777)
+- **New: the shop a vendor is assigned to** is sent. (GMoon777)
+- **New: the pinned species of the habitats are compared**: a pin lost when a zoo was loaded comes back. (GMoon777)
+- **New: a habitat or an exhibit has the same name for everybody**, the host's: each game numbered its own, and "Habitat 1" could be another
+  one for another player. (GMoon777)
+- **New: the list of players tells how each one is doing**: playing, loading the zoo, in the hub, not answering. When somebody goes, the
+  chat says why: left, connection broken, no answer for 45 seconds, loading that took too long. The host also reads who could not join, and
+  why, with both versions of MPZoo. (GMoon777)
+- **New: Escape closes the MPZoo window or panel**, and nothing else with the same press. (GMoon777)
+- **Stop waiting asks for a second click**: it disconnects the players still loading. (GMoon777)
+- **Fixed: "Exit to desktop" during a session** left the connections open while the game was closing, and could end on a black screen.
+  Everything is stopped first. (GMoon777)
+- **Fixed: a setting could reach the wrong object** when two of them stand at the same place (a shop and its stock). (GMoon777)
+- The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
+- **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
+  and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.
+- The account name is taken out of Linux and Steam Deck paths too in the logs of a report.
+
 ## 0.5.10 - Ctrl+Z when two players build at the same moment
 
 - **Fixed: when two players built at the very same moment, the next Ctrl+Z or Ctrl+Y could take back another change in each game**

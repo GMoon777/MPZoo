@@ -77,4 +77,12 @@ L.execute('MPZ.Menu.OnPage("hello") MPZ.Menu.OnPage("card") MPZ.Menu.OnMode(HUD,
 check('carte en place : la carte Bac a sable redevient celle du jeu', L.eval('ORIG') == 'sandbox' and L.eval('MPZ.Menu.bPage') is True)
 L.execute('MPZ.tConfig.name = "Zoé" MPZ.Menu.Save()')
 check('config.lua : le pseudo est garde', 'name = "Zoé"' in L.eval('WRITTEN'), L.eval('WRITTEN'))
+# Escape in a zoo goes through the game's own handler: the panel first, the game only when nothing of ours was open
+L.execute('''OURS, SEEN = true, {} MPZ.Lobby = MPZ.Lobby or {} MPZ.Lobby.Escape = function() return OURS end
+CLS = { _HandleCancelOrSettings = function(self, a, b, c, bDelete) SEEN[#SEEN + 1] = tostring(bDelete) end }
+function zoo() local h = setmetatable({}, { __index = CLS }) api.world.GetScript = function() return { escapeHandler = h } end MPZ.Menu.HookZooEscape() MPZ.Menu.HookZooEscape() return h end
+h1 = zoo() h1:_HandleCancelOrSettings(true, true, true, false) N1 = #SEEN h1:_HandleCancelOrSettings(true, true, true, true) N2 = #SEEN
+OURS = false h1:_HandleCancelOrSettings(true, true, true, false) N3 = #SEEN OURS = true h2 = zoo() h2:_HandleCancelOrSettings(true, true, true, false) N4 = #SEEN''')
+check('Echap dans un zoo : prise par le panneau ouvert, pas la touche Supprimer', (L.eval('N1'), L.eval('N2')) == (0, 1), (L.eval('N1'), L.eval('N2')))
+check('Echap dans un zoo : rendue au jeu sinon ; un autre zoo est couvert aussi', (L.eval('N3'), L.eval('N4')) == (2, 2), (L.eval('N3'), L.eval('N4')))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

@@ -63,6 +63,8 @@ MPZ.Coop.H.SIM = function(a)
   if W.money:HasUnlimitedCash() ~= bU then W.money:SetUnlimitedCash(bU) end
   local c = tonumber(a[4])
   if c and math.abs(num(W.money:GetCash()) - c) > 0.5 then W.money:SetCash(c) M.nCashSet = M.nCashSet + 1 end
+  -- (unlimited credits: sent since the first version, never applied)
+  if a[7] and W.money.SetUnlimitedCCs and select(4, W.money:GetHUDData()) ~= (a[7] == "1") then W.money:SetUnlimitedCCs(a[7] == "1") end
   local cc = tonumber(a[6])
   if cc and math.abs(num(W.money:GetConservationCredits()) - cc) > 0.5 then W.money:SetConservationCredits(cc) end
   return "OK|SIM"

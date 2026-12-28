@@ -9,7 +9,7 @@ w = re.search(r'^if not MPZ\.fnRequestTransition then.*?^end$', src, re.M | re.S
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
 L.execute("""
 global = _G  LEFT = false  BEFORE, AFTER = 0, 0
-M = { sState = "loading" }
+M = { sState = "loading", tWhy = {}, tAway = {} }
 MPZ = { Link = M, log = function() end, bSession = true }
 api = { game = { RequestTransition = function() LEFT = true return "ok" end } }
 function thing() return setmetatable({}, { __gc = function() if LEFT then AFTER = AFTER + 1 else BEFORE = BEFORE + 1 end end }) end

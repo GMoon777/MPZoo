@@ -27,7 +27,7 @@ local function sFileOs() return MPZ.sGame .. "MPZoo\\sync.bin" end
 local function L(s) MPZ.log("LINK " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function lsm() return api.game.GetEnvironment():RequireInterface("Interfaces.IParkLoadSaveManager") end
-local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, GUESTS = true, GUESTQ = true, GUESTA = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
+local tStream = { ANIM = true, APOS = true, SIM = true, SKY = true, GUESTS = true, GUESTQ = true, GUESTA = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, OK = true, REFUSED = true, ERROR = true, PONG = true, PING = true }
 
 -- A career played as a guest: what gives something or writes the player's own career is the host's alone (medals in the
 -- profile, the hub and the platform's statistics, conservation projects, animals to release, market listings, cash, illnesses,
@@ -208,6 +208,31 @@ if not MPZ.fnRequestReturnToStart and api.game.RequestReturnToStart then
   end)
 end
 
+-- "Exit to desktop" calls api.game.Quit, and nothing of the mod knew: the session went on while the zoo was being taken apart, the
+-- connections and Steam's tunnel stayed open. Everything is stopped before the game begins to close. (GMoon777)
+MPZ.Quit = function(sWhy)
+  if MPZ.bQuitting then return end
+  MPZ.log("LINK the game closes (" .. global.tostring(sWhy) .. ")")
+  local NQ, K = MPZ.N, MPZ.Link
+  if K then
+    if K.sRole == "host" then pcall(NQ.send, "LOBBY|CLOSED|closed") elseif K.sRole == "guest" then pcall(NQ.send, "BYE|left") end
+    pcall(K.StopSession, "the game closes")
+    pcall(K.Stop)
+  end
+  if NQ.steamnet then pcall(NQ.steamnet, 3) pcall(NQ.steamnet, 4) end
+  if NQ.steam then pcall(NQ.steam, 5, "") end
+  MPZ.bQuitting = true   -- (nothing of the mod runs any more: see MPZ.Tick)
+  MPZ.log("LINK everything is stopped, the game may close")
+end
+if not MPZ.fnGameQuit and api.game.Quit then
+  MPZ.fnGameQuit = api.game.Quit
+  global.rawset(api.game, "Quit", function(...)
+    local ok, err = pcall(MPZ.Quit, "exit to desktop")
+    if not ok then MPZ.log("LINK stop before the exit: " .. global.tostring(err)) end
+    return MPZ.fnGameQuit(...)
+  end)
+end
+
 ---------------------------------------------------------------- frames
 local function readFrame(n)
   local t = {}
@@ -227,6 +252,17 @@ local function updateUp()
   local nHello, nAny = 0, 0
   for _, p in global.pairs(M.tPeers) do nAny = nAny + 1 if p.bHello then nHello = nHello + 1 end end
   if M.sRole == "host" then M.bUp, M.bPeerHello = nHello > 0, nHello > 0 else M.bUp = nAny > 0 end
+end
+-- host: how a guest is doing. l: loading the zoo (or about to), h: in the hub, s: nothing was heard from it for 12 s (it says something
+-- every 5 s; judged only when all that arrived was read a moment ago), p: plays
+M.tAway, M.tWhy = {}, {}   -- the guests in the hub; why a connection ends, when it is known before it does
+M.Status = function(k)
+  local p = M.tPeers[k]
+  if not p or not p.bHello then return "s" end
+  if M.tWait and M.tWait[k] or M.bWantSync or M.co then return "l" end
+  if M.tAway[k] then return "h" end
+  if p.tHeard and now() - p.tHeard > 12 and now() - (M.tDry or -100) < 5 then return "s" end
+  return "p"
 end
 local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- the password as it travels: one field of a frame
 
@@ -283,7 +319,7 @@ end
 M.StopWaiting = function(sWhy)
   if not M.tWait then return 0 end
   local n = 0
-  for k in global.pairs(M.tWait) do n = n + 1 sendTo(k, "BYE|too slow") pcall(N.drop, k) end
+  for k in global.pairs(M.tWait) do n = n + 1 M.tWhy[k] = "too slow" sendTo(k, "BYE|too slow") pcall(N.drop, k) end
   L("stopped waiting for " .. n .. " guest(s): " .. tostring(sWhy))
   M.Events()
   if M.tWait and global.next(M.tWait) == nil then syncOver("no guest left to wait for") end
@@ -394,7 +430,13 @@ local function onFrame(s, k)
     if M.sRole ~= "host" then return end
     if M.tRefused[k] then return end   -- already told why
     -- told why, then left 2 s to read it: a connection closed at once, while the guest is still writing, loses what it had not read
-    local function refuse(sWhy, sErr) sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr M.tRefused[k] = now() + 2 end
+    local function refuse(sWhy, sErr)
+      sendTo(k, "BYE|" .. sWhy) M.sLastError = sErr M.tRefused[k] = now() + 2
+      -- (the name is only shown for somebody who gave the right password: a stranger writes nothing in the host's window)
+      local sKind = sWhy:find("^version") and "version" or sWhy:find("password") and "password" or "full"
+      if sKind == "full" and MPZ.Lobby and MPZ.Lobby.sPhase == "starting" then return end   -- (this game is loading its zoo: that player gets in a moment later)
+      if MPZ.Lobby and MPZ.Lobby.OnRefused then pcall(MPZ.Lobby.OnRefused, (a[3] or "") == pass(M.sPassword) and a[5] or nil, sKind, a[2]) end
+    end
     if a[2] ~= tostring(MPZ.sVersion) then refuse("version " .. tostring(MPZ.sVersion) .. " here, " .. tostring(a[2]) .. " there", "version mismatch: " .. tostring(a[2])) return end
     if (a[3] or "") ~= pass(M.sPassword) then refuse("wrong password", "a guest gave a wrong password") return end
     if MPZ.Lobby and MPZ.Lobby.Full and MPZ.Lobby.Full() then refuse("full", "a guest found the game full") return end
@@ -408,12 +450,13 @@ local function onFrame(s, k)
     if a[4] and a[4] ~= sMine then L("game versions differ: executable of " .. sMine .. " bytes here, " .. tostring(a[4]) .. " bytes for guest " .. k)
       if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Attention : un joueur n'a pas la même version de Planet Zoo 2 que l'hôte. Mettez tous le jeu à jour, sinon le zoo peut ne pas se charger.", "Careful: a player does not have the host's version of Planet Zoo 2. Update the game everywhere, or the zoo may not load.") end
     end
-    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, true) end
+    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, true, a[5]) end
     M.bWantSync = true
   elseif c == "KA" then return
+  elseif c == "LOBBY" and a[2] == "HUB" and M.sRole == "host" then M.tAway[k] = a[3] == "1" or nil
   elseif c == "LOBBY" or c == "CHAT" then
     if MPZ.Lobby and MPZ.Lobby.OnFrame then local ok, err = pcall(MPZ.Lobby.OnFrame, a, k) if not ok then L("lobby frame error " .. tostring(err)) end end
-  elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2]
+  elseif c == "BYE" then L("recv " .. s) M.sLastError = a[2] if M.sRole == "host" then M.tWhy[k] = a[2] end
   elseif c == "RESYNC" then
     L("recv " .. s)
     if a[2] == "BEGIN" and M.sRole == "guest" then M.sHostMode = (a[3] or ""):match("^%a+$") guestBegin()
@@ -436,9 +479,9 @@ local function onFrame(s, k)
     if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
   elseif c == "HANDOFF" then L("recv " .. s .. " from " .. k) M.OnHandoff(a, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
-  elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
+  elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
-  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
+  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFA" or c == "STAFFQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end
@@ -703,8 +746,11 @@ local function hostLoad()
 end
 -- peers that arrived or left (the library's events)
 local function peerLost(k)
+  local sWhy, sWas = M.tWhy[k], M.sRole == "host" and M.Status(k) or nil
+  M.tWhy[k], M.tAway[k] = nil, nil
+  if M.sRole == "guest" then M.sLostWhy = sWhy end
   M.tRefused[k] = nil
-  L("peer " .. k .. " lost")
+  L("peer " .. k .. " lost (" .. tostring(sWhy or "no reason given") .. ")")
   M.tPeers[k] = nil
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
   if M.tPlacing then M.tPlacing[k] = nil end
@@ -713,7 +759,7 @@ local function peerLost(k)
   if M.sRole == "host" then
     syncAnswered(k)
     if M.sState == "handoff" and M.nHandoffFrom == k then M.HandoffAbort("the guest left") end
-    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false) end
+    if MPZ.Lobby and MPZ.Lobby.OnPeer then pcall(MPZ.Lobby.OnPeer, k, false, nil, sWhy, sWas) end
   elseif bWasUp then
     M.bAsked = false
     M.sBringing = nil   -- told again after the next HELLO
@@ -726,25 +772,27 @@ M.Events = function()
     local e = N.event()
     if not e or e == 0 then break end
     if e > 0 then
-      M.tPeers[e] = { tLastRx = now() }
+      M.tPeers[e] = { tLastRx = now(), tHeard = now() }
+      M.tWhy[e], M.tAway[e] = nil, nil
       L("peer " .. e .. " connected")
       updateUp()
       if M.sRole == "guest" then
         M.nTries = 0
         M.bAsked = true
-        send("HELLO|" .. tostring(MPZ.sVersion) .. "|" .. pass(M.sPassword) .. "|" .. tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe")), "HELLO|" .. tostring(MPZ.sVersion))
+        send("HELLO|" .. tostring(MPZ.sVersion) .. "|" .. pass(M.sPassword) .. "|" .. tostring(N.fsize(MPZ.sGame .. "PlanetZoo2.exe")) .. "|" .. (tostring(myName()):gsub("[|~;%c]", " ")), "HELLO|" .. tostring(MPZ.sVersion))
       end
     else peerLost(-e) end
   end
 end
 -- result of a N.poll(), whoever made it (this file or the session's pump): keeps track of the connections
 M.Seen = function(n)
-  if n >= 0 then local p = M.tPeers[N.from()] if p then p.tLastRx = now() end else M.tDry = now() end
+  if n >= 0 then local p = M.tPeers[N.from()] if p then p.tLastRx = now() p.tHeard = p.tLastRx end else M.tDry = now() end
   M.Events()
 end
 
 ---------------------------------------------------------------- per-frame work
 M.Start = function(sRole, sPeer, nPort, sPassword)
+  MPZ.tPins = nil   -- (the pinned species remembered are those of this session: setsync.lua)
   M.sRole, M.sPeer, M.nPort, M.sPassword = sRole, sPeer, nPort or M.nPort, sPassword
   M.bUp = false
   M.tRetry = 0
@@ -815,11 +863,13 @@ M.Tick = function()
       M.bAsked = false
     end
     if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|1") end
+    if M.sRole == "guest" and M.bUp then send("LOBBY|HUB|1") end
     if M.sRole == "guest" and MPZ.Lobby and MPZ.Lobby.GuestInHub then pcall(MPZ.Lobby.GuestInHub) end
   elseif not bHub and M.bInHub then
     M.bInHub = false
     M.bBackFromHub = true   -- finished once the zoo is stable again (below)
     L("back from the planet hub" .. (MPZ.bArrivals and ", with animals" or ""))
+    if M.sRole == "guest" and M.bUp then send("LOBBY|HUB|0") end
     if M.sRole == "guest" and M.bUp and MPZ.bArrivals then send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
     if M.sRole == "host" and M.bUp then send("LOBBY|AWAY|0") end
   end
@@ -924,6 +974,7 @@ M.Tick = function()
     -- again after 45 s of edits. But one same action that lasts two minutes will never end: the link is made again)
     elseif t - p.tLastRx > 45 and (t - (M.tDry or -100) < 5 or MPZ.Coop and MPZ.Coop.tAct and t - MPZ.Coop.tAct > 120) then
       L("peer " .. k .. " silent for 45 s: its connection is closed")
+      M.tWhy[k] = "silent"
       if M.sRole == "host" then pcall(N.drop, k) else pcall(N.close) end
       M.Events()
       if M.tPeers[k] then peerLost(k) end

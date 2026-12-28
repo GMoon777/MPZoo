@@ -45,4 +45,11 @@ k = H.SETS; H.MPZ.bFrozen = True; H.frames(50); a = len(list(H.SENT.values())); 
 H.set(1, 0.01); H.frames(120); m = list(H.SENT.values())[-1]; G.recv(m); check('presque tombee chez l\'hote : encore debout chez l\'invite', G.state().startswith('0.05'), (m, G.state()))
 G.set(1, 0.02); H.set(1, 0); H.frames(120); G.recv(list(H.SENT.values())[-1]); check('... puis tombee : tombee aussi', G.state().startswith('0.00'), G.state())
 H.MPZ.FenceSync.Uninstall(); a = len(list(H.SENT.values())); H.frames(400); check('session arretee : plus rien', len(list(H.SENT.values())) == a and H.MPZ.Coop.H.FENCES is None)
+# as in the game: the pump says it is busy while it handles a message; a change shown or being made holds everything back
+H = game(None, P); G = game('host', P); H.set(2, 0.3); H.frames(6); m = list(H.SENT.values())[-1]
+for g in (H, G): g.load("PREV = false api.undo = { IsPreviewingChangeList = function() return PREV end, IsBusy = function() return false end }")()
+G.MPZ.Coop.bBusy = True; G.recv(m); check('message traite pendant que la pompe est occupee : l\'usure passe', G.state().split()[1] == '0.30', G.state())
+G.PREV = True; G.recv(m.replace('0.30', '0.20')); check('un outil en main : rien n\'est touche, le message suivant suffira', G.state().split()[1] == '0.30', G.state())
+G.PREV = False; G.recv(m.replace('0.30', '0.20')); check('... et il suffit', G.state().split()[1] == '0.20', G.state())
+H.PREV = True; k = len(list(H.SENT.values())); H.set(3, 0.1); H.frames(400); a = len(list(H.SENT.values())); H.PREV = False; H.frames(110); check('l\'hote ne lit pas les clotures pendant un changement', a == k and len(list(H.SENT.values())) > k, (k, a))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

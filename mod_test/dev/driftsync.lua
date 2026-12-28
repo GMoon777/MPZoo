@@ -144,6 +144,11 @@ MPZ.Coop.H.DRIFT = function(a)
         if M.tBad[k] == 2 then MPZ.Coop.N.send("DRIFTQ") M.nListAsked = now end
         bList = M.nListAsked ~= nil and now - M.nListAsked < 90
       end
+      -- the staff: named, hired and sent away as in the host's list (staffsync.lua). The zoo is asked for only when that did not help
+      if k == "staff" then
+        if (M.tBad[k] == 2 or M.tBad[k] == 6) and MPZ.StaffSync and MPZ.StaffSync.Ask then L("the staff differs, the host's list is asked for") MPZ.StaffSync.Ask() end
+        bList = M.tBad[k] < 10
+      end
       if M.tBad[k] >= 3 and not bList then tWhy[#tWhy + 1] = k .. " host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) end
     else M.tBad[k] = 0 end
   end

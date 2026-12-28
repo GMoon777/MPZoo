@@ -26,7 +26,7 @@ local tCalls = {
     SetShopItemExtraUsed = "e" },
   habitat = { SetThermostatTemperature = "e", SetThermostatEnabled = "e", SetFoodGrade = "e", SetupHabitatSpeciesFoodGrade = "e",
     SetSpeciesContraceptiveSetting = "e", CallKeeperToInspectHabitat = "e", CallKeeperToRefillHabitat = "e", CallVetToHabitat = "e",
-    CallMechanicToHabitat = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e", RemoveCarcass = "c" },
+    CallMechanicToHabitat = "e", FillAquarium = "e", SetAquariumAutoLightsSettings = "e", SetHabitatSpeciesPinnedStatus = "e", RemoveCarcass = "c" },
   weather = { SetModifierTargetTemperature = "e", SetModifierRadius = "e", SetModifierEnabled = "e" },
   park = { SetWaterTemperatureRegulatorTemperature = "e", SetWaterTemperatureRegulatorRadius = "e", SetUtilityActive = "e",
     SetSpawnPointOpen = "e", SetSalinity = "e", SetPondFilterTargetTemperature = "e", SetParkOpenForGuests = "-",
@@ -107,20 +107,24 @@ local function posKey(e)
 end
 local function rebuild()
   local seen, all = {}, {}
-  local function add(e) if type(e) == "number" and not seen[e] then seen[e] = true all[#all + 1] = e end end
-  for _, l in ipairs(tLists) do
+  -- The key says which list the object was first found in: two kinds of object at one place (a shop and its inventory) were told apart by
+  -- their entity ids only, whose order is not the same in every game, and a call on the wrong kind crashes the game.
+  local tKind, nKind = {}, 0
+  local function add(e) if type(e) == "number" and not seen[e] then seen[e] = true tKind[e] = nKind all[#all + 1] = e end end
+  for i, l in ipairs(tLists) do
+    nKind = i
     local o = W[l[1]]
     local ok, t = pcall(function() return o[l[2]](o) end)
     if ok and type(t) == "table" then for _, e in pairs(t) do add(e) end end
   end
-  -- the stations of the rides (opened and closed one by one: attractions:OpenAttraction)
-  pcall(function() for _, n in pairs(W.rides:GetAllRides() or {}) do for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do add(e) end end end)
+  nKind = #tLists + 1
   -- children the lists do not give. Each function is only ever called on the kind of object the game calls it on:
   -- a wrong kind crashed both games (21/12/2026).
   local okS, tShops = pcall(function() return W.facilities:GetAllShopEntityIDs() end)
   if okS and type(tShops) == "table" then
     for _, e in pairs(tShops) do local ok, inv = pcall(function() return W.facilities:GetShopInventoryEntityID(e) end) if ok then add(inv) end end
   end
+  nKind = #tLists + 2
   local okH, tHabs = pcall(function() return W.habitat:GetHabitats() end)
   if okH and type(tHabs) == "table" then
     for _, h in pairs(tHabs) do
@@ -128,14 +132,17 @@ local function rebuild()
       if ok and type(t) == "table" then for _, m in pairs(t) do if type(m) == "table" then add(m.nEntityID) end end end
     end
   end
+  nKind = #tLists + 3   -- the stations of the rides: opened and closed one by one
+  pcall(function() for _, n in pairs(W.rides:GetAllRides() or {}) do for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do add(e) end end end)
   table.sort(all)
   tMap, tKeyOf = {}, {}
   local tAt = {}
   for _, e in ipairs(all) do
     local k = posKey(e)
     if k then
+      k = k .. "#" .. tKind[e] .. "."
       tAt[k] = (tAt[k] or 0) + 1
-      local sKey = k .. "#" .. tAt[k]
+      local sKey = k .. tAt[k]
       tMap[sKey] = e
       tKeyOf[e] = sKey
     end
@@ -150,7 +157,7 @@ local function fromPeer(sKey)
   local e = tMap[sKey]
   if not e then rebuild() e = tMap[sKey] end
   -- (a station of a ride that was moved: the two games may round its place differently in the last figure)
-  if not e then local k = tostring(sKey):match("^(.-)#1$") if k and stationNear then local ok, x = pcall(stationNear, k) e = ok and x or nil end end
+  if not e then local k = tostring(sKey):match("^(.-)#%d+%.1$") if k and stationNear then local ok, x = pcall(stationNear, k) e = ok and x or nil end end
   return e
 end
 M.Key, M.Find = toPeer, fromPeer
@@ -282,6 +289,7 @@ for sApi, t in pairs(tCalls) do
         end
         local tR = table.pack(prev(self, ...))
         if sFn == "ApplyFlexiColoursToStaffType" then MPZ.nQuietCommit = MPZ.nTicks end   -- the change it returns is committed next: sent already
+        if sFn == "SetHabitatSpeciesPinnedStatus" and not bApply and M.PinSaid then local e, s, b = ... pcall(function() M.PinSaid(toPeer(e), s, b) end) end
         if sMsg then
           sendSoon(sMsg, sFn)
         end
@@ -383,6 +391,7 @@ MPZ.Coop.H.SET = function(a)
   if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
+  if sKind == "r" then local okO, b = pcall(function() return W.rides:IsOpen(t[1]) end) if okO and (sFn == "OpenRide" and b or sFn == "CloseRide" and not b and W.rides.IsTesting and not W.rides:IsTesting(t[1])) then return "OK|SET|" .. sFn .. "|nothing to do" end end
   if sFn == "SetStationName" or sFn == "SetRideName" or sFn == "SetParkZoneName_PlayerOverride" then
     if type(t[2]) ~= "string" then return "REFUSED|SET|" .. sFn .. "|name" end
     n = 2 t[2] = t[2]:sub(1, 200)
@@ -418,6 +427,7 @@ MPZ.Coop.H.SET = function(a)
   -- the uniforms come back as a change to commit, as the staff screen does
   if ok and sFn == "ApplyFlexiColoursToStaffType" and r ~= nil and MPZ.Coop.Commit then return (MPZ.Coop.Commit(r) and "OK" or "REFUSED") .. "|SET|" .. sFn end
   if not ok then return "ERROR|SET|" .. sFn .. "|" .. tostring(r) end
+  if sFn == "SetHabitatSpeciesPinnedStatus" and M.PinSaid then M.PinSaid(sTarget, t[2], t[3]) end
   return "OK|SET|" .. sFn .. "|" .. tostring(sTarget)
 end
 -- Loans. Each game works out its own offers (seen 22/12/2026: 4 950 000 here, 4 250 000 there, for the same offer) and pays back at its
@@ -467,6 +477,168 @@ M.LoansFrame = function()
 end
 MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
 local nGen = MPZ.nSetGen
+-- The species pinned to the habitats. A pin was sent when it was made and never looked at again: one that a game lost (a zoo loaded
+-- again: the host pinned the same species twice, a log of 26/12/2026) stayed lost for that player. The host reads its own every 5 s, puts back
+-- those that a load took away, and sends them all; a guest whose pins are not the same twice in a row makes them so.
+--   PINS|key of the habitat=species,species;key=;...
+-- (nothing is read from the zoo while a change is shown, made or taken back: a habitat may be half gone)
+local function quiet() local ok, b = pcall(function() return not (api.undo.IsPreviewingChangeList() or api.undo.IsBusy() or MPZ.Coop.bBusy) end) return not ok or b end
+local SETPIN, tPinDone, tPinOdd, tPinNear, tSpecies = "habitat:SetHabitatSpeciesPinnedStatus", {}, {}, nil, nil
+local function species()
+  if tSpecies then return tSpecies end
+  tSpecies = {}
+  for _, x in ipairs({ { "Animals", "GetReadyAnimals" }, { "ShoalFish", "GetShoalSpecies", true } }) do   -- (as the game's list, ObjectiveUtils.GetAnimalList)
+    pcall(function()
+      local D = api.database
+      local ps = D.GetPreparedStatementInstance(x[1], x[2])
+      D.BindComplete(ps) D.Step(ps)
+      for _, r in pairs(D.GetAllResults(ps, false)) do if type(r[1]) == "string" then tSpecies[#tSpecies + 1] = x[3] and r[1]:lower() or r[1] end end
+    end)
+  end
+  return tSpecies
+end
+-- { [key] = { [species] = true } }; one habitat a frame. nil: not now
+M.Pins = function(fnYield)
+  local r, tAll = {}, species()
+  if #tAll == 0 then return nil end
+  for _, e in ipairs(W.habitat:GetHabitats() or {}) do
+    local bStill = false   -- (it may have been removed meanwhile)
+    for _, x in ipairs(W.habitat:GetHabitats() or {}) do if x == e then bStill = true end end
+    if fnYield and not quiet() then return nil end
+    local k = bStill and M.PeekKey(e)
+    if k then
+      r[k] = {}
+      for _, s in ipairs(tAll) do if W.habitat:IsSpeciesPinnedInHabitat(e, s) then r[k][s] = true end end
+    end
+    if fnYield and fnYield() then return nil end
+  end
+  return r
+end
+local function setPin(k, s, b)   -- at most 3 times each: never a fight with the game
+  local sId = k .. "|" .. s .. "|" .. tostring(b)
+  tPinDone[sId] = (tPinDone[sId] or 0) + 1
+  if tPinDone[sId] > 3 then return end
+  local e = fromPeer(k)
+  if not e then return end
+  bApply = true
+  local ok, err = pcall(M.tPrev[SETPIN], W.habitat, e, s, b)
+  bApply = false
+  L("pin put right: " .. s .. " " .. tostring(b) .. " at " .. k .. " -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+end
+-- a player's own click, here or there: what is remembered follows it
+M.PinSaid = function(k, s, b)
+  if MPZ.tPins and k and s then MPZ.tPins[k] = MPZ.tPins[k] or {} MPZ.tPins[k][s] = b and true or nil end
+  M.tPinTouched = api.time.GetTotalTimeUnscaled()
+end
+M.PinsFrame = function(t)
+  local r = {}
+  for k, x in pairs(t) do local l = {} for s in pairs(x) do l[#l + 1] = s end table.sort(l) r[#r + 1] = k .. "=" .. table.concat(l, ",") end
+  table.sort(r)
+  return "PINS|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.PINS = function(a)
+  if not MPZ.sCoopPeer or not tPinNear or MPZ.bNoSimApply then return "OK|PINS" end
+  if api.time.GetTotalTimeUnscaled() - (M.tPinTouched or -99) < 15 then tPinOdd = {} return "OK|PINS" end   -- (a click on its way: the next frame knows it)
+  local tOdd2, tHere = {}, tPinNear
+  for k, sL in (a[2] or ""):gmatch("([^=;]+)=([^;]*)") do
+    if tHere[k] then
+      local tHost = {}
+      for s in sL:gmatch("[^,]+") do tHost[s] = true end
+      for s in pairs(tHost) do if not tHere[k][s] then tOdd2[k .. "|" .. s] = { k, s, true } end end
+      for s in pairs(tHere[k]) do if not tHost[s] then tOdd2[k .. "|" .. s] = { k, s, false } end end
+    end
+  end
+  for i, x in pairs(tOdd2) do if tPinOdd[i] and tPinOdd[i][3] == x[3] then setPin(x[1], x[2], x[3]) tOdd2[i] = nil end end
+  tPinOdd = tOdd2
+  return "OK|PINS"
+end
+if M.tPrev[SETPIN] and W.habitat.IsSpeciesPinnedInHabitat then
+  MPZ.tTasks = MPZ.tTasks or {}
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local tNext, tFull, sLast = api.time.GetTotalTimeUnscaled() + 3, 0, ""
+    local function Y() return api.task.YieldFrame() or MPZ.nSetGen ~= nGen end
+    while MPZ.nSetGen == nGen do
+      local t = api.time.GetTotalTimeUnscaled()
+      if t >= tNext and not MPZ.bFrozen and quiet() then
+        tNext = t + 5
+        local tSaid = M.tPinTouched
+        local ok, r = pcall(M.Pins, Y)
+        if MPZ.nSetGen ~= nGen then return end
+        if not ok then L("pins not read: " .. tostring(r)) return end   -- (never again in this session)
+        if r and M.tPinTouched == tSaid then
+          tPinNear = r
+          if not MPZ.sCoopPeer then
+            if MPZ.tPins and not M.bPinsBack then   -- the first look after a load: what the zoo had before it
+              for k, x in pairs(MPZ.tPins) do if r[k] then for s in pairs(x) do if not r[k][s] then setPin(k, s, true) r[k][s] = true end end end end
+            end
+            M.bPinsBack, MPZ.tPins = true, r
+            local s = M.PinsFrame(r)
+            if s ~= sLast or t >= tFull then sLast, tFull = s, t + 10 MPZ.Coop.N.send(s) end
+          end
+        end
+      end
+      if Y() then return end
+    end
+  end)
+end
+-- What the game calls a habitat or an exhibit. The name it gives a new one ("Habitat 4") holds a number each game counts for itself, and only
+-- the names a player typed were shared: one habitat could be "Habitat 1" for one player and "Habitat 4" for another, and an animal sent to the
+-- first by its name was seen going to the other (told by the players on 26/12/2026). The host's names are everybody's.
+--   NAMES|key=name;key=name...      from the host: at each change, then every 15 s
+local tNameDone = {}
+local function hexed(s) return (s:gsub("[%%|~;=%c]", function(c) return string.format("%%%02X", c:byte()) end)) end
+local function unhexed(s) return (s:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
+local function named()   -- { entity = its key }
+  local r = {}
+  for _, e in ipairs(W.habitat:GetHabitats() or {}) do r[e] = M.PeekKey(e) end   -- (a new one: within 20 s)
+  for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do if type(e) == "number" then r[e] = M.PeekKey(e) end end
+  return r
+end
+M.NamesFrame = function()
+  local r = {}
+  for e, k in pairs(named()) do local s = api.ui2.GetEntityName(e) if type(s) == "string" and s ~= "" then r[#r + 1] = k .. "=" .. hexed(s) end end
+  table.sort(r)
+  return "NAMES|" .. table.concat(r, ";")
+end
+MPZ.Coop.H.NAMES = function(a)
+  if not MPZ.sCoopPeer or not M.fnName or MPZ.bNoSimApply then return "OK|NAMES" end
+  if api.time.GetTotalTimeUnscaled() - (M.tNameTouched or -99) < 15 then return "OK|NAMES" end   -- (a name typed here is on its way)
+  local ok, err = pcall(function()
+    local tE = {}
+    for e, k in pairs(named()) do tE[k] = e end
+    for k, s in (a[2] or ""):gmatch("([^=;]+)=([^;]*)") do
+      s = unhexed(s)
+      local e = tE[k]
+      local sHere = e and api.ui2.GetEntityName(e)
+      if e and sHere ~= s then
+        local sId = k .. "=" .. s
+        tNameDone[sId] = (tNameDone[sId] or 0) + 1
+        if tNameDone[sId] <= 3 then
+          M.fnName(e, s)
+          L("name as in the host's game: " .. tostring(sHere) .. " is " .. s .. " at " .. k)
+        end
+      end
+    end
+  end)
+  if not ok then L("names not compared: " .. tostring(err)) end
+  return "OK|NAMES"
+end
+if not MPZ.sCoopPeer and api.ui2 and api.ui2.GetEntityName then
+  MPZ.tTasks = MPZ.tTasks or {}
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local tNext, tFull, sLast = api.time.GetTotalTimeUnscaled() + 3, 0, ""
+    while MPZ.nSetGen == nGen do
+      local t = api.time.GetTotalTimeUnscaled()
+      if t >= tNext and not MPZ.bFrozen and quiet() then
+        tNext = t + 5
+        local ok, s = pcall(M.NamesFrame)
+        if not ok then L("names not read: " .. tostring(s)) return end   -- (never again in this session)
+        if s ~= sLast or t >= tFull then sLast, tFull = s, t + 15 MPZ.Coop.N.send(s) end
+      end
+      if api.task.YieldFrame() then return end
+    end
+  end)
+end
 -- names given by a player: habitats, shops, exhibits, buildings (staff, animals and tours have their own functions)
 local fnName = api.ui2 and api.ui2.SetEntityName
 if fnName then
@@ -474,6 +646,7 @@ if fnName then
   M.fnNameSeen = function(e, s, ...)
     if not bApply and type(s) == "string" and type(e) == "number" and not (MPZ.TourSync and MPZ.TourSync.tUid[e]) then
       local ok, k = pcall(toPeer, e)
+      M.tNameTouched = api.time.GetTotalTimeUnscaled()
       if ok and k then sendNow("SET|ui2|SetEntityName|" .. k .. "|" .. enc(s)) end
     end
     return fnName(e, s, ...)
@@ -512,7 +685,7 @@ M.Uninstall = function()
   if M.fnName and api.ui2.SetEntityName == M.fnNameSeen then rawset(api.ui2, "SetEntityName", M.fnName) end
   if M.fnRideNameSeen and api.track.SetRideName == M.fnRideNameSeen then rawset(api.track, "SetRideName", fnRideName) end
   MPZ.nSetGen = (MPZ.nSetGen or 0) + 1
-  MPZ.Coop.H.LOANS = nil
+  MPZ.Coop.H.LOANS, MPZ.Coop.H.PINS, MPZ.Coop.H.NAMES = nil, nil, nil
   for sName, prev in pairs(M.tPrev) do local sApi, sFn = sName:match("([^:]+):(.+)") rawset(W[sApi], sFn, prev) end
   MPZ.Coop.H.SET = nil
 end

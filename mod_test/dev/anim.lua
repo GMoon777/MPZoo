@@ -64,6 +64,8 @@ MPZ.Coop.H.APOS = function(a)
       local v = Vector3:new(tonumber(x), tonumber(y), tonumber(z))
       an.vis = A:GetAnimalVisual(an.id) or an.vis
       local p = T:CalculateWorldPosition(an.vis)
+      -- (its visual is not there at this moment: it reads as the middle of the map, and the animal would be told to run from there)
+      if math.abs(p:GetX()) + math.abs(p:GetZ()) <= 1 then r[#r + 1] = g:sub(1, 8) .. "=no place" goto next end
       local d = (p - v):Length()
       local ok, err
       if an.bAqua and M.sFishMode == "DeepSwim" then
@@ -77,6 +79,7 @@ MPZ.Coop.H.APOS = function(a)
       M.tErr[g] = e
       r[#r + 1] = g:sub(1, 8) .. "=" .. string.format("%.2f", d) .. (ok and "" or "!" .. tostring(err):sub(-40))
     else r[#r + 1] = g:sub(1, 8) .. "=unknown" end
+    ::next::
   end
   return "OK|APOS|" .. table.concat(r, ";")
 end
