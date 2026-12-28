@@ -13,7 +13,7 @@ def cut(a, b): i = COOP.index(a); return COOP[i:COOP.index(b, i)]
 REAL = L.execute('''return function(G)
   local function L(s) end
   local bSusp, bStop, bRemote, bTerOpen, nTerOpen, nFrom = false, false, false, false, 0, 1
-  local MPZ = { nTicks = 1, Coop = { tInject = {} } }
+  local MPZ = { nTicks = 1, Coop = { tInject = {} }, sCoopPeer = G.host }
   local api = { time = { GetTotalTimeUnscaled = function() return G.now() / 20 end }, undo = { IsBusy = function() return false end, IsPreviewingChangeList = function() return false end,
     IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
   local undo, H = { CanRedo = api.undo.CanRedo }, {}
@@ -47,7 +47,7 @@ class Game:
     def __init__(s, net, no, old, keep):
         s.net, s.no, s.old, s.keep, s.steps, s.undone, s.open, s.here = net, no, old, keep, [], [], [], {}
         s.u = M.New('g%d' % no); s.box = []; s.refused = 0; s.nUndo = 0; s.theirs = False; s.talk = []; s.wait = {}; s.nClear = 0
-        if net.real: s.lua = REAL(L.table_from(dict(US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
+        if net.real: s.lua = REAL(L.table_from(dict(host='host' if no else None, US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
             out=lambda m, k=None: s.send(('NUMBERS', m), s.net.near(s)[int(k) - 1] if k else None))))
     # the game
     def commit(s, k): s.open.append(k); s.here[k] = s.here.get(k, 0) + 1; s.u.Made(s.u, LIST(k))

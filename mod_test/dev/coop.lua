@@ -4769,6 +4769,9 @@ HD.mates = function(g, tNot)
   end
   return r
 end
+-- this player is painting the ground, or its tool has not closed its step yet: a moment, with its tool left alone. (A step opened by what another
+-- player does is closed by strokeEnd: what would close it waits behind)
+HD.closed = function(n) for _ = 1, n do if not HD.US.tOpen or nTerOpen > 0 then return end coroutine.yield() end end
 HD.undoTold = function(a)
   -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
   -- (an even number: something is done again)
@@ -4776,6 +4779,7 @@ HD.undoTold = function(a)
     if a[2] == "+" then uncovered("an undo this game could not do") end
     return "REFUSED|" .. a[1]
   end
+  if a[3] == "back" then HD.closed(300) end
   acquire() wait(idle)
   -- (a change of this player made just now and not told yet: the others must hear of it before they hear that it is undone)
   for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end
@@ -4785,7 +4789,6 @@ HD.undoTold = function(a)
   local tSay, tNames = {}, {}
   -- (a change taken back: not when anything of another player would go with it here. Its game shares its zoo then)
   if a[3] == "back" then
-    for _ = 1, 300 do if not HD.US.tOpen then break end coroutine.yield() end   -- (this player is painting the ground: a moment)
     while MPZ.bFrozen do coroutine.yield() end
     if not HD.US:Only(a[2]) then L("undo: not here, something else would go with it") return "REFUSED|" .. a[1] .. "|" .. a[2] end
   end
@@ -4887,14 +4890,13 @@ H.TAKEBACK = function(a)
   local sKey, US = tostring(a[2]), HD.US
   local function no(s) L("not taken back, " .. s) uncovered("a change the other game could not make: " .. tostring(a[3])) return "OK|TAKEBACK|no" end
   if a[4] == "late" then return no("a player does not answer") end
+  HD.closed(600)
   acquire() wait(idle)
   for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end   -- (see undoTold)
   while MPZ.bFrozen do coroutine.yield() end   -- (this player opened the hub meanwhile)
   wait(idle) strokeEnd()
   HD.undoCheck()
   if (US.tN[sKey] or 0) % 2 == 1 then return "OK|TAKEBACK|undone" end
-  -- (the answer may come before this game has closed the step; or this player is painting the ground: a moment)
-  for _ = 1, 600 do if not US.tOpen then break end coroutine.yield() end
   if not US:Above(sKey) then return no("it is not the last thing its player did, or this player is in the middle of something") end
   if HD.undoRide() and not HD.leaveTrack() then return no("a ride is being built") end
   local n = US:Above(sKey)
@@ -5095,7 +5097,7 @@ HD.atTools(function()
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
             if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then HD.bpNone(k, a.sKey) end
-            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" and not HD.takeBack(k, a, s) then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and (a[1] == "REFUSED" or a[1] == "ERROR") and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
