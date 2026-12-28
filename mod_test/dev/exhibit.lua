@@ -135,21 +135,29 @@ MPZ.Coop.H.EXA = function(a)
       table.remove(tMissing, i)
     end
   end
-  local nOut = 0
+  local nOut, bKill = 0, false
   if not bPart then
     for g, x in pairs(tExtra) do
       if M.tSince[g] and now() - M.tSince[g] > 15 then   -- (one this player moved a moment ago: the host may not know yet)
         local ok, r
         M.tKilled = M.tKilled or {}
         -- dead at the host: it dies here too, for its memorial; taken away when it is still there the next time
-        if tDead[g] and not M.tKilled[g] then M.tKilled[g] = true ok, r = pcall(X.KillAnimal, X, x.e) else ok, r = pcall(X.TryDestroyExhibitAnimalEntity, X, x.uid) end
+        if tDead[g] and not M.tKilled[g] then
+          -- (a guest's game lets no exhibit animal die: seen in the real game on 28/12/2026, the call does nothing then)
+          if not bKill then bKill = true pcall(X.SetDisableExhibitAnimalDeath, X, false) end
+          M.tKilled[g] = true ok, r = pcall(X.KillAnimal, X, x.e)
+        else ok, r = pcall(X.TryDestroyExhibitAnimalEntity, X, x.uid) end
         nOut = nOut + 1
         L(g:sub(1, 12) .. " (" .. x.sp .. ") " .. (tDead[g] and "died at the host's" or "is no longer in the host's exhibits") .. ", goes here -> " .. tostring(ok) .. " " .. tostring(r))
       end
     end
   end
   M.nGone = M.nGone + nOut
-  if nOut > 0 then for _ = 1, 5 do coroutine.yield() end if MPZ.nExhibitGen ~= nGen then return "OK|EXA|stopped" end end   -- (their resting points are free then)
+  if nOut > 0 then
+    local bGone = true
+    for _ = 1, bKill and 60 or 5 do coroutine.yield() if MPZ.nExhibitGen ~= nGen then bGone = false break end end
+    if bKill and bGone then pcall(X.SetDisableExhibitAnimalDeath, X, true) end
+    if MPZ.nExhibitGen ~= nGen then return "OK|EXA|stopped" end end   -- (their resting points are free then)
   local tDo = {}
   for g in pairs(M.tTry) do if not tHost[g] then M.tTry[g] = nil end end
   for _, d in ipairs(tMissing) do

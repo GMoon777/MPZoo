@@ -40,8 +40,8 @@ W = { animals = A, habitat = { GetHabitats = function() return { nOff + 900 } en
     GetVacantRestingPointCount = function() local n = NREST or 10 for _, a in pairs(EX) do if a.sex ~= 2 then n = n - 1 end end return n end, GetDeadAnimalIDsForUI = function() return EXDEAD end,
     AddAnimalToExhibit = function(_, x, sp, bMale) return EXADD(sp, bMale and 0 or 1, "new", 2) end, AddColonyAnimalToExhibit = function(_, x, sp) return EXADD(sp, 2, "", 1) end,
     SetExhibitAnimalNameUsingUID = function(_, u, s) for _, a in pairs(EX) do if a.uid == u then a.sName = s end end end, SetExhibitAnimalUsingContraceptiveUsingUID = function(_, u, b) for _, a in pairs(EX) do if a.uid == u then a.con = b end end end,
-    KillAnimal = function(_, e) EXDEAD[#EXDEAD + 1] = EX[e].uid EX[e] = nil end, TryDestroyExhibitAnimalEntity = function(_, u) for e, a in pairs(EX) do if a.uid == u then EX[e] = nil end end return true end,
-    SetDisableMating = function() end, SetDisableExhibitAnimalDeath = function() end, SetDisableExhibitAnimalAgeDeath = function() end }, placement = { GetPartResourceName = function() end } }
+    SetDisableExhibitAnimalDeath = function(_, b) NODEATH = b end, KillAnimal = function(_, e) if NODEATH then return end EXDEAD[#EXDEAD + 1] = EX[e].uid EX[e] = nil end, TryDestroyExhibitAnimalEntity = function(_, u) for e, a in pairs(EX) do if a.uid == u then EX[e] = nil end end return true end,
+    SetDisableMating = function() end, SetDisableExhibitAnimalAgeDeath = function() end }, placement = { GetPartResourceName = function() end } }
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end }, entity = { HaveRequestsCompleted = function(t) t[1] = t[1] + 1 return t[1] > 3 end },
   task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) end, YieldFrame = function() coroutine.yield() return false end } }
 LIB = { n = 0 }

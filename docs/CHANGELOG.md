@@ -5,12 +5,14 @@
 Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
 them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Thank you!
 
-- **A birth, a death, a sale or a purchase no longer makes anybody load the zoo.** Until now each birth in the host's zoo sent the whole zoo
-  to every guest again. The guests' games now make the new animal themselves: same species, sex, place, name, colours, genes and age. The
-  animals a guest brings from the hub reach the host, then the others, the same way. When a game cannot make one of them, the zoo is sent as
-  before. (idea and search of the genes by GMoon777)
-- **The same for the exhibits.** There the age, the colours and the genes of a new animal are only right after the next load: the game has no
-  way to set them.
+- **A birth, a death or a sale in the host's zoo no longer makes the guests load it again.** Until now each birth sent the whole zoo to every
+  guest. Their games now make the new animal themselves: same species, sex, place, name, colours, genes and age. When a game cannot make it,
+  the zoo is sent as before; so it is for an animal the host keeps in storage for more than five minutes. (idea and search of the genes by
+  GMoon777)
+- **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat. The price is
+  taken once every one of them is there with its genes. Exhibit animals a guest brings still come with its whole zoo.
+- **Births, deaths and sales in the host's exhibits come without a load too.** The game has no way to set the age, the colours and the genes of
+  such an animal: in the guests' zoos they are right after the next load only.
 - **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
   game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
   sent when that did not help. (GMoon777)
