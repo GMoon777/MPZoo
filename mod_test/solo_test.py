@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -225,6 +225,26 @@ if 'own' in DO:
     act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a); settle(2); d = theirs(2); n = val(1, "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) == '%s' then n = n + 1 end end return n end)()" % ALOE); r = ctrl('Undo')
     n2 = val(1, "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) == '%s' then n = n + 1 end end return n end)()" % ALOE); new = [x.split('\x1d')[1] for x in r if x.startswith('PARTS|PLACE')]; check('... une demolition aussi : l\'objet est refait a sa place', int(n2) == int(n) + 1 and new and val(1, POS % new[0]) == p0 and val(1, HAS % d) == ALOE, (n, n2, r))
     r = ctrl('Undo'); r2 = ctrl('Undo'); print('  ', val(1, 'MPZ.OwnUndo.State()'), r, r2); check('le zoo n\'est pas renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (val(1, SYNCS), errors()))
+if 'ride' in DO:
+    # a track that came out otherwise in the other game: it is told whole, and only what differs is changed (trackmsg.lua, M.Fix)
+    PR = "(function() local e = MPZ.SetSync.RideAt('%s') return MPZ.TrackMsg.Print(api.track.GetTrackHolder(e)) end)()"; NUMS = "(function() local w, r = api.track.CreateSelectionOfWholeTrack(api.track.GetTrackHolder(MPZ.SetSync.RideAt('%s'))), {} for i = 1, w:GetLength() do r[#r + 1] = tostring(w:GetSection(i)) end return table.concat(r, ',') end)()"
+    k = len(g.got)
+    for x, z in ((-420, -250), (-420, -400), (330, -250), (250, -420)):
+        lua(1, "MPZ.tRide={sType='Steam_Train',x=%d,z=%d,bLoop=true} return dofile('%st_ride.lua')" % (x, z, D), 4); t = time.time()
+        while time.time() - t < 90 and (val(1, 'MPZ.sRide') or 'running') == 'running': g.pump(1)
+        if val(1, 'MPZ.sRide').startswith('DONE'): break
+    check('un manege en boucle est pose', val(1, 'MPZ.sRide').startswith('DONE'), val(1, 'MPZ.sRide')); p = g.wait('RPRINT|', 30, k); settle(3); p = [x for x in g.got[k:] if x.startswith('RPRINT|')]; p = told(p[-1]) if p else ''; RK = p.split('|')[1] if p else ''; print('  ', p)
+    k = len(g.got); g.send('REFUSED|RPRINT|the track is not the same here|' + RK); f = g.wait('RFIX|', 20, k); f = told(f) if f else ''; b = f.split('|'); check('l\'autre joueur a une autre voie : l\'hote la dit en entier', len(b) == 5 and b[3] == p.split('|')[2] and not [x for x in g.got[k:] if x.startswith('RESYNC')], (f[:200], p)); pieces = b[2].split(';') if len(b) == 5 else []; print('   %d morceaux, %d octets' % (len(pieces), len(f)))
+    g.send('OK|RFIX'); free = [i for i, x in enumerate(pieces) if x[0] != 'T']; p0 = val(1, PR % RK); short = lambda x: x.rsplit('!', 2)[0] + '!!'
+    def fix(name, op, n):
+        k, _ = tell('TRACK|%s|%s' % (RK, op)); r = g.wait('OK|TRACK', 30, k) or g.wait('REFUSED|TRACK', 1, k); settle(3); p1 = val(1, PR % RK); before = set(val(1, NUMS % RK).split(','))
+        k, _ = tell(f); q = g.wait('OK|RFIX', 40, k) or g.wait('REFUSED|RFIX', 1, k) or g.wait('ERROR|RFIX', 1, k); settle(3); after = set(val(1, NUMS % RK).split(','))
+        check(name, r and r.startswith('OK') and p1 != p0 and q and q.startswith('OK') and val(1, PR % RK) == p0 and len(after - before) <= n, (r, q, p0, p1, val(1, PR % RK), len(after - before)))
+    if len(free) > 4:
+        m = free[len(free) // 2]; fix('un morceau manque : refait a sa place, lui seul', 'D~0~' + short(pieces[m]), 1); fix('... trois morceaux de suite', 'D~0~' + ';'.join(short(pieces[i]) for i in free[1:4]), 3)
+        c = pieces[m].rsplit('!', 1); tag = c[1].split('=')[0] or 'Primary'; k, _ = tell('RIDECOL|%s|S|%s|0.9,0.1,0.1|%s' % (RK, tag, short(pieces[m]))); g.wait('OK|RIDECOL', 15, k); settle(2); k, _ = tell(f); q = g.wait('OK|RFIX', 40, k) or g.wait('REFUSED|RFIX', 1, k); settle(2); check('... une couleur', q and q.startswith('OK') and val(1, PR % RK) == p0, (q, tag))
+    k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = true api.undo.Undo() return 1', 3); r = g.wait('RPRINT|', 30, k); check('annuler un manege repare : les voies sont comparees de nouveau', r is not None, [x[:80] for x in g.got[k:]]); lua(1, 'MPZ.bNoOwnUndo = nil return 1', 2)
+    check('le jeu tient, le zoo n\'est pas renvoye', val(1, SYNCS) == n0, (n0, val(1, SYNCS)))
 if 'old' in DO:
     # the host takes back something it built before this guest loaded the zoo: the guest has nothing to undo, its parts are compared
     if g.keep: g.keep.close(); g.keep = None   # (the zoo sent again below is not the one to keep)
