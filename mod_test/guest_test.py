@@ -40,6 +40,7 @@ class Host:
         if a[0] in ('PARTS', 'PLACE'): self.send('OK|%s|%s' % (a[0], ','.join('%s:%d' % (x, 9100000 + int(x)) for x in re.findall('PLACE\x1d(\\d+)', s)) if a[0] == 'PARTS' else '%s|%d' % (a[1], 9100000 + int(a[1]))))
         elif a[0] in ('MOVE', 'DELETE'): self.send('OK|%s|%s' % (a[0], a[1]))
         elif a[0] in ('UNDO', 'REDO', 'CHUNKS', 'BARRIER', 'PATH', 'LPRINT', 'HPRINT', 'TERRAIN', 'CKPT', 'LAKE', 'STAMP', 'SET'): self.send('OK|' + a[0])
+        elif s.startswith('IDS|ASK'): self.send('IDS|LIST||')   # (the parts of the zoo as it was sent are left alone: only those built since have a number. Without an answer the game keeps what it builds)
         if a[0] not in ('KA', 'PONG'): self.got.append(s)
     def wait(self, prefix, sec=30, since=0):
         t = time.time()
