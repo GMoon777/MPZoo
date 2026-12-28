@@ -617,8 +617,10 @@ MPZ.Coop.H.NAMES = function(a)
   local ok, err = pcall(function()
     local tE = {}
     for e, k in pairs(named()) do tE[k] = e end
+    M.tHostName = {}
     for k, s in (a[2] or ""):gmatch("([^=;]+)=([^;]*)") do
       s = unhexed(s)
+      M.tHostName[k] = s   -- (animalsync.lua: said beside this game's own name when a player picks a habitat)
       local e = tE[k]
       local sHere = e and api.ui2.GetEntityName(e)
       if e and sHere ~= s then
@@ -626,8 +628,11 @@ MPZ.Coop.H.NAMES = function(a)
         tNameDone[sId] = (tNameDone[sId] or 0) + 1
         if tNameDone[sId] <= 3 then
           M.fnName(e, s)
-          L("name as in the host's game: " .. tostring(sHere) .. " is " .. s .. " at " .. k)
-        end
+          -- (only a name the game does not take is given up. One the game changed again by itself was, after three times, and two habitats could have
+          -- each other's name in one player's game from then on)
+          if api.ui2.GetEntityName(e) == s then tNameDone[sId] = nil end
+          L("name as in the host's game: " .. tostring(sHere) .. " is " .. s .. " at " .. k .. (api.ui2.GetEntityName(e) == s and "" or ", NOT TAKEN: " .. tostring(api.ui2.GetEntityName(e))))
+        elseif tNameDone[sId] == 4 then L("another name than in the host's game for good: " .. tostring(sHere) .. ", not " .. s .. ", at " .. k) end
       end
     end
   end)

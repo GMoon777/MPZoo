@@ -98,4 +98,21 @@ check('one the host\'s game can\'t make: told again, said once, the whole zoo is
 L.execute('MADE = {} HZ.newt = 1 NOGO = false LATE = false round()'); check('... the host\'s own new animals are made here meanwhile, and it stays', L.eval('#MADE') == 1 and 'yak' in zoo(), (L.eval('#MADE'), zoo()))
 L.execute('turn() turn()'); check('... and made as soon as the host\'s game can', L.eval('#MADE') == 2 and L.eval('MPZ.Link.tGive') is None, L.eval('#MADE'))
 L.execute('MPZ.Link.bHandoffPending = false MPZ.Link.tNew = {}'); check('an exhibit animal goes with the whole zoo', L.eval('MPZ.Drift.Give({ ["4711"] = true }, { ["4711"] = true })') is False)
+# animals in the host's storage are in a guest's too after a load: whoever takes them out, and in whatever order, there is one (two sharks were four, 28/12/2026)
+L.execute('''function begin(h, g) NOGO, LATE, MPZ.tTwin, MADE, BOXED = false, false, {}, {}, {} HZ, GZ = h, g Z = GZ
+    local K = MPZ.Link K.tGot, K.tGive, K.tNew, K.tBefore = nil, nil, {}, nil MPZ.Drift.tTwinTry = {} end
+  function give(g) Z = GZ GZ[g] = 1 MPZ.Link.tNew = { [g] = true } MPZ.Drift.Give(MPZ.Link.tNew, {}) turn() turn() MPZ.Link.tNew = {} end
+  function hostlook() Z = HZ local tw, p = MPZ.tTwin, MPZ.sCoopPeer MPZ.tTwin, MPZ.sCoopPeer = {}, nil local n = MPZ.Drift.OneEach() MPZ.tTwin, MPZ.sCoopPeer = tw, p Z = GZ return n end
+  function calm() for _ = 1, 4 do hostlook() round() end return keys(HZ) .. " / " .. keys(GZ) end
+  function as() local r = {} for g in pairs(GZ) do r[#r + 1] = MPZ.tTwin[g] or g end table.sort(r) return table.concat(r, " ") end
+  begin({ a = 1 }, { a = 1 }) give("shark")''')
+c = L.eval('MPZ.tTwin.shark'); check('a guest takes a stored animal out: the host makes one like it', c and zoo() == 'a shark' and L.eval('keys(HZ)') == 'a ' + c, L.eval('calm()'))
+L.execute('HZ.shark = 1 BOXED.shark = true hostlook()'); check('... the host takes out its own, still in its crate: nothing goes yet', L.eval('HZ[MPZ.tTwin.shark]') == 1)
+L.execute('BOXED.shark = nil'); check('... at home: one shark in both games, the real one', L.eval('calm()') == 'a shark / a shark' and L.eval('MPZ.tTwin.shark') is None, L.eval('calm()'))
+L.execute('begin({ a = 1, shark = 1 }, { a = 1 }) round()'); check('the host first: the guest has one like it', L.eval('as()') == 'a shark')
+L.execute('give("shark")'); check('... then the guest takes its own out: no second one anywhere', L.eval('calm()') == 'a shark / a shark' and L.eval('#MADE') == 1, (L.eval('calm()'), L.eval('#MADE')))
+L.execute('begin({ a = 1 }, { a = 1 }) give("shark") C = MPZ.tTwin.shark HZ[C] = nil GZ.shark = nil give("shark")')   # to storage by all, and out again by the guest
+check('stored again and taken out again by the guest: one in both games, known by the host\'s GUID', L.eval('calm()') == L.eval('"a " .. MPZ.tTwin.shark .. " / a shark"') and L.eval('HZ[MPZ.tTwin.shark]') == 1, (L.eval('calm()'), L.eval('keys(MPZ.tTwin)')))
+L.execute('HZ[C] = 1'); check('... the host takes the first copy out of storage too: still one', L.eval('calm()').count(' ') == 4 and L.eval('as()') == L.eval('keys(HZ)'), L.eval('calm()'))
+L.execute('HZ.shark = 1'); check('... and the real one: still one', L.eval('calm()').startswith('a shark / a ') and L.eval('as()') == 'a shark', L.eval('calm()'))
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

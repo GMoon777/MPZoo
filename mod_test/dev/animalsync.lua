@@ -95,7 +95,8 @@ for sApi, t in pairs(tCalls) do
           if not sKey then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": destination " .. tostring(v) .. " has no key") return nil end
           s = "k" .. sKey
           local okN, sName = pcall(function() return api.ui2.GetEntityName(v) end)
-          L(tostring(g):sub(1, 8) .. " is sent to " .. tostring(okN and sName) .. " (" .. sKey .. ")")
+          local sHost = MPZ.SetSync.tHostName and MPZ.SetSync.tHostName[sKey]
+          L(tostring(g):sub(1, 8) .. " is sent to " .. tostring(okN and sName) .. " (" .. sKey .. ")" .. (sHost and sHost ~= sName and ", which the host calls " .. sHost or ""))
         else s = enc(v) end
         if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
         a[i] = s

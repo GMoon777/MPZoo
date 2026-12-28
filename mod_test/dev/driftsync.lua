@@ -104,6 +104,7 @@ local function compute(Y)
   local t = {}
   t.parts = partsNoOrder(Y)
   if not t.parts then return nil end
+  if M.OneEach then pcall(M.OneEach) end
   local ok, a = pcall(animals) t.animals = ok and a or "?"
   local ok2, s = pcall(staff) t.staff = ok2 and s or "?"
   t.zones = "-"
@@ -271,7 +272,7 @@ M.Sharing = sharing
 -- goes by that one in every message. Its genes and its age come right with the next load. Births, deaths and sales stay the host's word, so the
 -- twin's own values decide nothing. link.lua goes by the real GUIDs: a zoo with twins never takes the place of the host's.
 MPZ.tTwin = MPZ.tTwin or {}   -- GUID here -> GUID at the host
-MPZ.IsTwin = function(gHost) for _, g in pairs(MPZ.tTwin) do if g == gHost then return true end end return false end
+MPZ.IsTwin = function(gHost) for _, g in pairs(MPZ.tTwin or {}) do if g == gHost then return true end end return false end
 M.tTwinTry = {}
 M.AskTwins = function(tHost, mine, bWay)   -- -> how many of them can't be made here
   local r, nNot = {}, 0
@@ -333,6 +334,39 @@ local function make(s)
     pcall(A.SetAppearanceColourValue, A, e, tonumber(sCol)) pcall(A.SetAppearancePatternValue, A, e, tonumber(sPat))
   end, sSpecies
 end
+-- The host's zoo comes to a guest with what is in its Animal Storage, so one animal can be taken out of storage in several games. A guest did, the
+-- host made a copy of it, half an hour later the host took out the animal itself, and two sharks were four (28/12/2026). K.tGot tells which animal
+-- here stands for which GUID: once the real one is in its habitat, the copy goes.
+M.OneEach = function()
+  local K = MPZ.Link
+  if MPZ.sCoopPeer or not (K and K.tGot and next(K.tGot)) then return 0 end
+  local mine, n = guids(), 0
+  for g in pairs(K.tGot) do
+    if mine[g] and describe(mine[g], g) then
+      local h, tSeen = K.tGot[g], { [g] = true }
+      while h and not tSeen[h] do   -- (a copy may have been in storage too, and have a copy of its own)
+        tSeen[h] = true
+        if mine[h] then
+          local ok, err = pcall((MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"]) or A.RemoveAnimal, A, mine[h])
+          L("animal " .. g:sub(1, 8) .. " came out of storage here, its copy " .. h:sub(1, 8) .. " goes -> " .. tostring(ok) .. " " .. tostring(err or ""))
+          if ok then mine[h] = nil n = n + 1 end
+        end
+        h = K.tGot[h]
+      end
+    end
+  end
+  return n
+end
+-- the animal of this zoo that stands for that GUID: itself, or the copy made of it; nil: none yet
+local function standsFor(g, mine)
+  local K, h, tSeen = MPZ.Link, g, {}
+  while h and not tSeen[h] do
+    if mine[h] then return h end
+    tSeen[h] = true
+    h = K.tGot[h]
+  end
+  return K.tGot[g]
+end
 MPZ.Coop.H.TWINQ = function(a)
   if MPZ.sCoopPeer then return "REFUSED|TWINQ|guest" end
   local mine, r = guids(), {}
@@ -375,12 +409,13 @@ MPZ.Coop.H.NEWA = function(a)
   local X = MPZ.Exhibit
   if X then
     local t = {}
-    for s in tostring(a[3] or ""):gmatch("[^;]+") do if X.Is(s) and not K.tGot[s:match("^(.-)~")] then t[#t + 1] = s end end
+    for s in tostring(a[3] or ""):gmatch("[^;]+") do local g = s:match("^(.-)~") if X.Is(s) and not K.tGot[g] then if X.Here(g) ~= nil then K.tGot[g] = g else t[#t + 1] = s end end end
     for g, h in pairs(X.Make(t)) do K.tGot[g] = h end
   end
   for s in tostring(a[3] or ""):gmatch("[^;]+") do
     local g = s:match("^(.-)~")
-    if g and not K.tGot[g] and not (X and X.Is(s)) then
+    local bEx = X and X.Is(s)
+    if g and not bEx and not standsFor(g, guids()) then
       local e, gHere, fLook, sSpecies = make(s)
       if e then
         K.tGot[g] = gHere
@@ -389,7 +424,7 @@ MPZ.Coop.H.NEWA = function(a)
         L("animal " .. g:sub(1, 8) .. " (" .. sSpecies .. ") a guest brought from the hub made here: " .. gHere:sub(1, 8))
       end
     end
-    if g then r[#r + 1] = g .. "=" .. (K.tGot[g] or "") end
+    if g then r[#r + 1] = g .. "=" .. ((bEx and K.tGot[g] or not bEx and standsFor(g, guids())) or "") end
   end
   local sBill, sCash, sCc = tostring(a[2] or ""):match("^(.-)~(.-)~(.*)$")
   if sBill and sBill ~= "" and not K.tPaid[sBill] then
@@ -426,7 +461,11 @@ MPZ.Coop.H.NEWB = function(a)
         MPZ.tExTwin[g] = h
         if MPZ.tExKnown then MPZ.tExKnown[h] = true end
       elseif mine[g] and not mine[h] then
-        MPZ.tTwin[g] = h
+        -- (told under a GUID of the host's: it was in storage, and stands here under one of its own)
+        local gOwn = g
+        for x, y in pairs(MPZ.tTwin or {}) do if y == g then gOwn = x end end
+        MPZ.tTwin[gOwn] = h
+        if K.tNew then K.tNew[gOwn] = nil end
         if MPZ.Gene and MPZ.Gene.Share then MPZ.tReal[g] = true MPZ.Gene.Share(h) end
       end
     elseif G.want[g] then G.bad[g] = (G.bad[g] or 0) + 1 bBad = true end
@@ -456,7 +495,10 @@ M.Give = function(tNew, tPlaced, nCash, nCc, bOnly)   -- (bOnly: these, others a
   local tWant = {}
   local ex = MPZ.Exhibit and not MPZ.bNoExhibitTwins and MPZ.Exhibit.List() or {}
   for g in pairs(tNew or {}) do
-    if mine[g] or ex[g] then tWant[g] = true
+    -- (link.lua goes by the GUID here. One that was put in storage and taken out again goes by the host's: without this the whole zoo was shared)
+    local gHost = MPZ.tTwin and MPZ.tTwin[g]
+    if gHost and mine[gHost] then tWant[gHost] = true
+    elseif mine[g] or ex[g] then tWant[g] = true
     elseif tPlaced and tPlaced[g] then L("an exhibit animal among the new ones: the whole zoo is shared") return false end
   end
   for g in pairs(bOnly and {} or mine) do if K.tBefore and not K.tBefore[g] and not (MPZ.IsTwin and MPZ.IsTwin(g)) then tWant[g] = true end end
@@ -501,6 +543,20 @@ MPZ.Coop.H.DRIFTA = function(a)
   if sharing() then return "OK|DRIFTA" end
   local tHost, nHost = {}, 0
   for g in (a[2] or ""):gmatch("[^,]+") do tHost[g] = true nHost = nHost + 1 end
+  -- An animal this player has itself, while the host's game had a copy of it that is gone now: it is itself again. The other way round, one that
+  -- came out of storage here while one like it was here already: the one made here goes.
+  do
+    local tReal = {}
+    for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do tReal[tostring(A:EntityIDToAnimalGUID(id))] = id end
+    for x, y in pairs(MPZ.tTwin or {}) do if tReal[x] and tHost[x] and not tHost[y] then MPZ.tTwin[x] = nil end end
+    local tOut = {}
+    for x, y in pairs(MPZ.tTwin or {}) do if x ~= y and tReal[x] and tReal[y] and MPZ.tTwin[y] == nil then tOut[#tOut + 1] = x end end
+    for _, x in ipairs(tOut) do
+      local ok, err = pcall((MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"]) or A.RemoveAnimal, A, tReal[x])
+      L("animal " .. MPZ.tTwin[x]:sub(1, 8) .. " is here itself, the one made in its place goes -> " .. tostring(ok) .. " " .. tostring(err or ""))
+      if ok then MPZ.tTwin[x] = nil end
+    end
+  end
   local mine, tExtra, nMissing = guids(), {}, 0
   for g, id in pairs(mine) do if not tHost[g] then tExtra[#tExtra + 1] = { g, id } end end
   for g in pairs(tHost) do if not mine[g] then nMissing = nMissing + 1 end end
