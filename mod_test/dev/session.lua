@@ -58,7 +58,13 @@ local function who()
     local H = W.animalsDataHelpers
     for _, e in pairs(H:GetAllAnimalEntities(H.AnimalListType_Habitat)) do
       local hOwn, hAt = W.animals:GetAssignedHabitatEntityID(e), nil
-      pcall(function() hAt = W.habitat:GetHabitatContainingPoint(W.transform:GetTransform(e):GetPosition(), true, 0.01) end)
+      -- (its body: the place of the animal's own entity stays where it was made or loaded, and eleven animals were said to stand in a habitat
+      -- they had left long ago; real game, 28/12/2026)
+      pcall(function()
+        local v = W.animals:GetAnimalVisual(e)
+        local p = v and W.transform:CalculateWorldPosition(v)
+        if p and math.abs(p:GetX()) + math.abs(p:GetZ()) > 1 then hAt = W.habitat:GetHabitatContainingPoint(p, true, 0.01) end
+      end)
       if tIn[e] ~= hOwn or (hAt and hAt ~= 0 and hAt ~= hOwn) then
         r[#r + 1] = "ODD " .. tostring(W.animals:GetSpecies(e)) .. " " .. tostring(W.animals:EntityIDToAnimalGUID(e)):sub(1, 8) .. " belongs to " .. name(hOwn) .. ", listed in " .. name(tIn[e]) .. ", stands in " .. name(hAt)
       end
