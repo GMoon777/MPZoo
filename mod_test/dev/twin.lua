@@ -5,7 +5,7 @@
 -- function of the game sets, are written by the library once it has found the animal by all that is known about it (src/mpzgene.c).
 -- Births, deaths and sales stay the host's word. A load makes every twin the host's own animal again: the names below end with the session.
 --   TWINQ|guid,guid...                      a guest asks for what it needs to make them
---   TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...|guid,...   those the host's game has in a habitat | those not in one yet
+--   TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...|guid,guid+...   those the host's game has in a habitat | those not in one yet (+: in storage)
 --   GENEQ|guid,...                          a guest asks for the genes of the twins it made
 --   GENEA|guid~72 genes~age in seconds~12 more;...
 -- A guest that brought animals from the hub has the host make them the same way, instead of handing its whole zoo over:
@@ -21,7 +21,7 @@ MPZ.Twin = T
 MPZ.nTwinGen = (MPZ.nTwinGen or 0) + 1
 local nGen = MPZ.nTwinGen
 T.nTries = 6
-T.nKept, T.tKept = 300, {}   -- (those the host keeps in storage: this player could not place them)
+T.nKept, T.tKept, T.tStored = 300, {}, {}   -- (those in no habitat at the host's: since when, and when it last said they are in storage)
 local function L(s) MPZ.log("TWIN " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function guest() return MPZ.sCoopPeer ~= nil end
@@ -129,7 +129,7 @@ end
 T.Ask = function(tHost, mine)
   local r, nNot = {}, 0
   for g in pairs(tHost) do
-    if not mine[g] then
+    if not mine[g] and not (T.tStored[g] and now() - T.tStored[g] < 60) then   -- (in storage: asked about again a minute later, the others first)
       if (T.tTry[g] or 0) >= T.nTries or T.tKept[g] and now() - T.tKept[g] > T.nKept then nNot = nNot + 1
       elseif #r < 5 then T.tTry[g] = (T.tTry[g] or 0) + 1 r[#r + 1] = g end
     end
@@ -137,13 +137,24 @@ T.Ask = function(tHost, mine)
   if #r > 0 then MPZ.Coop.N.send("TWINQ|" .. table.concat(r, ",")) end
   return nNot
 end
+-- in storage, at the vet's, in quarantine or on its way: nobody sees it in the zoo, and it is made in the other games once it is in a habitat.
+-- (It used to send the zoo after five minutes.)
+local function stored(g)
+  for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
+    if MPZ.GuidOf(e) == g then
+      local ok, n = pcall(function() return A:IsAlive(e) and A:GetCurrentLocationType(e) or nil end)
+      return ok and n ~= nil and (n == A.CurrentLocationType_TradeCentre or n == A.CurrentLocationType_Quarantine or n == A.CurrentLocationType_VetSurgery or n == A.CurrentLocationType_BeingCarried)
+    end
+  end
+  return false
+end
 MPZ.Coop.H.TWINQ = function(a)
   if guest() then return "REFUSED|TWINQ|guest" end
   local mine, r, w = live(), {}, {}
   for g in tostring(a[2] or ""):gmatch("[^,]+") do
     if #r + #w >= 5 then break end
     local s = mine[g] and T.Describe(mine[g], g)
-    if s then r[#r + 1] = s else w[#w + 1] = text(g) end
+    if s then r[#r + 1] = s else w[#w + 1] = text(g) .. (stored(g) and "+" or "") end
   end
   return "TWINA|" .. table.concat(r, ";") .. "|" .. table.concat(w, ",")
 end
@@ -156,11 +167,14 @@ MPZ.Coop.H.TWINA = function(a)
     if g and not live()[g] then
       local e, sWhy = T.Make(s)
       if MPZ.nTwinGen ~= nGen then return "OK|TWINA|stopped" end
-      if e then n = n + 1 T.tTry[g], T.tKept[g] = nil, nil end
+      if e then n = n + 1 T.tTry[g], T.tKept[g], T.tStored[g] = nil, nil, nil end
       L("animal " .. g:sub(1, 8) .. " of the host's " .. (e and "made here, no load" or "could not be made here: " .. tostring(sWhy)))
     end
   end
-  for g in tostring(a[3] or ""):gmatch("[^,]+") do T.tTry[g] = math.max(0, (T.tTry[g] or 1) - 1) T.tKept[g] = T.tKept[g] or now() end   -- (in storage or in a crate there: made once it is out)
+  for g, sIn in tostring(a[3] or ""):gmatch("([^,+]+)(%+?)") do   -- (in storage or in a crate there: made once it is out)
+    T.tTry[g] = math.max(0, (T.tTry[g] or 1) - 1)
+    if sIn == "+" then T.tKept[g], T.tStored[g] = nil, now() else T.tKept[g], T.tStored[g] = T.tKept[g] or now(), nil end
+  end
   if MPZ.Drift then MPZ.Drift.tMine = nil if MPZ.Drift.tBad then MPZ.Drift.tBad.animals = 0 end end
   return "OK|TWINA|" .. n
 end

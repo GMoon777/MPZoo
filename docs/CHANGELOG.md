@@ -7,8 +7,8 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
 
 - **A birth, a death or a sale in the host's zoo no longer makes the guests load it again.** Until now each birth sent the whole zoo to every
   guest. Their games now make the new animal themselves: same species, sex, place, name, colours, genes and age. When a game cannot make it,
-  the zoo is sent as before; so it is for an animal the host keeps in storage for more than five minutes. (idea and search of the genes by
-  GMoon777)
+  the zoo is sent as before. An animal the host keeps in storage reaches the others once it is in a habitat. (idea and search of the genes
+  by GMoon777)
 - **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat or their exhibit.
   The price is taken once every one of them is there with its genes. An animal still in its crate is waited for.
 - **An object that is not the same in two zoos is put right alone.** One bench that got lost on the way, or that one game refused, made the guest

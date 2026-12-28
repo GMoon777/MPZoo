@@ -18,7 +18,8 @@ EX, EXDEAD = {}, {}
 EXADD = function(sp, sex, sName, nWait, uid) nSeq = nSeq + 1 EX[nOff + nSeq] = { sp = sp, sex = sex, sName = sName, con = false, nWait = nWait or 0, uid = uid or ('uid-' .. (nOff + nSeq)), sGenes = tostring(nSeq % 4):rep(72), nAge = 5, nEnd = 7200, col = nSeq / 100, pat = nSeq / 200 } return nOff + nSeq end
 local function an(e) return AN[e] or error("THE GAME STOPS: no animal " .. tostring(e)) end
 ADD = function(t) nSeq = nSeq + 1 local e = nOff + nSeq t.g = t.g or ("guid-" .. e) AN[e] = t return e end
-local A = { EntityIDToAnimalGUID = function(_, e) return an(e).g end, IsAlive = function(_, e) return not an(e).bDead end, IsAnimalBoxed = function(_, e) return an(e).bBox or false end, IsEscaped = function() return false end,
+local A = { CurrentLocationType_Habitat = 1, CurrentLocationType_TradeCentre = 2, CurrentLocationType_Quarantine = 3, CurrentLocationType_VetSurgery = 4, CurrentLocationType_BeingCarried = 5,
+  GetCurrentLocationType = function(_, e) local x = an(e) return x.nLoc or x.bStore and 2 or 1 end, EntityIDToAnimalGUID = function(_, e) return an(e).g end, IsAlive = function(_, e) return not an(e).bDead end, IsAnimalBoxed = function(_, e) return an(e).bBox or false end, IsEscaped = function() return false end,
   GetAssignedHabitatEntityID = function(_, e) return an(e).h end, GetAnimalVisual = function(_, e) an(e) return e end, GetGender = function(_, e) return an(e).nG end, GetAgeStatus = function(_, e) return an(e).bAdult and 1 or 0 end,
   GetSpecies = function(_, e) return an(e).sSpecies end, GetAppearanceColourValue = function(_, e) return an(e).col end, GetAppearancePatternValue = function(_, e) return an(e).pat end, GetName = function(_, e) return an(e).sName end,
   SetName = function(_, e, s) an(e).sName = s end, SetAppearanceColourValue = function(_, e, v) an(e).col = v end, SetAppearancePatternValue = function(_, e, v) an(e).pat = v end,
@@ -104,7 +105,15 @@ check('vendu chez l\'hote pendant qu\'un autre nait : l\'un part, l\'autre arriv
 H.execute('ADD({ g = "stored", sSpecies = "Boar", nG = 0, bAdult = true, bStore = true, col = 1, pat = 1, sName = "S", sGenes = "%s", nAge = 1 })' % GENES)
 for _ in range(12): lists()
 check('un animal garde au centre d\'echange de l\'hote : attendu, le zoo n\'est pas demande', G.eval('#ASK') == 0 and 'stored' not in named(G), (named(G), G.eval('#ASK')))
-H.execute('for e, x in pairs(AN) do if x.g == "stored" then x.bStore, x.h, x.x, x.y, x.z = nil, 1900, 3, 0, 3 end end'); lists(); check('... fabrique une fois dans son habitat', 'stored' in named(G), named(G))
+n0 = G.eval('NOW')
+for _ in range(20): G.execute('NOW = NOW + 61'); lists()
+check('... garde vingt minutes : toujours pas de zoo demande', G.eval('#ASK') == 0 and 'stored' not in named(G), G.eval('#ASK'))
+n = len([w for w in WIRE if w.startswith('TWINQ')]); lists(); lists(); check('... et demande une fois par minute seulement', len([w for w in WIRE if w.startswith('TWINQ')]) == n, n)
+birth('host-3'); lists(); check('... un petit ne pendant ce temps arrive tout de suite', 'host-3' in named(G), named(G))
+H.execute('for e, x in pairs(AN) do if x.g == "stored" then x.nLoc = 1 end end')
+for _ in range(7): G.execute('NOW = NOW + 61'); lists()
+check('un animal qu\'on ne sait pas decrire et qui n\'est pas en reserve : le zoo est demande au bout de cinq minutes, comme avant', G.eval('#ASK') >= 1, G.eval('#ASK')); G.execute('ASK = {} NOW = %r' % n0); G.execute('MPZ.Twin.tKept, MPZ.Twin.tStored, MPZ.Twin.tTry = {}, {}, {} MPZ.Drift.tAsk = {}')
+H.execute('for e, x in pairs(AN) do if x.g == "stored" then x.nLoc, x.bStore, x.h, x.x, x.y, x.z = nil, nil, 1900, 3, 0, 3 end end'); lists(); check('... fabrique une fois dans son habitat', 'stored' in named(G), named(G))
 G.execute('BROKEN = true'); birth('no-way')
 for _ in range(5): lists()
 a = G.eval('#ASK'); lists(); lists(); check('le jeu refuse de le fabriquer six fois de suite : le zoo est demande, comme avant', a == 0 and G.eval('#ASK') >= 1, (a, G.eval('#ASK')))
