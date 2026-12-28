@@ -141,8 +141,9 @@ if 'twin' in DO:
     print('  ', r[:700]); check('les animaux du zoo sont decrits', len(D1) >= 1, (len(a), len(D1)))
     q = [x.split('~')[0] for x in D1]; k = len(g.got); f1 = fps(); g.send('GENEQ|' + ','.join(q)); r = g.wait('GENEA|', 40, k); f2 = fps(); G = {x.split('~')[0]: x.split('~') for x in told(r).split('|')[1].split(';')} if r else {}
     print('  ', 'images/s avant %.0f, pendant la recherche %.0f' % (f1, f2), val(1, 'MPZ.Twin.State()')); check('... et leurs genes trouves', len(G) >= 1, (r or '')[:300])
-    if D1 and G:
-        s0 = next(x for x in D1 if x.split('~')[0] in G); g0 = s0.split('~')[0]; f0 = 'aaaaaaaa-0000-0000-0000-000000000001'
+    check('... ceux de chacun', len(G) == len(D1), (len(G), len(D1)))
+    for i, s0 in enumerate(x for x in D1 if x.split('~')[0] in G):
+        g0 = s0.split('~')[0]; f0 = 'aaaaaaaa-0000-0000-0000-00000000000%d' % (i + 1); print('  ', s0.split('~')[4])
         lua(1, "MPZ.sTw=nil MPZ.Coop.AtTools(function() local e, s = MPZ.Twin.Make([[%s]]) MPZ.eTw = e MPZ.sTw = tostring(e) .. ' ' .. tostring(s) end) return 1" % s0.replace(g0, f0), 3)
         t = time.time(); r = ''
         while time.time() - t < 30 and r in ('', 'nil'): g.pump(1); r = val(1, 'tostring(MPZ.sTw)')
@@ -156,7 +157,7 @@ if 'twin' in DO:
             while time.time() - t < 45 and val(1, "tostring(MPZ.Twin.tDone['%s'])" % f0) != 'true': g.pump(1)
             x, y = val(1, see % eo).split(';'), val(1, see % 'MPZ.eTw').split(';'); print('   ensuite ', ';'.join(y), val(1, 'MPZ.Twin.State()'))
             check('... genes, nom, espece, sexe et couleurs de l\'original', x[0] == y[0] and x[2:6] == y[2:6], (x, y)); check('... et son age', abs(float(x[1]) - float(y[1])) < 0.1, (x[1], y[1])); check('... il porte le nom de l\'autre jeu', y[6] == f0, y[6])
-            settle(15); check('... il vit : quinze secondes plus tard rien n\'a change', val(1, see % 'MPZ.eTw').split(';')[0] == x[0] and alive(1))
+            settle(6); check('... il vit : six secondes plus tard rien n\'a change', val(1, see % 'MPZ.eTw').split(';')[0] == x[0] and alive(1))
             lua(1, "local A = api.world.GetWorldAPIs().animals ;(MPZ.AnimalSync.tPrev['animals:RemoveAnimal'] or A.RemoveAnimal)(A, MPZ.eTw) return 1", 3); settle(2)
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
