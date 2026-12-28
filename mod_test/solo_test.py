@@ -264,13 +264,13 @@ if 'cash' in DO:
     # in a zoo where money counts and a demolition gives back three quarters of the price (most careers): the game's Ctrl+Z gives back the whole price, one of this player's own that another player built over gives back what a demolition does
     MON = 'string.format("%.2f", api.world.GetWorldAPIs().money:GetCash())'; F = 'FAC_Guest_Toilet'
     val(1, "(function() local m = api.world.GetWorldAPIs().money m:SetUnlimitedCash(false) m:SetRefundMultiplier(0.75) MPZ.SoloC = nil return 1 end)()")
-    def undo(own): k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = %s api.undo.Undo() return 1' % ('nil' if own else 'true'), 3); settle(4)
+    def undo(own): k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = %s api.undo.Undo() MPZ.bNoOwnUndo = nil return 1' % ('nil' if own else 'true'), 3); settle(4)
     def other(n): k, _ = tell('PARTS|' + '\x1d'.join(['PLACE', str(980000 + n), 'Plant_Candelabra_Aloe_Medium_01', str(24 + 2 * n), '2.25', '-430', '0', '0', '1', '0', '1', '0', '1'])); g.wait('OK|PARTS', 15, k); settle(1)
     def cash(): return float(val(1, MON))
     def run(name, fn):
         a0 = cash(); time.sleep(4); a1 = cash(); fn(); a2 = cash(); undo(False); a3 = cash(); fn(); a4 = cash(); other(run.n); run.n += 1; b1 = cash(); undo(True); b2 = cash(); print('   %s : derive en 4 s %.2f ; action %.2f, annulee par le jeu %.2f ; action %.2f, reprise a part %.2f' % (name, a1 - a0, a2 - a1, a3 - a2, a4 - a3, b2 - b1)); return a3 - a2, b2 - b1
     run.n = 0
-    d1 = run('pose', lambda: (act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-380" % F), settle(2)))
+    d1 = run('pose', lambda: (act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-350" % F), settle(2)))
     act(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',x=20,y=2.25,z=-440"); settle(2); q = val(1, 'MPZ.nLanPart')
     d2 = run('demolition', lambda: (act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % q), settle(2)))
     check('Ctrl+Z a part d\'un batiment rend l\'argent d\'une demolition', d1[0] > 1e5 and d1[1] > 0.7 * d1[0], (d1, d2))
