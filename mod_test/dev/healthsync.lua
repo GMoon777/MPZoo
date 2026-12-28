@@ -5,6 +5,7 @@
 if MPZ.HealthSync and MPZ.HealthSync.Uninstall then pcall(MPZ.HealthSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
+local guidOf = MPZ.GuidOf or function(e) return A:EntityIDToAnimalGUID(e) end   -- (the name of an animal between the players: twin.lua)
 local M = { nSent = 0, nRecv = 0, nIll = 0, nCured = 0 }
 MPZ.HealthSync = M
 MPZ.nHealthGen = (MPZ.nHealthGen or 0) + 1
@@ -13,7 +14,7 @@ local function L(s) MPZ.log("HEALTH " .. tostring(s)) end
 local function animals()   -- those alive in a habitat, by guid
   local t = {}
   for _, h in ipairs(W.habitat:GetHabitats() or {}) do
-    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) then t[tostring(MPZ.GuidOf(e))] = e end end
+    for _, e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) then t[tostring(guidOf(e))] = e end end
   end
   return t
 end

@@ -162,7 +162,8 @@ local function shown(e)
 end
 T.Shown = shown
 local function sameGenes(a, b) return a:sub(1, 24) == b:sub(1, 24) and a:sub(37, 60) == b:sub(37, 60) end
-local function bits(v) return string.format("%08x", (string.unpack("<I4", string.pack("<f", tonumber(tostring(v)) or 0)))) end
+-- (the number itself: the game writes it with 7 digits, and by those its animal is not found)
+local function bits(v) return string.format("%08x", (string.unpack("<I4", string.pack("<f", type(v) == "number" and v or tonumber(tostring(v)) or 0)))) end
 local function ageOf(e) return (tonumber(tostring(A:GetAge(e))) or 0) * 3600 end
 -- what the library looks for. A twin was given its looks after it was made: every other try goes by those shown now
 local function described(e, nTry)

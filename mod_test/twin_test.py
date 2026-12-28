@@ -1,0 +1,103 @@
+"""The host's new animals made in a guest's game without a load (twin.lua, driftsync.lua): two simulated games and a simulated library. No game.
+  python twin_test.py"""
+import os, sys, lupa.lua53 as lupa
+HERE = os.path.dirname(os.path.abspath(__file__)); RES = []
+def check(n, c, i=''): RES.append(bool(c)); print('%s %-92s %s' % ('PASS' if c else 'FAIL', n, '' if c else str(i)[:400]), flush=True)
+def read(f): return open(os.path.join(HERE, 'dev', f), encoding='utf8').read()
+MOCK = r'''
+local nOff = ...
+local ts = tostring tostring = function(v) if math.type(v) == 'float' then return string.format('%.7g', v) end return ts(v) end   -- (as the game does: 7 digits, a value is not found again by them)
+LOG, OUT, NOW, TASKS, nSeq = {}, {}, 100, {}, 0
+AN = {}      -- entity -> { g = guid of this game, sSpecies, nG, bAdult, h, x, y, z, col, pat, sName, sGenes, nAge, bStore, bBox }
+local V = {} V.__index = V
+function V:GetX() return self.x end function V:GetY() return self.y end function V:GetZ() return self.z end
+package.preload["Vector3"] = function() return { new = function(_, x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end } end
+package.preload["Quaternion"] = function() return { Identity = 1 } end
+package.preload["TransformQ"] = function() return { FromOrPos = function(q, v) return v end } end
+local function an(e) return AN[e] or error("THE GAME STOPS: no animal " .. tostring(e)) end
+ADD = function(t) nSeq = nSeq + 1 local e = nOff + nSeq t.g = t.g or ("guid-" .. e) AN[e] = t return e end
+local A = { EntityIDToAnimalGUID = function(_, e) return an(e).g end, IsAlive = function(_, e) return not an(e).bDead end, IsAnimalBoxed = function(_, e) return an(e).bBox or false end, IsEscaped = function() return false end,
+  GetAssignedHabitatEntityID = function(_, e) return an(e).h end, GetAnimalVisual = function(_, e) an(e) return e end, GetGender = function(_, e) return an(e).nG end, GetAgeStatus = function(_, e) return an(e).bAdult and 1 or 0 end,
+  GetSpecies = function(_, e) return an(e).sSpecies end, GetAppearanceColourValue = function(_, e) return an(e).col end, GetAppearancePatternValue = function(_, e) return an(e).pat end, GetName = function(_, e) return an(e).sName end,
+  SetName = function(_, e, s) an(e).sName = s end, SetAppearanceColourValue = function(_, e, v) an(e).col = v end, SetAppearancePatternValue = function(_, e, v) an(e).pat = v end,
+  GetSpeciesPlacementOptions = function(_, s) if s ~= "Lion" and s ~= "Boar" then error("no species") end return true, false end, GetAge = function(_, e) return an(e).nAge / 3600 end,
+  GetGenes = function(_, e) local s, r = an(e).sGenes, {} for i, k in ipairs({ "tSize", "tLongevity", "x", "tFertility", "tImmunity" }) do r[k] = {} for j = 1, 12 do r[k][j] = ("ABCD"):sub(s:byte((i - 1) * 12 + j) - 47, s:byte((i - 1) * 12 + j) - 47) end end return r end,
+  GetDeadAnimalGUIDsForUI = function() return DEAD or {} end, KillAnimal = function(_, e) an(e).bDead = true DEAD = DEAD or {} DEAD[#DEAD + 1] = an(e).g end, RemoveAnimal = function(_, e) an(e) AN[e] = nil end,
+  SetDisableMating = function() end, SetDisableDeath = function() end, SetDisableAgeDeath = function() end, SetEnableEscapes = function() end, SetDisableInfection = function() end, SetDisableInjury = function() end }
+local function all(bHab) local r = {} for e, x in pairs(AN) do if not (bHab and x.bStore) then r[#r + 1] = e end end table.sort(r) return r end
+W = { animals = A, habitat = { GetHabitats = function() return { nOff + 900 } end, GetAnimalsInHabitat = function(_, h) local r = {} for e, x in pairs(AN) do if x.h == h then r[#r + 1] = e end end return r end },
+  animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function(_, k) return all(k) end },
+  transform = { CalculateWorldPosition = function(_, e) local x = an(e) return setmetatable({ x = x.x, y = x.y, z = x.z }, V) end },
+  facilities = { CreateAnimalInHabitatAtTransform = function(_, h, nG, nAdult, sSpecies, v) MADE = (MADE or 0) + 1 if BROKEN then return nil end
+    if math.type(nG) ~= "integer" or math.type(nAdult) ~= "integer" or h ~= nOff + 900 then error("THE GAME STOPS") end
+    return { nEntityID = ADD({ sSpecies = sSpecies, nG = nG, bAdult = nAdult == 1, h = h, x = v.x, y = v.y, z = v.z, col = 0.111, pat = 0.222, sName = "new", sGenes = ("1"):rep(72), nAge = 5 }), completionToken = { 0 } } end,
+    GetAllExhibitEntityIDs = function() return {} end },
+  exhibits = { SetDisableMating = function() end, SetDisableExhibitAnimalDeath = function() end, SetDisableExhibitAnimalAgeDeath = function() end }, placement = { GetPartResourceName = function() end } }
+api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end }, entity = { HaveRequestsCompleted = function(t) t[1] = t[1] + 1 return t[1] > 3 end },
+  task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) end, YieldFrame = function() coroutine.yield() return false end } }
+LIB = { n = 0 }
+MPZ = { log = function(s) LOG[#LOG + 1] = s end, tTasks = {}, SetSync = { Key = function(h) return h == nOff + 900 and "1.00,2.00,3.00#10.1" end, Find = function(s) return s == "1.00,2.00,3.00#10.1" and nOff + 900 or nil end, tPrev = {} },
+  Coop = { H = {}, tStats = {}, From = function() return 1 end, N = { send = function(s) OUT[#OUT + 1] = s end, send_to = function(k, s) OUT[#OUT + 1] = s end } },
+  N = { gene_find = function(s) if LIB.busy then return 0 end LIB.s, LIB.t, LIB.at = s, 3, {} for id in s:gmatch("(%x+),%x+,%x+,%d+;") do LIB.at[#LIB.at + 1] = tonumber(id, 16) end LIB.n = LIB.n + 1 return 1 end,
+    gene_state = function() if LIB.t > 0 then LIB.t = LIB.t - 1 return 1 end return 2 end,
+    gene_text = function() local r = "" for _, e in ipairs(LIB.at) do local x = AN[e] if x and not LIB.blind then r = r .. string.format("%08x,1,2,%s,%.1f,%s;", e, x.sGenes, x.nAge, ("0"):rep(120) .. (x.sTail or ("00"):rep(12))) else r = r .. string.format("%08x,0,0,,-1.0,;", e) end end LIB.x = r .. "2000,900" return #LIB.x end,
+    gene_word = function(i) local s = LIB.x:sub(i * 8 + 1, i * 8 + 8) return (string.unpack("<i8", s .. ("\0"):rep(8 - #s))) end,
+    gene_put = function(i, sG, nAge, sT, nNow, sLook) local x = AN[LIB.at[i + 1]] if not x or math.abs(x.nAge - nNow) > 5 then return 0 end x.sGenes, x.nAge, x.sTail = sG, nAge, sT return 102 end } }
+TICK = function(n) for _ = 1, n or 1 do NOW = NOW + 0.1 for _, co in ipairs(TASKS) do if coroutine.status(co) ~= "dead" then local ok, e = coroutine.resume(co) if not ok then error(e) end end end end end
+GIVE = function(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end if a[1] == "OK" or a[1] == "REFUSED" then return nil end
+  local h = MPZ.Coop.H[a[1]] if not h then return "ERROR|unknown " .. a[1] end local co, ok, r = coroutine.create(function() return h(a) end)
+  for _ = 1, 3000 do ok, r = coroutine.resume(co) if coroutine.status(co) == "dead" then break end end if not ok then error(r) end return r end
+'''
+def game(off, guest):
+    L = lupa.LuaRuntime(unpack_returned_tuples=True); L.eval('function(s, n) assert(load(s, "mock"))(n) end')(MOCK, off)
+    if guest: L.execute('MPZ.sCoopPeer = "host"')
+    for f in ('twin.lua', 'driftsync.lua'): L.eval('function(s, f) return assert(load(s, f))() end')(read(f), f)
+    return L
+H, G = game(1000, False), game(5000, True); WIRE = []
+def pump():
+    for _ in range(20):
+        moved = False
+        for a, b in ((H, G), (G, H)):
+            out = list(a.eval('OUT').values()); a.execute('OUT = {}')
+            for s in out:
+                if s.startswith('DRIFT|'): continue
+                moved = True; WIRE.append(s); r = b.eval('GIVE')(s)
+                if r and not r.startswith('OK|'): b.eval('function(s) OUT[#OUT + 1] = s end')(r)
+        if not moved: return
+def lists():   # the guest saw that the lists differ
+    G.execute('OUT[#OUT + 1] = "DRIFTQ"'); pump()
+def run(n=30):
+    for _ in range(n): H.execute('TICK(5)'); G.execute('TICK(5)'); pump()
+def named(L): return sorted(L.eval('(function() local r = {} for e, x in pairs(AN) do if not x.bDead then r[#r + 1] = MPZ.GuidOf(e) end end return table.concat(r, " ") end)()').split())
+GENES = '0123' * 18
+for L in (H, G): L.execute('ADD({ g = "old-1", sSpecies = "Lion", nG = 0, bAdult = true, h = %d, x = 5, y = 1, z = 5, col = 0.5, pat = 0.25, sName = "Leo", sGenes = "%s", nAge = 9000 })' % (1900 if L is H else 5900, GENES))
+G.execute('ASK = {} MPZ.Link = { sRole = "guest", Resync = function(s) ASK[#ASK + 1] = s end }')
+def birth(g, **k): H.execute('BABY = ADD({ g = "%s", sSpecies = "Lion", nG = 1, bAdult = false, h = 1900, x = 7, y = 1.5, z = 8, col = 0.968855679, pat = 0.710686743, sName = "Cub, one", sGenes = "%s", nAge = 60, sTail = "0102030405060708090a0b0c" })' % (g, GENES[::-1]))
+birth('host-cub'); lists()
+check('une naissance chez l\'hote : l\'invite fabrique l\'animal, sous le nom de l\'hote', named(G) == named(H) == ['host-cub', 'old-1'], (named(H), named(G)))
+x = G.eval('(function() for e, x in pairs(AN) do if MPZ.GuidOf(e) == "host-cub" then return x.sSpecies .. x.nG .. tostring(x.bAdult) .. x.x .. " " .. x.z .. " " .. x.col .. " " .. x.pat .. " " .. x.sName .. " " .. x.g end end end)()')
+check('... meme espece, sexe, age, place, couleurs et nom ; un autre numero dans son jeu', x.startswith('Lion1false7.0 8.0 0.968855679 0.710686743 Cub  one guid-5'), x)
+check('... sans demander le zoo', G.eval('#ASK') == 0)
+run(); s = G.eval('(function() for e, x in pairs(AN) do if MPZ.GuidOf(e) == "host-cub" then return x.sGenes .. " " .. math.floor(x.nAge) .. " " .. tostring(x.sTail) end end end)()').split()
+check('... puis ses genes et son age', s[0] == GENES[::-1] and 60 <= int(s[1]) <= 80 and s[2] == '0102030405060708090a0b0c', s)
+import struct; k = ','.join('%08x' % struct.unpack('<I', struct.pack('<f', v))[0] for v in (0.710686743, 0.968855679)); check('... cherche chez l\'hote par la valeur exacte de ses couleurs', ',' + k + ',' in str(H.eval('LIB.s')), (H.eval('LIB.s'), k))
+n = len([w for w in WIRE if w.startswith('GENEQ')]); run(); check('... demandes une seule fois', len([w for w in WIRE if w.startswith('GENEQ')]) == n == 1, n)
+lists(); check('les listes sont pareilles : rien de plus n\'est fabrique', G.eval('MADE') == 1, G.eval('MADE'))
+H.execute('W.animals:KillAnimal(BABY)'); lists(); check('mort chez l\'hote : le jumeau meurt chez l\'invite', named(G) == ['old-1'], named(G))
+birth('sold-1'); lists(); H.execute('AN[BABY] = nil'); birth('host-2'); lists()
+check('vendu chez l\'hote pendant qu\'un autre nait : l\'un part, l\'autre arrive', named(G) == named(H) == ['host-2', 'old-1'], (named(H), named(G)))
+H.execute('ADD({ g = "stored", sSpecies = "Boar", nG = 0, bAdult = true, bStore = true, col = 1, pat = 1, sName = "S", sGenes = "%s", nAge = 1 })' % GENES)
+for _ in range(12): lists()
+check('un animal garde au centre d\'echange de l\'hote : attendu, le zoo n\'est pas demande', G.eval('#ASK') == 0 and 'stored' not in named(G), (named(G), G.eval('#ASK')))
+H.execute('for e, x in pairs(AN) do if x.g == "stored" then x.bStore, x.h, x.x, x.y, x.z = nil, 1900, 3, 0, 3 end end'); lists(); check('... fabrique une fois dans son habitat', 'stored' in named(G), named(G))
+G.execute('BROKEN = true'); birth('no-way')
+for _ in range(5): lists()
+a = G.eval('#ASK'); lists(); lists(); check('le jeu refuse de le fabriquer six fois de suite : le zoo est demande, comme avant', a == 0 and G.eval('#ASK') >= 1, (a, G.eval('#ASK')))
+G.execute('BROKEN = nil MADE = 0')
+bad = [G.eval('GIVE')('TWINA|' + s + '|') for s in ('x', 'g~1.00,2.00,3.00#10.1~1~1~Dragon~1,2,3~1~1~n', 'g~9.00,2.00,3.00#10.1~1~1~Lion~1,2,3~1~1~n', 'g~1.00,2.00,3.00#10.1~1~1~Lion~1,nan,1e99~1~1~n', 'g~1.00,2.00,3.00#10.1~1.5~1~Lion~1,2,3~1~1~n')]
+check('un message absurde ne fabrique rien et n\'arrete rien', G.eval('MADE') == 0 and all(b == 'OK|TWINA|0' for b in bad), (G.eval('MADE'), bad))
+r = G.eval('GIVE')('GENEA|old-1~%s~5~%s' % ('0' * 72, '00' * 12)); run(3); check('les genes d\'un animal qui n\'est pas un jumeau ne sont jamais touches', r == 'OK|GENEA|0' and G.eval('(function() for e, x in pairs(AN) do if x.g == "old-1" then return x.sGenes end end end)()') == GENES, r)
+G2 = game(7000, True); G2.execute('LIB.blind = true MPZ.Link = { sRole = "guest", Resync = function() ASK = 1 end }'); G2.eval('GIVE')('TWINA|a-1~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~0.5~0.5~n|'); G2.eval('GIVE')('GENEA|a-1~%s~5~%s' % ('0' * 72, '00' * 12)); G2.execute('TICK(1500)')
+check('la bibliotheque ne le trouve pas : quatre essais, puis il garde les genes du jeu', G2.eval('LIB.n') == 4 and G2.eval('#MPZ.Twin.tJobs') == 0 and not G2.eval('ASK'), (G2.eval('LIB.n'), G2.eval('#MPZ.Twin.tJobs')))
+G.execute('MPZ.Twin.Uninstall()'); check('la session finie, plus aucun de ces messages n\'est ecoute', G.eval('MPZ.Coop.H.TWINA') is None)
+print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

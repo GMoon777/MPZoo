@@ -13,6 +13,7 @@
 if MPZ.Drift and MPZ.Drift.Uninstall then pcall(MPZ.Drift.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local P, A = W.placement, W.animals
+local guidOf = MPZ.GuidOf or function(e) return A:EntityIDToAnimalGUID(e) end   -- (the name of an animal between the players: twin.lua)
 local M = { nSent = 0, nRecv = 0, nDiff = 0, nAsked = 0, tMine = nil, tBad = { parts = 0, animals = 0, staff = 0, zones = 0 }, tAsk = {}, sLast = "", tSeenHost = {}, tSeenMine = {} }
 if MPZ.Drift then M.tExAsk = MPZ.Drift.tExAsk M.tOutAsk = MPZ.Drift.tOutAsk M.tAsk = MPZ.Drift.tAsk or {} M.nAsked = MPZ.Drift.nAsked or 0 end   -- the limit outlives a session restart
 MPZ.Drift = M
@@ -41,7 +42,7 @@ end
 local function deadSet()
   local d = {}
   local ok, t = pcall(A.GetDeadAnimalGUIDsForUI, A, nil, true, {})
-  if ok and type(t) == "table" then for _, g in pairs(t) do d[MPZ.GuidShared(g)] = true end end
+  if ok and type(t) == "table" then for _, g in pairs(t) do d[(MPZ.GuidShared or tostring)(g)] = true end end
   -- (made to die here already, and this game still counts it among the living: it was made to die again every twenty
   -- seconds, for as long as the session lasted; seen by hand, 25/12/2026)
   for g in pairs(M.tDied or {}) do d[g] = true end
@@ -49,7 +50,7 @@ local function deadSet()
 end
 local function animals()
   local r, d = {}, deadSet()
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(MPZ.GuidOf(id)) if not d[g] then r[#r + 1] = g end end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(guidOf(id)) if not d[g] then r[#r + 1] = g end end
   table.sort(r)
   return #r .. "/" .. hash(table.concat(r, ","))
 end
@@ -171,7 +172,7 @@ MPZ.Coop.H.DRIFT = function(a)
 end
 local function guids()
   local t, d = {}, deadSet()
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(MPZ.GuidOf(id)) if not d[g] then t[g] = id end end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = tostring(guidOf(id)) if not d[g] then t[g] = id end end
   return t
 end
 MPZ.Coop.H.DRIFTQ = function()
@@ -270,7 +271,7 @@ M.HostOut = function(sOut, sIn)
   if not next(tNew) and not next(M.tSince) then return end
   for _, id in habitatAnimals() do
     if A:IsAlive(id) then
-      local g = tostring(MPZ.GuidOf(id))
+      local g = tostring(guidOf(id))
       local bOut, bBox = A:IsEscaped(id), A:IsAnimalBoxed(id)
       local sDo
       if tNew[g] == "b" then sDo = not bBox and "BoxAnimal" or nil

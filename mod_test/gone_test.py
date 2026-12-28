@@ -22,6 +22,7 @@ r = chunk('gone'); check('none is here: nothing done, no zoo asked for', r == ('
 # an animal dead in the zoo of the host, that this game still counts among the living
 D = lupa.LuaRuntime(unpack_returned_tuples=True); s = read('driftsync.lua')
 D.execute('''KILLED, ASKED, LIVE = {}, 0, { g1 = 1, g2 = 2 } M = { tBad = {}, bAuto = true } MPZ = { Coop = { H = {} }, log = function() end } L = function() end
+guidOf = function(id) return "g" .. id end
 A = { GetDeadAnimalGUIDsForUI = function() return {} end, EntityIDToAnimalGUID = function(_, id) return "g" .. id end, KillAnimal = function(_, id) KILLED[#KILLED + 1] = id end, RemoveAnimal = function() error("removed") end }
 W = { animalsDataHelpers = { GetAllAnimalEntities = function() return LIVE end } } ask = function() ASKED = ASKED + 1 end''')
 i = s.index('MPZ.Coop.H.DRIFTA = function'); g = s.rindex('local function guids', 0, i) if 'local function guids' in s[:i] else None
