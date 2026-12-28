@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.13 - a refused construction no longer reloads the zoo
+
+- **A path, fence, hole or blueprint that another player's game refuses** (a slope a little too steep there, a place that is taken) is undone in the game that made it, and its player is told to build it again a little differently. Before, the whole zoo was sent to everybody.
+  - What another player built is never undone with it. When somebody built since, or when the same game refuses a third construction within five minutes, the zoo is sent as before.
+- After a blueprint was refused, what followed could wait for ever before it reached the other player.
+- A blueprint that failed in the other game was missing there, and nobody was told.
+- When two games judge a path differently, the log now holds the ground both of them stand on.
+
 ## 0.5.12 - births and purchases without a reload, who is doing what
 
 Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
