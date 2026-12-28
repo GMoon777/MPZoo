@@ -78,7 +78,11 @@ def blueprint(path, x0, z0, fx, fz):
     c = val(1, "(function() local t, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n .. ' ' .. MPZ.Solo.far(MPZ.Solo.own, t) end)()", 8).split()
     check('... le meme plan recu d\'un autre joueur : les memes pieces aux memes places', r and r.startswith('OK|') and c[:2] == [str(n), '0'], (str(r)[:80], c))
     if r and r.startswith('OK|'): check('... la reponse dit la place des pieces', told(r).split('|')[2].split(',')[0].count('~') >= 1 and '~' in told(r), told(r)[:120])
-    g.send('UNDO|abc:%d~1' % key[0]); settle(6); left = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6); check('... annule par cet autre joueur', left == '0', left)
+    kOk = key[0]
+    if r and r.startswith('OK|') and fx == 1:   # (at the same place again: refused, tried twice, and the zoo is shared)
+        nR = lambda: open(os.path.join(D, 'out.log'), errors='replace').read().count('refuses a blueprint, tried once more')
+        n0 = nR(); k, _ = tell('|'.join(a)); r2 = g.wait('REFUSED|BLUEPRINT', 60, k); settle(2); check('... encore, au meme endroit : refuse avec sa raison, apres deux essais', r2 and 'bObstructed' in r2 and nR() == n0 + 1 and alive(1), (r2, nR() - n0));
+    g.send('UNDO|abc:%d~1' % kOk); settle(6); left = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6); check('... annule par cet autre joueur', left == '0', left)
 if 'blueprint' in DO:
     for path, x, z in (('HAB_Cust_Afri_Hoofstock', -420, -250),):
         for fx, fz in ((0.6, 0.8), (1, 0), (0, -1)): blueprint(path, x, z, fx, fz)

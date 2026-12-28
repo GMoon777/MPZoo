@@ -2918,7 +2918,14 @@ HD.bpMove = function(s)   -- a movement read from a message
 end
 -- BLUEPRINT|file|px|...|scale|with the ground or not|how it was moved from where the file has it  (game-provided blueprint files only)
 MPZ.Coop.Mend.delete = H.DELETE
-H.BLUEPRINT = function(a)
+-- why the game refuses the preview pt: the names it gives
+HD.reasons = function(pt)
+  local t = {}
+  pcall(function() for k, v in pairs(tUndoPrev.GetCommitFailReasons(pt) or {}) do if v then t[#t + 1] = tostring(k) end end end)
+  table.sort(t)
+  return (table.concat(t, ","):gsub("[|%c]", " "):sub(1, 120))
+end
+HD.blueprint = function(a)
   if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
   local xG, zG = tonumber(a[3]) or 0, tonumber(a[5]) or 0   -- (where the other game looks at the ground)
   local tBefore = snapshot()
@@ -2982,9 +2989,10 @@ H.BLUEPRINT = function(a)
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
+    local sWhy = HD.reasons(pt)
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
-    return "REFUSED|BLUEPRINT|approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
+    return "REFUSED|BLUEPRINT|approx=" .. tostring(bApprox) .. " can=" .. tostring(b) .. " " .. sWhy
   end
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
@@ -2993,6 +3001,14 @@ H.BLUEPRINT = function(a)
   local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[id] = sName end end
   for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
   return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(xG, zG)
+end
+-- (refused: once more half a second later, what stood in the way may only have been passing. The zoo is shared after that)
+H.BLUEPRINT = function(a)
+  local res = HD.blueprint(a)
+  if res:sub(1, 24) ~= "REFUSED|BLUEPRINT|approx" then return res end
+  L("this game refuses a blueprint, tried once more: " .. res)
+  for _ = 1, 30 do coroutine.yield() end
+  return HD.blueprint(a)
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
@@ -3063,8 +3079,7 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
   local b, n = api.undo.CanCommitPreview(pt), 0
   while b == nil and n < 300 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
   if not b then
-    local sWhy = "approx=" .. tostring(bApprox) .. " can=" .. tostring(b)
-    pcall(function() local t = {} for k, v in pairs(tUndoPrev.GetCommitFailReasons(pt) or {}) do if v then t[#t + 1] = tostring(k) end end table.sort(t) sWhy = sWhy .. " " .. table.concat(t, ","):gsub("[|%c]", " "):sub(1, 120) end)
+    local sWhy = "approx=" .. tostring(bApprox) .. " can=" .. tostring(b) .. " " .. HD.reasons(pt)
     wt = api.undo.CancelPreview(pt)
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false, sWhy
