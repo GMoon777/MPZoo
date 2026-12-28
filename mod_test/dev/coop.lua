@@ -4787,6 +4787,79 @@ HD.undoTold = function(a)
   return sRes
 end
 H.UNDO, H.REDO = HD.undoTold, HD.undoTold
+-- A change another game cannot make (a path a little too steep there, a place that is taken) is taken back in the game that made it, as its player's
+-- Ctrl+Z would, and nobody loads the zoo: the same path was laid by one game and refused by the other once in 850 changes, and the zoo was sent
+-- for it (two PCs, 28/12/2026). The zoo is still sent when others built on top of it since, and when the same player's game refuses a
+-- third change in five minutes: its zoo is another one.
+HD.tTakeable = { PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, HANDLES = true, BLUEPRINT = true, BARRIER = true }
+HD.tBackOf = {}
+-- the answer to such a change, with the name of the change when it is refused (an error is not one: that game may have stopped halfway, the zoo is sent)
+HD.answer = function(a, res)
+  res = tostring(res)
+  if a and a.sKey and HD.tTakeable[a[1]] and res:sub(1, 8) == "REFUSED|" and not res:find("|synchronising", 1, true) then HD.US:Refused(a.sKey) return res .. "\31" .. a.sKey end
+  return res
+end
+-- player k refused it. True: it is taken care of
+HD.takeBack = function(k, a, sWhy)
+  local sKey, US = a.sKey, HD.US
+  if MPZ.bNoTakeBack or a[1] ~= "REFUSED" or not sKey or not HD.tTakeable[a[2]] or not US.tMade[sKey] then return false end
+  if (US.tN[sKey] or 0) % 2 == 1 then return true end   -- (undone meanwhile: nothing differs any more)
+  local now, t = api.time.GetTotalTimeUnscaled(), {}
+  for _, v in ipairs(HD.tBackOf[k] or {}) do
+    if v.sKey == sKey then return true end   -- (several messages of one change)
+    if now - v.t < 300 then t[#t + 1] = v end
+  end
+  if #t >= 2 then return false end
+  t[#t + 1] = { t = now, sKey = sKey }
+  HD.tBackOf[k] = t
+  local q = MPZ.Coop.tInject
+  q[#q + 1] = { k = 0, s = "TAKEBACK|" .. sKey .. "|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 160) }
+  return true
+end
+-- (what the path looks like after such a change was compared too, on its way when the change was taken back)
+HD.justBack = function(k) local t = HD.tBackOf[k] return t ~= nil and t[#t] ~= nil and api.time.GetTotalTimeUnscaled() - t[#t].t < 10 end
+MPZ.Coop.ForgetBack = function() HD.tBackOf = {} end   -- (tests)
+-- n: how many steps went, what was built after it goes with it
+HD.sayBack = function(n)
+  if not (MPZ.Lobby and MPZ.Lobby.Announce) then return end
+  if n and n > 1 then
+    pcall(MPZ.Lobby.Announce, "Une de vos constructions ne passe pas dans le jeu d'un autre joueur : vos " .. n .. " dernières actions ont été annulées. Refaites-les un peu autrement.",
+      "One of your constructions does not fit in another player's game: your last " .. n .. " actions were undone. Build them again a little differently.", true)
+  else
+    pcall(MPZ.Lobby.Announce, "Votre dernière construction ne passe pas dans le jeu d'un autre joueur : elle a été annulée. Refaites-la un peu autrement.",
+      "Your last construction does not fit in another player's game: it was undone. Build it again a little differently.", true)
+  end
+end
+H.TAKEBACK = function(a)
+  if nFrom ~= 0 then return "REFUSED|TAKEBACK" end
+  local sKey, US = tostring(a[2]), HD.US
+  local function no(s) L("not taken back, " .. s) uncovered("a change the other game could not make: " .. tostring(a[3])) return "OK|TAKEBACK|no" end
+  if (HD.undoRide() or US:Ride(sKey .. "~1")) and not HD.leaveTrack() then return no("a ride is being built") end
+  acquire() wait(idle)
+  for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end   -- (see undoTold)
+  wait(idle) strokeEnd()
+  HD.undoCheck()
+  if (US.tN[sKey] or 0) % 2 == 1 then return "OK|TAKEBACK|undone" end
+  local n = US:Above(sKey)
+  if not n then return no("another player built since") end
+  local r, bAll = {}, true
+  for _ = 1, n do
+    local t, bUnknown = HD.undoStep("UNDO")
+    if not t or bUnknown then bAll = false break end
+    for _, x in ipairs(t) do r[#r + 1] = x end
+  end
+  MPZ.Coop.tFences = {}
+  local x = US:Text(r)
+  if x then out("UNDO|" .. x) end
+  if US:Next() then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end
+  if not bAll or (US.tN[sKey] or 0) % 2 == 0 then return no("the game did not undo it") end
+  HD.nTakenBack = (HD.nTakenBack or 0) + 1
+  L("taken back: " .. sKey .. ", " .. n .. " step(s), " .. tostring(a[3]))
+  if sKey:match("^(.*):") == US.sMe then HD.sayBack(n) else out("TOOKBACK|" .. sKey .. "|" .. n) end
+  return "OK|TAKEBACK"
+end
+-- the host took back a change of a guest, that another guest could not make: its player is told
+H.TOOKBACK = function(a) if tostring(a[2]):match("^(.*):") == HD.US.sMe then HD.sayBack(tonumber(a[3])) end return "OK|TOOKBACK" end
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -4954,7 +5027,7 @@ HD.atTools(function()
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
-            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
+            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" and not HD.takeBack(k, a, s) then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
               MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -4987,10 +5060,10 @@ HD.atTools(function()
             if a[2] == "PIPEA" or (a[1] ~= "OK" and (a[2] == "PIPEQ" or a[2] == "PIPEL")) then if MPZ.PlumbSync and MPZ.PlumbSync.Done then MPZ.PlumbSync.Done(k, a[3] == "again") end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PIPEA" or a[2] == "PIPEQ" or a[2] == "PIPEL") and a[3] ~= "synchronising" then uncovered("the water networks could not be made the same: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") and not (a[2] == "HPRINT" and HD.justBack(k)) and not HD.takeBack(k, a, s) then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             -- (in a real game of 25/12/2026 a path the other game refused was missing there to the end, and nobody was told)
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" then uncovered("a path the other game could not make: " .. s:sub(1, 160)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" then uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a path the other game could not make: " .. s:sub(1, 160)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
               answered(k, { tonumber(a[3]) })
@@ -5047,7 +5120,7 @@ HD.atTools(function()
             end
           else
           if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|NAMES" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and res ~= "OK|GUESTS" and tostring(res):sub(1, 5) ~= "GUEST" then L("reply " .. tostring(res)) end
-          if coFrom ~= 0 then N.send_to(coFrom, tostring(res)) end   -- (0: this game itself)
+          if coFrom ~= 0 then N.send_to(coFrom, HD.answer(coA, res)) end   -- (0: this game itself)
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
           end

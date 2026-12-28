@@ -36,7 +36,9 @@ return function(G)
   local function out(s, nEx) for _, k in ipairs(peers()) do if k ~= nEx then log("fwd" .. k .. ":" .. s) end end end
   local function pid(x) return x end
   HD.fwd = function(s, n) out(s .. (HD.sKey and "\\31" .. HD.sKey or ""), n) end
-  HD.US, HD.kind = { Heard = function() end }, function() end
+  HD.US, HD.kind = { Heard = function() end, Refused = function() end }, function() end
+  HD.tTakeable = {}
+""" + cut('HD.answer = function(a, res)', '\n-- player k refused it') + """
   local api = { undo = { IsOperationComplete = function(w) return nF >= w end, CanCommitPreview = function(pt) return not pt.bad end,
       CancelPreview = function() log("cancel") return nF end },
     task = { YieldFrame = function() coroutine.yield() return false end }, time = { GetTotalTimeUnscaled = function() return 0 end } }

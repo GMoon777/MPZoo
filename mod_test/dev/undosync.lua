@@ -13,7 +13,7 @@ U.__index = U
 M.nKeep = 6000   -- names remembered (those still in a step always are)
 
 function M.New(sMe)
-  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {} }, U)
+  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {}, tNo = {} }, U)
 end
 
 -- the name of a change this player makes
@@ -34,7 +34,7 @@ local function known(self, k)
     local tHeld, r = {}, {}
     for _, l in ipairs({ self.tSteps, self.tUndone, { self.tOpen } }) do for _, st in ipairs(l) do for x in pairs(st.t) do tHeld[x] = true end end end
     for i, x in ipairs(t) do
-      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x] = nil, nil, nil, nil, nil, nil end
+      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x], self.tNo[x] = nil, nil, nil, nil, nil, nil, nil end
     end
     self.tOrder = r
   end
@@ -64,6 +64,8 @@ function U:Join(k, kHere)
 end
 -- a message of that name came, whether or not it changed anything in this game
 function U:Heard(k) known(self, k) end
+-- this game could not make it, or not all of it: its player may take it back, then do it again; it cannot be done again here
+function U:Refused(k) known(self, k) self.tNo[k] = true end
 -- a change of this player the others neither have nor need (what the game adds by itself): never told
 function U:Quiet(k) known(self, k) self.tQuiet[k] = true end
 
@@ -157,7 +159,7 @@ function U:Told(sText)
     if x.n > nMe then
       self.tN[x.k] = x.n
       -- (a step is open: this player is in the middle of something, which a redo would take away)
-      if x.n % 2 == 0 and nMe % 2 == 1 and self.tMade[x.k] and (self.tOpen or not has(self.tUndone, x.k)) then
+      if x.n % 2 == 0 and nMe % 2 == 1 and (self.tNo[x.k] or self.tMade[x.k] and (self.tOpen or not has(self.tUndone, x.k))) then
         self.tN[x.k] = x.n + 1
         tBack[#tBack + 1] = x.k
       end
@@ -171,6 +173,20 @@ function U:Next()
   if self.tOpen and any(self.tOpen, true) then return "UNDO" end
   for _, st in ipairs(self.tSteps) do if any(st, true) then return "UNDO" end end
   for _, st in ipairs(self.tUndone) do if any(st, false) then return "REDO" end end
+  return nil
+end
+-- How many steps have to be undone here to take that change back, when nobody else's work goes with it: nil when another player built in one of
+-- them, when a ride is in one, past four, or while this player is in the middle of something
+function U:Above(sKey)
+  local sWho, n = tostring(sKey):match("^(.*):"), 0
+  if self.tOpen or not sWho then return nil end
+  for i = #self.tSteps, math.max(1, #self.tSteps - 3), -1 do
+    local st = self.tSteps[i]
+    n = n + 1
+    if st.bRide then return nil end
+    for k in pairs(st.t) do if k:match("^(.*):") ~= sWho then return nil end end
+    if st.t[sKey] then return n end
+  end
   return nil
 end
 -- Two games that ask each other for opposite things could go on for ever, one undoing what the other does again (seen in the
