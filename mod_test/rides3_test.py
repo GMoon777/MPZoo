@@ -96,6 +96,7 @@ for pc in (1, 2):
     r = do(pc, "s='select',x=8,z=-6,a=0.5"); check('%s moves and turns the ride with a selection' % who, r.startswith('DONE'), r[:160]); u = same('... the same place', u); w = both(WAY); check('... turned the same way', close(*w), w)
     r = do(pc, "s='demolish'"); check('%s demolishes the ride with the brush' % who, r.startswith('DONE'), r[:160]); u = same('... removed in both games', u); check('... nothing left of it', u == none, u[:120])
     r = build(pc, 'true'); check('%s builds a closed track' % who, r.startswith('DONE'), r[:160]); u = same('... the same closed track', u)
+    r = do(3 - pc, "s='del',i=3,nMany=3"); check('... three pieces of it removed at once by the other player', r.startswith('DONE'), r[:160]); u = same('... the same track', u); undo(3 - pc, 'Undo'); u = same('... undone', u)
     r = do(3 - pc, "s='del',i=4"); check('... a piece of it removed by the other player', r.startswith('DONE'), r[:160]); u = same('... the same track', u)
     r = do(pc, "s='remove'"); check('... then the ride', r.startswith('DONE'), r[:160]); u = same('... removed in both games', u)
 time.sleep(4); e1 = both("tostring(MPZ.Coop.tStats.nError)..' '..tostring(MPZ.Coop.tStats.nRefused)")
