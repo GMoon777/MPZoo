@@ -101,7 +101,7 @@ ST = "api.world.GetWorldAPIs().staff"; ROS = "MPZ.StaffSync and MPZ.StaffSync.Ro
 def same_roster(name):
     a, b = both(ROS); n = a.count(';') + 1 if ':' in a else 0
     d = [x for x in set(a.split(';')) ^ set(b.split(';'))][:4]
-    check(name, a == b and n > 0, '%d employes' % n if a == b else 'differences : %s' % ' | '.join(sorted(d)))
+    check(name, a == b and n > 0, '%d employes' % n if a == b else 'liste non lue : PC1 %s / PC2 %s' % (a[:70], b[:70]) if ':' not in a or ':' not in b else 'differences : %s' % ' | '.join(sorted(d)))
     return a
 ros = same_roster('employes : meme liste au depart (memes cles)')
 if ':' in ros:

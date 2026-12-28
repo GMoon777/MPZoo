@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.11 - births and purchases without a reload, who is doing what, reports sent in one click
+## 0.5.12 - births and purchases without a reload, who is doing what
 
 Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
 them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Thank you!
@@ -52,9 +52,13 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   under it was not the same in the two games. It is worked out again before it is placed.
 - **The log tells each time the zoo is sent again, why, and how many times per hour of play**: a problem report now shows what to correct first.
 - The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
+
+## 0.5.11 - reports sent in one click
+
 - **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
   and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.
 - The account name is taken out of Linux and Steam Deck paths too in the logs of a report.
+- Nothing else changes in the game since 0.5.10, but every player needs the same version.
 
 ## 0.5.10 - Ctrl+Z when two players build at the same moment
 
