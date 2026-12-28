@@ -167,7 +167,7 @@ SUITES = {
 # A shared zoo is kept for up to SHARE tests in a row: starting two games takes longer than most tests. A test that fails in a zoo other
 # tests used is tried once more in a new one before it is said to fail; a game that stopped is a failure at once.
 SHARE = 9
-ALONE = re.compile(r'plant|lag\d|long|sync30|safety|watch2|placing|leave2|escape|health2')   # these leave a tool in hand, load zoos, or measure
+ALONE = re.compile(r'plant|lag\d|long|sync30|safety|watch2|placing|leave2|escape|health2|rides2')   # these leave a tool in hand or a train, load zoos, or measure
 def grouped(steps, tests=None):
     """the same tests, in the order that starts the games least: those that share a zoo in groups, each closed by one that nothing can follow"""
     tests = tests or TESTS

@@ -28,6 +28,15 @@ def wait(pc, expr, want, sec):
         if want in r: return time.time() - t, r
         time.sleep(3)
     return None, r
+REST = "tostring(MPZ.Link.tArrivalWait == nil and not (MPZ.Twin and MPZ.Twin.tGive) and not MPZ.Link.bHandoffPending and MPZ.Link.sHandoff == nil and not MPZ.Link.tShareAt)"
+def rest(sec):   # both players in the zoo, nothing being exchanged or loaded, three times in a row; then only may a test build (one that built while the host loaded stopped its game, 28/12/2026)
+    t, n = time.time(), 0
+    while time.time() - t < sec:
+        ok = all('sandbox game' in s and 'state=idle session=true' in s for s in both(W)) and both(REST) == ('true', 'true')
+        n = n + 1 if ok else 0
+        if n >= 3: return True
+        time.sleep(3)
+    return False
 def syncs(pc): return int(val(pc, 'MPZ.Link.nSyncs'))
 for pc in (1, 2):
     if 'session=true' not in val(pc, 'MPZ.Link.State()'): sys.exit('PC%d: no running session' % pc)
@@ -50,8 +59,8 @@ PLACE_ARR = """local W=api.world.GetWorldAPIs() local m=W.ModeHelperComponent:Ge
 if type(m)~='table' or type(m.tSelectedAnimals)~='table' then return 'no placement mode' end
 for _,h in ipairs(W.habitat:GetHabitats()) do local ok,r=pcall(m.DestinationSelected,m,h,nil) if ok and r then return 'placed in '..tostring(h) end end
 return 'no habitat took it'"""
-def buy_and_place(pc, who):
-    s0 = syncs(2); h0 = val(1, INHAB)
+def buy_and_place(pc, who, bLoad=False):
+    s0 = (syncs(1), syncs(2)); h0 = val(1, INHAB)
     lua(pc, HUB, 3); wait(pc, W, 'startscreenglobe', 60); time.sleep(6)
     lua(pc, BUY0, 3); time.sleep(3); lua(pc, BUY, 5); time.sleep(6); lua(pc, BUYJS, 3)
     dt, r = wait(pc, W, 'sandbox game', 120); check('achat %s : de retour dans le zoo avec l\'animal' % who, dt is not None, r)
@@ -59,14 +68,22 @@ def buy_and_place(pc, who):
     dt, r = wait(pc, INHAB, str(int(h0) + 1), 240); check('achat %s : l\'animal est dans un enclos chez l\'acheteur' % who, dt is not None, (h0, r))
     other = 2 if pc == 1 else 1
     dt, r = wait(other, INHAB, str(int(h0) + 1), 300); check('achat %s : l\'animal arrive dans l\'enclos chez l\'autre joueur' % who, dt is not None, (h0, r))
-    time.sleep(10)
-    check('achat %s : aucun zoo recharge' % who, syncs(2) == s0, (s0, syncs(2)))
-    check('achat %s : meme nombre d\'animaux en enclos des deux cotes' % who, val(1, INHAB) == val(2, INHAB), (val(1, INHAB), val(2, INHAB)))
+    check('achat %s : l\'echange se termine' % who, rest(300), both(W))
+    s1 = (syncs(1), syncs(2))
+    if bLoad: check('achat %s : le zoo est passe d\'un joueur a l\'autre' % who, s1 != s0, (s0, s1))
+    else: check('achat %s : aucun zoo recharge' % who, s1 == s0, (s0, s1))
+    t = time.time(); x = both(INHAB)   # (a birth takes a few seconds to reach the other game)
+    while time.time() - t < 60 and (x[0] != x[1] or int(x[0]) <= int(h0)): time.sleep(4); x = both(INHAB)
+    check('achat %s : meme nombre d\'animaux en enclos des deux cotes' % who, x[0] == x[1] and int(x[0]) > int(h0), (h0, x))
     c1_, c2_ = val(1, CASH), val(2, CASH); check('achat %s : meme argent (a quelques depenses pres)' % who, abs(int(c1_.split('/')[0]) - int(c2_.split('/')[0])) < 20000, (c1_, c2_))
 # 2. the host brings an animal back, 3. the guest does
 buy_and_place(1, 'de l\'hote')
 buy_and_place(2, 'de l\'invite')
-wait(1, W, 'sandbox game', 120); wait(2, W, 'sandbox game', 120)
+# 4. an animal that cannot go by itself: the guest's zoo becomes the shared one, as before
+lua(2, 'MPZ.bNoTwin = true return 1', 3)
+buy_and_place(2, 'de l\'invite, animal par animal impossible', True)
+lua(2, 'MPZ.bNoTwin = nil return 1', 3)
+check('tout est calme', rest(120), both(W))
 same_parts('apres tout cela : pieces identiques')
 act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); time.sleep(5); same_parts('ensuite : une pose de l\'hote est partagee')
 act(1, "sOp='DELETE'"); time.sleep(5); same_parts('ensuite : suppression')

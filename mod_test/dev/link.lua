@@ -576,6 +576,13 @@ M.WatchArrivalWait = function()
   elseif t - w.t0 > 30 then bDone, sWhy = true, "no animal to place was shown" end
   if not bDone and t - w.t0 > 300 then bDone, sWhy = true, "5 minutes went by" end
   if not bDone then return end
+  if w.tGuids and M.sRole == "guest" and sWhy == "the new animals are in their habitat" and MPZ.Twin and MPZ.Exhibit and not MPZ.bNoTwin and M.sHostMode ~= "ScenarioCareer" then
+    local okN, sNot = pcall(MPZ.Twin.NotYet, w.tGuids)   -- (listed there, but still in its crate)
+    if okN and sNot and t - (w.tListed or t) < 90 then
+      if not w.tListed then w.tListed = t L("new animal " .. sNot:sub(1, 8) .. " is in its habitat but not out of its crate: waited for") send("HANDOFF|PLACING") end
+      return
+    end
+  end
   M.tArrivalWait = nil
   -- all in their habitat or their exhibit: made one by one in the other games, nobody loads the zoo (twin.lua, exhibit.lua)
   if sWhy == "the new animals are in their habitat" and MPZ.Twin and MPZ.Exhibit and not MPZ.bNoTwin and M.sHostMode ~= "ScenarioCareer" then

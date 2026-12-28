@@ -351,6 +351,16 @@ end
 -- away what it made, and nothing was paid. Without the genes of all of them nothing starts.
 local function say(s, k) if k then MPZ.Coop.N.send_to(k, s) else MPZ.Coop.N.send(s) end end
 -- guest: tGuids, what the game had it place. -> false: not for this way (one is not in its habitat or exhibit): its zoo is handed over
+-- the first of these that cannot be described yet, nil when all can. (The game lists an animal in its habitat a moment before it is out of its
+-- crate: told at that moment it could not be, and the whole zoo was sent for it; seen on 28/12/2026)
+T.NotYet = function(tGuids)
+  local mine = liveAll()
+  for _, g in ipairs(tGuids or {}) do
+    local x = MPZ.GuidShared(g)
+    local v = mine[x] and T.tEx[mine[x]]
+    if not (v and MPZ.Exhibit.Describe(x, v) or not v and mine[x] and T.Describe(mine[x], x)) then return x end
+  end
+end
 T.Give = function(tGuids, nCash, nCc)
   if not guest() or not T.Ready() or T.tGive then return false end
   local mine, r, t = liveAll(), {}, {}
