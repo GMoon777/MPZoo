@@ -166,7 +166,7 @@ MPZ.Coop.H.DRIFT = function(a)
   if not mine then return "OK|DRIFT" end
   local tHost, tWhy = { parts = a[2], animals = a[3], staff = a[4], zones = a[5] or "-", exhibits = a[6] or "-" }, {}
   -- (once after each load: two employees whose names were exchanged make the same summary, and the wrong one would be dismissed)
-  if not M.bStaffSeen then M.bStaffSeen = true MPZ.Coop.N.send("STAFFQ") end
+  if not M.bStaffSeen then M.bStaffSeen = true if MPZ.StaffSync then MPZ.StaffSync.tAsked = api.time.GetTotalTimeUnscaled() end MPZ.Coop.N.send("STAFFQ") end
   local sActHost, nActMine = a[7], activity()   -- (a host of an older version sends none: as before)
   local bQuiet = sActHost == M.sSeenActHost and nActMine == M.nSeenActMine
   M.sSeenActHost, M.nSeenActMine = sActHost, nActMine
@@ -185,7 +185,7 @@ MPZ.Coop.H.DRIFT = function(a)
         bList = M.nListAsked ~= nil and now - M.nListAsked < 90
       end
       -- (the staff is put right one by one, staffsync.lua: never a reason to load the zoo)
-      if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") MPZ.Coop.N.send("STAFFQ") end
+      if k == "staff" and M.tBad[k] % 6 == 2 then L("the staff differs: host " .. tostring(tHost[k]) .. " here " .. tostring(mine[k]) .. ", its list is asked for") if MPZ.StaffSync then MPZ.StaffSync.tAsked = api.time.GetTotalTimeUnscaled() end MPZ.Coop.N.send("STAFFQ") end
       -- (so are the animals of the exhibits, exhibit.lua: only what lasts two minutes is told, and never while this player's own are being shared)
       local bEx = k == "exhibits" and MPZ.Exhibit and not MPZ.bNoExhibitTwins
       if bEx and M.Sharing() then M.tBad[k] = 0 end
@@ -417,7 +417,7 @@ MPZ.Coop.H.NEWA = function(a)
   if X then
     local t = {}
     for s in tostring(a[3] or ""):gmatch("[^;]+") do local g = s:match("^(.-)~") if X.Is(s) and not K.tGot[g] then if X.Here(g) ~= nil then K.tGot[g] = g else t[#t + 1] = s end end end
-    for g, h in pairs(X.Make(t)) do K.tGot[g] = h end
+    for g, h in pairs(X.Make(t)) do K.tGot[g] = h if MPZ.Gene and MPZ.Gene.ExpectEx then MPZ.Gene.ExpectEx(h) end end
   end
   for s in tostring(a[3] or ""):gmatch("[^;]+") do
     local g = s:match("^(.-)~")
@@ -467,6 +467,7 @@ MPZ.Coop.H.NEWB = function(a)
       if ex[g] and not ex[h] then
         MPZ.tExTwin[g] = h
         if MPZ.tExKnown then MPZ.tExKnown[h] = true end
+        if MPZ.Gene and MPZ.Gene.ShareEx and ex[g].sex ~= 2 then MPZ.tReal[g] = true MPZ.Gene.ShareEx(h) end
       elseif mine[g] and not mine[h] then
         -- (told under a GUID of the host's: it was in storage, and stands here under one of its own)
         local gOwn = g
@@ -1001,7 +1002,11 @@ M.HostOut = function(sOut, sIn)
   if now < (M.tNextOut or 0) then return end
   M.tNextOut = now + 2
   M.tSince = M.tSince or {}
-  if not next(tNew) and not next(M.tSince) then return end
+  if not next(tNew) and not next(M.tSince) then M.tOutAt = now return end
+  -- nothing moves in a paused zoo: that time does not count
+  local S = MPZ.Speed and MPZ.Speed.hud
+  if S and S.bPaused then for _, e in pairs(M.tSince) do e.t0, e.t = e.t0 + now - (M.tOutAt or now), e.t + now - (M.tOutAt or now) end M.tOutAt = now return end
+  M.tOutAt = now
   for _, id in habitatAnimals() do
     if A:IsAlive(id) then
       local g = tostring(guidOf(id))
@@ -1014,6 +1019,8 @@ M.HostOut = function(sOut, sIn)
       local nLimit = sDo == "RequestTransportToAssignedHabitat" and 240 or 60   -- the way home takes the keepers a while
       if not sDo then M.tSince[g] = nil
       elseif not e or e.sDo ~= sDo then M.tSince[g] = { sDo = sDo, t0 = now, t = now + M.nWait }
+      elseif sDo == "wait" then   -- (its copy finds no way out here: caught in the host's zoo, it is caught here too, wherever it is)
+        if not e.bSaid and now - e.t0 >= nLimit then e.bSaid = true M.nNoWay = (M.nNoWay or 0) + 1 L("animal " .. g:sub(1, 8) .. " is out in the host's zoo and finds no way out here: its capture is waited for") end
       elseif now - e.t0 >= nLimit then
         -- the game would not do it (a box its own keepers hold, a way out it does not find: seen on 22/12/2026): the host's zoo puts it
         -- right, twice per ten minutes at most
@@ -1022,7 +1029,7 @@ M.HostOut = function(sOut, sIn)
         for _, x in ipairs(M.tOutAsk or {}) do if now - x < 600 then t[#t + 1] = x end end
         M.tOutAsk = t
         if #t < 2 and M.bAuto then t[#t + 1] = now M.sLast = "animals: " .. g:sub(1, 8) .. " is not as in the host's zoo (" .. sDo .. ")" ask(M.sLast) end
-      elseif now >= e.t and sDo ~= "wait" then
+      elseif now >= e.t then
         e.t = now + (sDo == "RequestTransportToAssignedHabitat" and 90 or 20)
         local bMine = true
         if sDo ~= "RequestTransportToAssignedHabitat" then bMine = A:ClaimBoxing(id) end

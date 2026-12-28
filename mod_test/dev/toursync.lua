@@ -200,7 +200,7 @@ local function takeAll(a)
   for b, e in pairs(tPair) do register(tostring(b[3]), e) end
   for e in pairs(tFree) do bApply = true pcall(destroy, e) bApply = false if MPZ.nTourGen ~= nGen then return end end   -- the host has it no more
   for _, b in ipairs(tHost) do
-    if tostring(b[3]):match("^[hg][%w%-]+$") and applySafe(b[3], b) == false then M.tWait[b[3]] = { a = b, n = 0 } end
+    if tostring(b[3]):match("^[hg][%w%-]+$") and applySafe(b[3], b) == false then M.tWait[b[3]] = { a = b, n = 0, k = MPZ.Coop.From and MPZ.Coop.From() } end
     if MPZ.nTourGen ~= nGen then return end
   end
   M.bReady = true
@@ -241,7 +241,7 @@ MPZ.Coop.H.TOUR = function(a)
     if r == nil then return "ERROR|TOUR|" .. err end
     if not r then
       local n = M.tWait[sUid] and M.tWait[sUid].n or 0
-      M.tWait[sUid] = { a = a, n = n }
+      M.tWait[sUid] = { a = a, n = n, k = MPZ.Coop.From and MPZ.Coop.From() }
       return "OK|TOUR|waiting for its stops|" .. sUid
     end
     M.tWait[sUid] = nil
@@ -273,7 +273,7 @@ M.Retry = function()
     if w.n > 20 then
       M.tWait[sUid] = nil L("given up: a stop of tour " .. sUid .. " never came")
       if not MPZ.sCoopPeer then if M.tId[sUid] and alive(M.tId[sUid]) then sendTour(sUid, read(M.tId[sUid]), w.a[10]) else send("TOUR|DEL|" .. sUid) end end
-    elseif MPZ.Coop.tInject then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = table.concat(w.a, "|") end
+    elseif MPZ.Coop.tInject then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = w.k or 1, s = table.concat(w.a, "|") } end
     return   -- one at a time: the table changed
   end
 end

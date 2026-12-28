@@ -8,7 +8,7 @@ for pc in (1, 2):
 N0 = val(2, 'MPZ.Link.nSyncs')
 # the habitat of the animal with the smallest GUID: the same one in both games
 W = ("local W=api.world.GetWorldAPIs() local A,Hb=W.animals,W.habitat local best,h,sp for _,x in ipairs(Hb:GetHabitats()) do "
-     "for _,e in ipairs(Hb:GetAnimalsInHabitat(x) or {}) do local g=tostring(A:EntityIDToAnimalGUID(e)) if not best or g<best then best,h,sp=g,x,A:GetSpecies(e) end end end ")
+     "for _,e in ipairs(Hb:GetAnimalsInHabitat(x) or {}) do local g=MPZ.GuidOf(e) if not best or g<best then best,h,sp=g,x,A:GetSpecies(e) end end end ")
 def fn(body): return "(function() %s if not h then return 'no habitat' end %s end)()" % (W, body)
 def do(pc, code): r = lua(pc, W + code + ' return "done"', 5)[0]; time.sleep(3); return r if r == 'done' else print('   PC%d %s' % (pc, r), flush=True)
 def g(call): return "(function() local t={pcall(function() return %s end)} local r={} for i=2,#t do r[#r+1]=tostring(t[i]) end return (t[1] and '' or 'ERR ')..table.concat(r,',') end)()" % call

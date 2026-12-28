@@ -395,15 +395,16 @@ M.tFails = {}      -- slot -> loads that failed in a row
 M.tNeedLast = {}   -- slot -> last time it was sent
 M.tDiffer = {}     -- slot -> when its zoo was found different
 M.tAsked = {}      -- (a guest: the same, for its own)
-M.Need = function(k, nDelay)
+M.Need = function(k, nDelay, sWhy)
   if M.sRole ~= "host" or not k then return end
+  if sWhy then M.tWhyNeed[k] = sWhy end
   local t = now() + (nDelay or 0)
   M.tNeed[k] = M.tNeed[k] and global.math.min(M.tNeed[k], t) or t
 end
 -- a load that did not work: tried again twice, then the player is told
 local function failed(k)
   M.tFails[k] = (M.tFails[k] or 0) + 1
-  if M.tFails[k] <= 2 then M.Need(k, 10) L("guest " .. k .. " did not get the zoo: sent again in 10 s") return end
+  if M.tFails[k] <= 2 then M.Need(k, 10, "the load before did not work") L("guest " .. k .. " did not get the zoo: sent again in 10 s") return end
   L("guest " .. k .. " did not get the zoo " .. M.tFails[k] .. " times: not sent again by itself")
   local sName = MPZ.Lobby and MPZ.Lobby.tPeers and MPZ.Lobby.tPeers[k] and MPZ.Lobby.tPeers[k].sName or ("#" .. k)
   if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, sName .. " n'arrive pas à charger le zoo : cette personne devrait redémarrer son jeu.", sName .. " cannot load the zoo: that player should restart the game.") end
@@ -426,7 +427,7 @@ M.Differs = function(k, sWhy, bSure)
     if #t >= 5 then L("guest " .. k .. " is NOT sent the zoo again, 5 times in half an hour already: " .. tostring(sWhy)) return end
     t[#t + 1] = now()
     L("guest " .. k .. " gets the zoo again: " .. tostring(sWhy))
-    M.Need(k, global.math.max(20, (M.tNeedLast[k] or -999) + 120 - now()))
+    M.Need(k, global.math.max(20, (M.tNeedLast[k] or -999) + 120 - now()), tostring(sWhy))
   elseif M.sRole == "guest" and not MPZ.bAutoLoad then if M.sState == "idle" then M.Offer(sWhy) end
   elseif M.sRole == "guest" and not M.tAskAt and M.sState == "idle" then
     local t = {}
@@ -508,6 +509,21 @@ M.Halting = function(tOnly, t)
   for k, b in global.pairs(M.tHalt.k) do if b and M.tPeers[k] then return true end end
   return false
 end
+-- Each time the zoo is sent again while people play is written down with its reason, and how many that makes per hour of play: the aim of the
+-- mod is none. A player who arrives is not counted (dkdknight, 0.5.12).
+M.tWhyNeed = {}
+M.Reload = function(k, sWhy)
+  local t = now()
+  local r = M.tReload or { n = 0, nJoin = 0, t0 = t, tWhy = {} }
+  M.tReload = r
+  if not sWhy then r.nJoin = r.nJoin + 1 L("RELOAD for guest " .. tostring(k) .. ", who arrives (" .. r.nJoin .. ")") return end
+  r.n = r.n + 1
+  local sKind = tostring(sWhy):gsub("%d+", "#"):sub(1, 80)
+  r.tWhy[sKind] = (r.tWhy[sKind] or 0) + 1
+  local nMin = (t - r.t0) / 60
+  L(string.format("RELOAD %d after %.0f min of play (%.1f per hour), guest %s, %d for this reason: %s", r.n, nMin, r.n * 60 / global.math.max(nMin, 1), tostring(k), r.tWhy[sKind], tostring(sWhy)))
+end
+local function whyOf(s) return (tostring(s or "no reason given"):gsub("[|%c]", " "):sub(1, 160)) end
 local function hostSync(tOnly)
   -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
   local tTo, nMask, nAll = {}, 0, 0
@@ -521,6 +537,7 @@ local function hostSync(tOnly)
   elseif not tOnly and M.bPlayed then tOnly = {} for _, k in global.ipairs(tTo) do tOnly[k] = true end end
   M.nSyncExclude = nil
   M.tTargets, M.tLater, M.bPartial = {}, {}, tOnly ~= nil
+  for _, k in global.ipairs(tTo) do pcall(M.Reload, k, not M.tPeers[k].bJoins and whyOf(M.tWhyNeed[k]) or nil) M.tWhyNeed[k] = nil end
   for _, k in global.ipairs(tTo) do M.tPeers[k].bJoins = nil M.tTargets[k] = true M.tNeed[k] = nil M.tNeedLast[k] = now() end
   -- A guest that lost its connection and made it again during the save has the same slot and was not told of this zoo: it got a file it did
   -- not expect, and the host waited three minutes for it. It is left out here, and its HELLO asked for the next one.
@@ -757,7 +774,7 @@ local function onFrame(s, k)
         if M.PlacingStill(k) then sendTo(k, "CHAT|MPZoo|Your new animals are still on their way to their habitats: the host's zoo comes to you in a minute. Send them again if they are missing after that.") end
       end
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
-      if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k) end
+      if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k, nil, a[3]) end
     elseif a[2] == "DONE" and M.sRole == "host" then
       M.tLastDone = now()
       -- (what it wanted to share was in the zoo it just left: the host kept every zoo back for five minutes waiting for it)
@@ -795,9 +812,10 @@ local function onFrame(s, k)
     if MPZ.Report and MPZ.Report.OnFrame then local ok, err = pcall(MPZ.Report.OnFrame, a, k) if not ok then L("report frame error " .. tostring(err)) end end
   elseif c == "HANDOFF" then L("recv " .. s .. " from " .. k) M.OnHandoff(a, k)
   elseif M.bHubHold and (c == "OK" or c == "REFUSED" or c == "ERROR") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- answers to this game's actions: kept too
+  elseif M.bHubHold and (c == "PIPEL" or c == "PIPEQ" or c == "PIPEA") then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- the water networks: compared once this player is back, in order
   elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PARTSA" or c == "TWINA" or c == "GENEA" or c == "WHERE" or c == "WHEREA" or c == "SAMEQ" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
-  elseif M.bHold and (c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "GENEQ" or c == "GENEA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
+  elseif M.bHold and (c == "PIPEA" or c == "PIPEQ" or c == "PIPEL" or c == "RFIX" or c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "GENEQ" or c == "GENEA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end

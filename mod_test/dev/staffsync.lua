@@ -13,7 +13,7 @@ if MPZ.StaffSync and MPZ.StaffSync.Uninstall then pcall(MPZ.StaffSync.Uninstall)
 local W = api.world.GetWorldAPIs()
 local S, R, T = W.staff, W.research, W.transform
 local Vector3 = require("Vector3")
-local M = { tByKey = {}, tKeyOf = {}, tPrev = {}, nSent = 0, nRecv = 0, nHired = 0, nNotSent = 0, tLog = {}, tLate = {} }
+local M = { tByKey = {}, tKeyOf = {}, tPrev = {}, nSent = 0, nRecv = 0, nHired = 0, nNotSent = 0, tLog = {}, tLate = {}, tToldAt = {}, tLevel = {} }   -- (tLevel: key -> the level to reach, see M.Train)
 MPZ.StaffSync = M
 local tApi = { staff = S, research = R }
 local bApply = false   -- true while a call of the peer is being applied here (so it is not sent back)
@@ -162,7 +162,7 @@ wrap("staff", "SetStaffMemberSuspended", function(n, e, bSusp)
   sKey = newKey()
   register(sKey, e)
   M.nHired = M.nHired + 1
-  local function tell() send("STAFF|HIRE|" .. sKey .. "|" .. staffType(e) .. "|" .. pos(e) .. "|" .. (enc(try(function() return S:GetStaffRawName(e) end)) or "z")) end
+  local function tell() M.tToldAt[sKey] = api.time.GetTotalTimeUnscaled() send("STAFF|HIRE|" .. sKey .. "|" .. staffType(e) .. "|" .. pos(e) .. "|" .. (enc(try(function() return S:GetStaffRawName(e) end)) or "z")) end
   -- One just made has no place yet for some frames (real game, 26/12/2026: the first one hired was told at 0,0,0, the middle of the map).
   if pos(e) ~= "0.000,0.000,0.000" then tell() return end
   M.tLate[sKey] = true
@@ -193,6 +193,12 @@ A.CALL = function(a)
   if not e then return "REFUSED|STAFF|CALL|" .. sFn .. "|unknown staff " .. tostring(sKey) end
   local t, n = {}, 0
   if a[6] and a[6] ~= "" then for part in (a[6] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  -- (still being trained up to the host's level, below: one more to reach, or one less)
+  if M.tLevel[sKey] and (sFn == "SetScheduledLevelUp" or sFn == "ClearScheduledLevelUp") then
+    M.tLevel[sKey] = M.tLevel[sKey] + (sFn == "SetScheduledLevelUp" and 1 or -1)
+    local nHere = try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)
+    if sFn == "SetScheduledLevelUp" or not nHere or nHere < M.tLevel[sKey] then return "OK|STAFF|CALL|" .. sFn .. "|" .. sKey end
+  end
   -- the game's own screen pays the rehire fee before calling RehireStaffMember; only the host's cash counts
   if sFn == "RehireStaffMember" and not MPZ.sCoopPeer then
     pcall(function() W.money:ModifyCash(-num(S:GetStaffRehireCost(e)), W.park.ExpenditureCategory_StaffWages, true) end)
@@ -211,7 +217,7 @@ A.KEYS = function(a)
   for sKey, e in pairs(t) do register(sKey, e) end   -- (all taken away first: a name may have belonged to another)
   return "OK|STAFF|KEYS|" .. n
 end
--- The host's staff as it is, to a guest whose own list differs (driftsync.lua):  STAFFQ -> STAFFA|key~type~x,y,z~name~gone~salary;...
+-- The host's staff as it is, to a guest whose own list differs (driftsync.lua):  STAFFQ -> STAFFA|key~type~x,y,z~name~gone~salary~training level;...
 -- A difference used to be put right by loading the whole zoo, which did not cure it: the same load again every two and a half minutes
 -- after somebody was hired (26/12/2026). Names are given again, who is missing is hired, who is one too many leaves.
 local function gone(e) return try(function() return S:WasStaffMemberFired(e) end) == true or try(function() return S:HasStaffMemberQuit(e) end) == true end
@@ -221,24 +227,53 @@ M.List = function()
   local r = {}
   for sKey, e in pairs(M.tByKey) do
     if try(function() return S:GetStaffMemberType(e) end) ~= nil then
-      local sPos = try(pos, e)
-      if sPos then r[#r + 1] = sKey .. "~" .. staffType(e) .. "~" .. sPos .. "~" .. flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z") .. "~" .. (gone(e) and "1" or "0") .. "~" .. string.format("%.9g", try(function() return num(S:GetSalary(e)) end) or 0) end
+      local sPos = not M.tLate[sKey] and try(pos, e)   -- (one that has no place yet is told a moment later)
+      if sPos then r[#r + 1] = sKey .. "~" .. staffType(e) .. "~" .. sPos .. "~" .. flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z") .. "~" .. (gone(e) and "1" or "0") .. "~" .. string.format("%.9g", try(function() return num(S:GetSalary(e)) end) or 0) .. "~" .. string.format("%d", math.floor(tonumber(try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)) or 0) + (try(function() return S:IsScheduledLevelUp(e) end) == true and 1 or 0)) end
     end
   end
   table.sort(r)
   return table.concat(r, ";")
 end
+-- names whose employee is no longer in this game (one who quit and left): they would stand in the way of the host's
+M.Forget = function() for sKey, e in pairs(M.tByKey) do if try(function() return S:GetStaffMemberType(e) end) == nil then M.tByKey[sKey] = nil M.tKeyOf[e] = nil end end end
+-- the guest asks: somebody hired here after that is not in the answer, and stays (driftsync.lua)
+M.Ask = function() M.tAsked = api.time.GetTotalTimeUnscaled() MPZ.Coop.N.send("STAFFQ") end
+-- somebody hired again from that list begins at the first level: trained up to the host's (the one asked for there counted), one level
+-- at a time, each when the game allows it: it may take months of the game
+M.Train = function()
+  local n = 0
+  for sKey, nLevel in pairs(M.tLevel) do
+    local e = M.tByKey[sKey]
+    local nHere = e and try(function() return num(S:GetStaffMemberCurrentTrainingLevel(e)) end)
+    if not nHere or nHere >= nLevel or gone(e) then M.tLevel[sKey] = nil
+    else
+      n = n + 1
+      if try(function() return S:IsScheduledLevelUp(e) end) == false and try(function() return (S:CanStaffMemberBeTrainedNow(e)) end) ~= false then apply(function() M.tPrev["staff:SetScheduledLevelUp"](S, e) end) end
+    end
+  end
+  if n > 0 and not M.bTraining then
+    M.bTraining = true
+    MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+      repeat
+        for _ = 1, 120 do if api.task.YieldFrame() or MPZ.StaffSync ~= M then return end end
+      until M.Train() == 0
+      M.bTraining = nil
+    end)
+  end
+  return n
+end
 MPZ.Coop.H.STAFFQ = function() if MPZ.sCoopPeer then return "REFUSED|STAFFQ|guest" end return "STAFFA|" .. M.List() end
 MPZ.Coop.H.STAFFA = function(a)
   if not MPZ.sCoopPeer then return "REFUSED|STAFFA|host" end
   local tHost, tLeft, tPair = {}, {}, {}
+  M.Forget()
   for s in tostring(a[2] or ""):gmatch("[^;]+") do
-    local sKey, sType, sPos, sName, sGone, sPay = s:match("^(.-)~(.-)~(.-)~(.-)~(%d)~(.*)$")
-    if sKey then tHost[#tHost + 1] = { k = sKey, t = sType, p = sPos, n = sName, g = sGone == "1", pay = tonumber(sPay) } end
+    local sKey, sType, sPos, sName, sGone, sPay, sLevel = s:match("^(.-)~(.-)~(.-)~(.-)~(%d)~([^~]*)~?(%d*)$")
+    if sKey then tHost[#tHost + 1] = { k = sKey, t = sType, p = sPos, n = sName, g = sGone == "1", pay = tonumber(sPay), level = tonumber(sLevel) } end
   end
   -- (only those that have a name here: an employee this player holds in hand has none yet)
   for sKey, e in pairs(M.tByKey) do
-    if try(function() return S:GetStaffMemberType(e) end) ~= nil then
+    if not M.tLate[sKey] and not (M.tAsked and M.tToldAt[sKey] and M.tToldAt[sKey] >= M.tAsked) and try(function() return S:GetStaffMemberType(e) end) ~= nil then
       local v = try(function() return T:CalculateWorldTransform(e):Pos() end)
       tLeft[#tLeft + 1] = { e = e, k = sKey, t = staffType(e), v = v, n = flat(enc(try(function() return S:GetStaffRawName(e) end)) or "z"), g = gone(e) }
     end
@@ -289,6 +324,9 @@ MPZ.Coop.H.STAFFA = function(a)
     local e = M.tByKey[h.k]
     if e and not h.g and h.pay and h.pay > 0 and try(function() return num(S:GetSalary(e)) end) ~= h.pay then apply(function() M.tPrev["staff:SetSalary"](S, e, h.pay) end) end
   end
+  M.tLevel = {}
+  for _, h in ipairs(tHost) do if not h.g and h.level and h.level > 0 and h.level <= 10 then M.tLevel[h.k] = h.level end end
+  M.Train()
   L(string.format("put right with the host's list: %d named again, %d hired, %d left, %d fired or taken back", nName, nNew, nLeft, nState))
   return "OK|STAFFA|" .. nName .. "|" .. nNew .. "|" .. nLeft .. "|" .. nState
 end

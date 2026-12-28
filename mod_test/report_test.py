@@ -5,7 +5,8 @@ import ctypes, http.server, json, os, shutil, struct, subprocess, sys, tempfile,
 import lupa
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = tempfile.mkdtemp(prefix='mpzoo_report_')
-PORT = 47893
+import socket
+with socket.socket() as _s: _s.bind(("127.0.0.1", 0)); PORT = _s.getsockname()[1]   # (a free one: two runs at once met on the same port)
 ok = n = 0
 def check(name, cond, info=''):
     global ok, n; n += 1; ok += bool(cond); print(('PASS ' if cond else 'FAIL ') + name + ('' if cond else '   ' + str(info)), flush=True)
@@ -82,7 +83,7 @@ STEAMID = '76561198012345678'
 def log(who, extra=''):
     return ''.join('[10:00:00.%03d] %s line %d\n' % (i % 1000, who, i) for i in range(6000)) + '\n'.join([
         '[10:00:01.000] LINK connect 192.168.1.23 47800', '[10:00:01.000] LINK connect 81.2.69.142 47800', 'steam network to ' + STEAMID,
-        r'file C:\Users\Jeanne Dupont\AppData\x.sav', 'LINK recv CHAT|Bob|mon numero est secret-du-chat', 'password motdepasse used',
+        r'file C:\Users\Jeanne Dupont\AppData\x.sav', r'twice C:\\Users\\Jeanne2\\x', 'proton /home/jeannot/.steam/x', r'wine Z:\home\jeannot\y', 'card /run/media/jeannot/z', 'at home/away, media 12', '[10:00:01.000] LINK connect chez-jeannot.ddns.net:47800 -> 0', '[10:00:01.000] LOBBY trying Jeannot-pc', '[10:00:01.000] LOBBY trying Steam', '[10:00:01.000] LOBBY steam invitation: chez-jeannot.ddns.net:47800,steam:1', 'LINK recv CHAT|Bob|mon numero est secret-du-chat', 'password motdepasse used',
         'version 0.5.0 pos 12.5 1.2.3', 'size 123456789012345678901', 'é fin ' + who, extra]) + '\n'
 H = Player('Hote', 'host', log('hote')); A = Player('Alice', 'guest', log('alice')); B = Player('Bob', 'guest', log('bob')); C = Player('Carl', 'guest', log('carl'))
 ALL = [H, A, B, C]
@@ -103,8 +104,8 @@ check('hote : les trois journaux sont la', all(x in txt for x in ['player_1.log|
 la = H.report('player_1.log') or ''
 check('hote : chaque journal est celui du bon joueur, en entier', 'alice line 0\n' in la and 'alice line 5999' in la and 'é fin alice' in la and 'é fin bob' in (H.report('player_2.log') or ''))
 check('nettoyage avant le depart : adresses', '192.168.1.23' not in la and '81.2.69.142' not in la and '<lan ip>' in la and '<public ip>' in la, la[-600:])
-check('nettoyage : identifiant Steam, compte Windows, mot de passe, discussion', not any(x in la for x in [STEAMID, 'Jeanne', 'motdepasse', 'secret-du-chat']), la[-600:])
-check('nettoyage : le reste est intact', 'version 0.5.0 pos 12.5 1.2.3' in la and '123456789012345678901' in la and 'CHAT|Bob|' in la, la[-600:])
+check('nettoyage : identifiant Steam, compte Windows, mot de passe, discussion', not any(x in la for x in [STEAMID, 'Jeanne', 'motdepasse', 'secret-du-chat', 'jeannot', 'Jeannot', 'ddns']) and 'connect <host> -> 0' in la and 'trying Steam' in la, la[-900:])
+check('nettoyage : le reste est intact', 'version 0.5.0 pos 12.5 1.2.3' in la and '123456789012345678901' in la and 'CHAT|Bob|' in la and 'at home/away, media 12' in la and '/.steam/x' in la, la[-900:])
 check('les invites sont prevenus', all(any('Hote prépare un rapport' in s for s in p.said) for p in (A, B, C)))
 check('rien n\'est ecrit chez les invites', all(p.report('player_1.log') is None for p in (A, B, C)))
 
@@ -153,6 +154,8 @@ for p in ALL: p.dll('mpz_net_close')
 EXE = os.path.join(HERE, '..', 'launcher', 'bin', 'Release', 'MPZoo.exe')
 got = {}
 class Srv(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):   # /api/health
+        r = json.dumps({'ok': True, 'reports': ['mpfever', 'mpzoo']}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(r))); self.end_headers(); self.wfile.write(r)
     def do_POST(self):
         b = self.rfile.read(int(self.headers['Content-Length'])); k = struct.unpack('<I', b[:4])[0]
         got.update(path=self.path, head=json.loads(b[4:4 + k]), zip=b[4 + k:], ua=self.headers.get('User-Agent'))
@@ -177,6 +180,19 @@ check('service : le zip et le titre arrivent', got.get('path') == '/api/report' 
 r = launcher('b.zip', 'http://127.0.0.1:%d' % srv.server_port); check('service : refus rapporte', r == 'error: trop de rapports', r)
 r = launcher('c.zip', 'http://exemple.org'); check('adresse non chiffree refusee', r == 'refused address', r)
 srv.shutdown()
+# the test console: this PC only, unless console_lan.txt is there
+import socket
+def reach(name, lan):
+    p = Player(name, 'guest', 'x'); open(os.path.join(p.data, 'token.txt'), 'w').write('t')
+    if lan: open(os.path.join(p.data, 'console_lan.txt'), 'w').write('lan')
+    with socket.socket() as s: s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
+    p.dll('mpz_console', port); time.sleep(0.4); r = []
+    for ip in ('127.0.0.1', socket.gethostbyname(socket.gethostname())):
+        try: socket.create_connection((ip, port), timeout=3).close(); r.append(True)
+        except OSError: r.append(False)
+    return r
+if not socket.gethostbyname(socket.gethostname()).startswith('127.'):
+    r = reach('Zoe', False), reach('Yan', True); check('console de test : seulement depuis ce PC, sauf avec console_lan.txt', r == ([True, False], [True, True]), r)
 print('%d / %d reussis' % (ok, n))
 for p in ALL: ctypes.windll.kernel32.FreeLibrary(ctypes.c_void_p(p.dll.d._handle))
 shutil.rmtree(ROOT, ignore_errors=True)

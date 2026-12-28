@@ -40,9 +40,9 @@ static HANDLE open_utf8(const char* p, int write) {
 }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD r, LPVOID p) {
     if (r == DLL_PROCESS_ATTACH) {
-        // The library stays loaded until the game's process is gone. Lua unloads what it loaded when the game closes, while the interface's
-        // thread still calls js_completed at the end of each script: that call went nowhere, and the game never closed (black screen).
-        { HMODULE self; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)DllMain, &self); }
+        // The library stays loaded until the process ends: the game frees its Lua modules while it closes, and the threads and
+        // Steam callbacks of this one were then running code that was no longer there (black screen on exit; found by GMoon777).
+        HMODULE self; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)DllMain, &self);
         wchar_t w[MAX_PATH]; GetModuleFileNameW(h, w, MAX_PATH); wchar_t* s = wcsrchr(w, L'\\'); if (s) s[1] = 0;
         wchar_t d[MAX_PATH + 16]; wcscpy(d, w); wcscat(d, L"MPZoo\\");
         DWORD a = GetFileAttributesW(d);
@@ -142,12 +142,15 @@ __declspec(dllexport) int mpz_fsize(void* L) {
 // Development console: only started when token.txt exists in the data folder (never shipped in a release).
 // A client sends one frame (4-byte length, then "token\nlua code"); with the right token the code is written to cmd.lua
 // (which the Lua tick runs) and every new byte of out.log is streamed back until the client closes.
+// It answers this PC only, unless console_lan.txt is there too (the two-PC tests).
 static int g_conPort; static HANDLE g_conThread;
 static int rd(SOCKET s, char* b, int n) { int g = 0; while (g < n) { int k = recv(s, b + g, n - g, 0); if (k <= 0) return 0; g += k; } return 1; }
 static DWORD WINAPI con_thread(LPVOID x) {
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((u_short)g_conPort);
-    a.sin_addr.s_addr = htonl(GetEnvironmentVariableA("MPZOO_CONSOLE_LAN", NULL, 0) ? INADDR_ANY : INADDR_LOOPBACK);   // (from another PC: only when asked for)
+    char pLan[MAX_PATH * 3]; path(pLan, "console_lan.txt"); HANDLE hLan = open_utf8(pLan, 0);
+    a.sin_addr.s_addr = htonl(hLan == INVALID_HANDLE_VALUE ? INADDR_LOOPBACK : INADDR_ANY);
+    if (hLan != INVALID_HANDLE_VALUE) CloseHandle(hLan);
     if (ls == INVALID_SOCKET || bind(ls, (struct sockaddr*)&a, sizeof a) || listen(ls, 2)) return 0;
     static char buf[1 << 20]; char tok[128], want[128], pOut[MAX_PATH * 3], pCmd[MAX_PATH * 3], pTmp[MAX_PATH * 3], pTok[MAX_PATH * 3];
     path(pOut, "out.log"); path(pCmd, "cmd.lua"); path(pTmp, "cmd.net.tmp"); path(pTok, "token.txt");
@@ -1152,6 +1155,18 @@ static int rep_clean(const char* b, int n, char* out) {
             if (i == 2) { k = 0; while (p < e && *p != '\n') { p++; k++; } PUT("(chat text)"); }
             continue;
         }
+        if (*p == 's' && starts_ci(p, e, "steam invitation:") && p - b >= 6 && !memcmp(p - 6, "LOBBY ", 6)) {   // the addresses of the player who invites
+            PUT("steam invitation: <hidden>"); while (p < e && *p != '\n' && *p != '\r') p++;
+            continue;
+        }
+        // the host a player joined, now or in an earlier session: a DynDNS name leads to somebody's home
+        k = *p == 'c' && starts_ci(p, e, "connect ") ? 8 : *p == 't' && starts_ci(p, e, "trying ") ? 7 : 0;
+        if (k && p - b >= 5 && (!memcmp(p - 5, "LINK ", 5) || (p - b >= 6 && !memcmp(p - 6, "LOBBY ", 6)))
+            && !(p + k < e && is_dig(p[k]) && ip_at(b, p + k, e, &lan) > 0) && !starts_ci(p + k, e, "steam\n") && !starts_ci(p + k, e, "steam\r")) {   // (addresses: below)
+            memcpy(o, p, k); o += k; p += k; PUT("<host>");
+            while (p < e && *p != ' ' && *p != '\n' && *p != '\r') p++;
+            continue;
+        }
         for (i = 0; i < g_repHideN; i++) { k = (int)strlen(g_repHide[i]); if (p + k <= e && !memcmp(p, g_repHide[i], k)) break; }
         if (i < g_repHideN) { PUT("<hidden>"); p += strlen(g_repHide[i]); continue; }
         if (is_dig(*p)) {
@@ -1160,8 +1175,11 @@ static int rep_clean(const char* b, int n, char* out) {
             if (k == 17 && !memcmp(p, "7656119", 7)) { PUT("<steam id>"); p += k; continue; }
             memcpy(o, p, k); o += k; p += k; continue;   // a number, whole
         }
-        if ((*p == '\\' || *p == '/') && (starts_ci(p + 1, e, "users\\") || starts_ci(p + 1, e, "users/"))) {
-            memcpy(o, p, 7); o += 7; p += 7;
+        // the account's folder: C:\Users\<name>, and under Wine and Proton /home/<name>, Z:\home\<name>, /run/media/<name>
+        k = *p != '\\' && *p != '/' ? 0 : starts_ci(p + 1, e, "users") || starts_ci(p + 1, e, "media") ? 6 : starts_ci(p + 1, e, "home") ? 5 : 0;
+        if (k && p + k < e && (p[k] == '\\' || p[k] == '/')) {
+            while (p + k < e && (p[k] == '\\' || p[k] == '/')) k++;   // (written twice in some files)
+            memcpy(o, p, k); o += k; p += k;
             while (p < e && *p != '\\' && *p != '/' && *p != '\n' && *p != '"') p++;
             PUT("<user>"); continue;
         }
@@ -1265,3 +1283,5 @@ __declspec(dllexport) int mpz_report(void* L) {
         return ret_int(L, r);
     } __except (1) { return 0; }
 }
+
+#include "mpzgene.c"

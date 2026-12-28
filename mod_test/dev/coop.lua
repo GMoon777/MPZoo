@@ -1542,8 +1542,11 @@ HD.answer = function(k, a)   -- -> the message this one answers (each kind is an
   if s and a[1] == "OK" then HD.tTold[k .. s] = nil end
   return s
 end
+HD.tUnsaid = {}   -- what this player took back since: refused by another game, it is not told again
+HD.unsaid = function(e, bBack) for _, s in ipairs(e and e.tMsg or {}) do HD.tUnsaid[s] = bBack or nil end end
 HD.failed = function(k, a, s, sWhy)
   if a[3] == "synchronising" then return end
+  if s and HD.tUnsaid[s] then HD.tTold[k .. s] = nil L("refused, and taken back here meanwhile: " .. s:sub(1, 60)) return end
   if a[2] == "LAKE" and tostring(a[3]):find("no water can be put there", 1, true) then
     -- (not told again: 48 times refused in 13 minutes, each time with the tool of the other player put aside, 27/12/2026. The lakes are compared, once.)
     if s then HD.tTold[k .. s] = nil end
@@ -1563,13 +1566,14 @@ HD.failed = function(k, a, s, sWhy)
     end
     HD.tTold[k .. s] = nil
   end
+  if HD.hostBack and HD.hostBack(k, a, s, sWhy) then return end
   uncovered(sWhy, k, HD.tNoSee[a[2]] or false, s)
 end
 HD.toPeer = function(k, s) local q = tQueue[k] if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end end   -- (to that one alone, after what waits for it)
 HD.laterTick = function()
   local t = api.time.GetTotalTimeUnscaled()
   if HD.bLakesDue and t - (HD.tLakesAsk or 0) >= 3 then HD.lakesAsk() end
-  for i = #HD.tLater, 1, -1 do local x = HD.tLater[i] if t >= x.t then table.remove(HD.tLater, i) if tMapped[x.k] then HD.toPeer(x.k, x.s) end end end
+  for i = #HD.tLater, 1, -1 do local x = HD.tLater[i] if t >= x.t then table.remove(HD.tLater, i) if HD.tUnsaid[x.s] then HD.tTold[x.k .. x.s] = nil elseif tMapped[x.k] then HD.toPeer(x.k, x.s) end end end
 end
 local function flush(k)
   local q = tQueue[k]
@@ -1588,6 +1592,7 @@ local function out(s, nExcept)
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
   if HD.touched then HD.touched(s) end
+  HD.tUnsaid[s] = nil
   if not nExcept and not MPZ.sCoopPeer and (s:sub(1, 8) == "BARRIER|" or s:find("^[UR][NE]DO|BARRIER")) then HD.fenceEdit(0, HD.fencePos(s)) end
   if MPZ.bInCommit then HD.tSentNow[#HD.tSentNow + 1] = s if HD.isStep(s) then HD.sStep = (HD.sStep and HD.sStep .. "\30" or "") .. HD.stepName(s) end end
   for _, k in ipairs(peers()) do
@@ -1735,9 +1740,19 @@ HD.tBuild = { FENCEFIX = true, PLACE = true, PARTS = true, MOVE = true, DELETE =
 -- (these make a step for undo too: counted, or the names of the steps would be one off. They put this player's tool aside themselves.)
 HD.tRideStep = { TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, PIPE = true }
 -- a refused action of another player, once more with the money it takes and without the collision checks
+HD.tTwice = { PLACE = true, PARTS = true, BLUEPRINT = true, BARRIER = true, DELCHUNK = true }
 HD.again = function(h, a, r)
   if not HD.tBuild[a[1]] or tostring(r):sub(1, 8) ~= "REFUSED|" or tostring(r):find("missing", 1, true) then return r end   -- (what is missing is no matter of money)
   if a[1] == "LAKE" and tostring(r):find("no water can be put there", 1, true) then return r end   -- (the shape of the ground says so: always the same answer)
+  -- (what stood in the way may only have been passing: once more, half a second later, before anything else is tried)
+  if HD.tTwice[a[1]] and not tostring(r):find("synchronising", 1, true) and not tostring(r):find("understood", 1, true) then
+    for _ = 1, 30 do coroutine.yield() end
+    if not MPZ.bFrozen then
+      local ok, r2 = pcall(h, a)
+      if ok then r = r2 end
+      if ok and tostring(r2):sub(1, 3) == "OK|" then L("refused, and accepted half a second later: " .. a[1]) return r2 end
+    end
+  end
   local sChecks = HD.checks()
   local bLent, bFree = HD.lend(), HD.free()
   if not (bLent or bFree) then return r end
@@ -1918,6 +1933,7 @@ HD.stepBack = function(bRedo)   -- the last step was taken back (or made again):
   local e
   if not bRedo and HD.tAcc then e, HD.tAcc = HD.tAcc, nil else e = table.remove(hA) if e then hB[#hB + 1] = e end end
   for _ = 1, e and e.n or 0 do local s = table.remove(tA) if s then tB[#tB + 1] = s end end
+  HD.unsaid(e, not bRedo)
   if not e then return "!" end   -- (older than this session: the others loaded the zoo with it in, they have no such step and must not take back another one)
   return #e.t > 0 and table.concat(e.t, "\30") or "?", e
 end
@@ -2571,6 +2587,28 @@ HD.partGone = function(cl)   -- a part this change list moves or deletes that is
   for _, id in ipairs(rec.tDel) do if gone(id) then return id end end
 end
 -- called when the handler is over: gives the local tool its preview back
+-- A path in a player's hand is worked out where its end moves only: given back as it was after another player's path or ground came across it,
+-- and laid without a move, it was the path of the ground before: 31 cells were not the same in the two games (two PCs, 26/12/2026). Its end is
+-- moved a little and put back, before the preview is asked for again: the game works it out on what is there now.
+HD.workedOutAgain = function(cl)
+  local rec = cl ~= nil and not MPZ.bNoRefresh and tOwner[cl]
+  for _, sp in ipairs(rec and rec.tSplines or {}) do
+    local h = sp.h and sp.h[1]
+    if h ~= nil then
+      local ok, err = pcall(function()
+        local tr = sp.obj:GetTransform()
+        local p = tr:GetPos()
+        for _, v in ipairs({ p + Vector3:new(0.25, 0, 0.25), p }) do
+          h:BeginVolumeModificationsBlock()
+          local okS, errS = pcall(function() sp.obj:SetTransform(tr:WithPos(v), {}) end)
+          h:EndVolumeModificationsBlock()
+          if not okS then error(errS, 0) end
+        end
+      end)
+      L("local tool: its path is worked out again -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+    end
+  end
+end
 local function release()
   HD.ptRemote = nil   -- the peer action is over: the preview made below is this player's
   if not bSusp then return end
@@ -2626,6 +2664,7 @@ local function release()
   if sl and not sl.ptReal and not sl.bDropped and tLoc == sl then
     L("local tool: its preview is given back")
     sl.bRedo = nil
+    HD.workedOutAgain(sl.cl)
     local function mine(f, ...) HD.nWho = 0 local ok, wt, pt = pcall(f, ...) HD.nWho = nil if not ok then error(wt, 0) end return wt, pt end
     local wt, pt = mine(prevPreview, sl.cl)
     local n = 0
@@ -2710,7 +2749,7 @@ HD.nDrainMost = 600   -- (ticks: a frame is one or two)
 HD.nHandMost = 600   -- (messages: somebody who paints the ground sends ten a second, and 40 were there after four seconds)
 HD.tHandPass = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, NARR = true, SPEED = true }
 HD.tHandNow = { KA = true, LOBBY = true, CHAT = true, REPORT = true }
-HD.needsHand = function(c) return HD.tBuild[c] or HD.tRideStep[c] or c == "UNDO" or c == "REDO" or c == "CKPT" or HD.tHandLook[c] end
+HD.needsHand = function(c) return c == "RFIX" or c == "RFIXTELL" or HD.tBuild[c] or HD.tRideStep[c] or c == "UNDO" or c == "REDO" or c == "CKPT" or HD.tHandLook[c] end
 -- (these only look, but at a zoo without the piece in hand: it was put aside for each of them)
 HD.tHandLook = { LPRINT = true, HPRINT = true, RPRINT = true, SAMEQ = true, HEAL = true, HEALA = true, WHEREF = true }
 HD.inHand = function()   -- a tool shows a piece, or asked for it a moment ago (it asks again each time the piece moves)
@@ -2958,6 +2997,10 @@ rawset(undo, "CommitPreview", function(pt, ...)
         out(tLake[pt]) return
       end
       if not rec then L(tPost[pt] and "commit of what the game adds after a placement (the other games make their own)" or "commit of unknown change list") return end
+      if rec.tTrack and rec.tTrack.track then
+        local okE, sR = pcall(function() return MPZ.SetSync.RideKey(api.track.GetTrackEntity(rec.tTrack.track)) end)
+        if okE and sR then HD.tRideMine[sR] = (HD.tRideMine[sR] or 0) + 1 end
+      end
       if rec.tTrack then HD.rideDone(rec.tTrack.sKind ~= "GATE" and rec.tTrack.sKey or nil) end
       -- the tools that work on a selection hold the ride in a composite: moved, removed with it (demolition), or given a colour
       if rec.tTrack and rec.tTrack.sKind == "RIDEMOVE" and not rec.tTrack.sBad then
@@ -2990,6 +3033,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
         end
         if okT and sMsg and #sMsg < 200000 then
           out(sMsg)
+          if rec.tTrack.sKind == "RIDEDEL" then HD.tRideGone[tostring(sMsg:match("^RIDEDEL|([^|]*)"))] = true end
           if rec.tTrack.sKind ~= "RIDEDEL" then fnAfterCommit = HD.trackLater(rec.tTrack.track) end
           return
         end
@@ -3339,9 +3383,11 @@ rawset(undo, "CommitPreview", function(pt, ...)
   if not fn then return prevCommit(pt, ...) end
   local wt
   if pt ~= nil then wt = prevCommit(pt, ...) elseif tOwner[sl.ptTool] and (tOwner[sl.ptTool].tBlueprint or tOwner[sl.ptTool].bcl) and tLoc == sl then wt = HD.commitWait(sl) else wt = sl.wtDone end   -- (a blueprint and a fence are told once they are made)
+  HD.nLater = (HD.nLater or 0) + 1   -- (told in a moment)
   MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     while not api.undo.IsOperationComplete(wt) do if api.task.YieldFrame() or bStop then return end end
     if api.task.YieldFrame() or bStop then return end   -- the session stopped: this zoo is being replaced
+    HD.nLater = HD.nLater - 1
     local ok, err = pcall(fn) if not ok then L("deferred send error " .. tostring(err)) end
   end)
   return wt
@@ -3374,6 +3420,7 @@ end)
 HD.tMyMove = {}
 HD.afterUndo = function(s)   -- this player (the host) takes a step back
   HD.tMyMove = {}
+  if HD.fixedAgain then HD.fixedAgain() end
   if s then HD.echoUndone(s) end
 end
 HD.saving = function() return not bRemote and MPZ.Link and MPZ.Link.Saving and MPZ.Link.Saving() end
@@ -3398,7 +3445,7 @@ local function undoRedo(sWhat, prev)
     if HD.saving() or HD.nBpLate and MPZ.nTicks - HD.nBpLate < 300 then return nil end   -- (nBpLate: a building just placed, not told yet)
     local bRedo = sWhat == "REDO"
     if bRedo and #HD.tAlone > 0 then   -- (taken back by itself: done again by the task that receives)
-      if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|REDO" end
+      if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "UNDOOWN|REDO" } end
       return nil
     end
     if not HD.can(bRedo and "CanRedo" or "CanUndo") then return prev(...) end
@@ -3411,7 +3458,7 @@ local function undoRedo(sWhat, prev)
       if e and e.who ~= 0 or not bOk or e and e.nStroke or bTwo then   -- (not the last one here, or a stroke in several pieces: done by the task that receives)
         if e and e.who == 0 and HD.count(0, nil, bRedo) == 1 then
         else
-          if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNDOOWN|" .. sWhat end
+          if #HD.tOwn < 5 then HD.tOwn[#HD.tOwn + 1] = 1 MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "UNDOOWN|" .. sWhat } end
           return nil
         end
       end
@@ -3600,7 +3647,7 @@ end
 local nFrom = 1   -- the slot of the peer whose action is being applied (handlers learn its ids)
 -- the modules send through this: an action on something that may have been built just before waits behind it for a peer that is not ready
 HD.tNow = { ANIM = true, APOS = true, SIM = true, SKY = true, RATING = true, FENCES = true, HEALTH = true, NARR = true, LOANS = true, PINS = true, NAMES = true, DRIFT = true, SPEED = true, TOUR = true, GUESTS = true, GUESTQ = true, GUESTA = true }
-local tAct = { PIPE = true, SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
+local tAct = { PIPE = true, PIPEQ = true, SET = true, ZONE = true, STAFF = true, ANIMAL = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 local NP = setmetatable({ send = function(s)
   if tAct[s:match("^[^|]*")] then
     local bAll = true
@@ -3616,7 +3663,7 @@ local NP = setmetatable({ send = function(s)
   end
   return N.send(s)
 end }, { __index = N })
-MPZ.Coop = { H = H, N = NP, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, HD = HD, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
+MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, tPeerId = tPeerId, tPeerIdOf = tPeerIdOf, IdsOf = idsOf, TheirId = theirId, Mapped = tMapped, Commit = commit, Out = out, Pid = pid, HD = HD, tStats = tStats, nBase = nBase, Uncovered = HD.uncovered }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -5208,7 +5255,7 @@ HD.nTruth = 0
 HD.fenceAsk = function(k, sPos)
   if MPZ.sCoopPeer or sPos == "" then return end
   HD.nTruth = HD.nTruth + 1
-  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { s = "FENCETRUTH|" .. (k or "all") .. "|" .. sPos, k = k or 1 }
+  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { s = "FENCETRUTH|" .. (k or "all") .. "|" .. sPos, k = 0 }
 end
 -- (what came back for a change of a fence, or for an undo that names one: called by the host for what a guest asked, with the answer)
 HD.fenceAfter = function(k, a, res)
@@ -5898,7 +5945,7 @@ end
 H.BARRIER = function(a) return applyBarrier(a, false) end
 -- FENCETRUTH|slot or "all"|places    (never sent: the host asks itself, HD.fenceAsk)
 H.FENCETRUTH = function(a)
-  if MPZ.sCoopPeer or HD.nTruth <= 0 then return "OK|FENCETRUTH" end
+  if MPZ.sCoopPeer or nFrom ~= 0 or HD.nTruth <= 0 then return "OK|FENCETRUTH" end
   HD.nTruth = HD.nTruth - 1
   acquire()
   wait(function() return not api.undo.IsBusy() end)
@@ -6055,10 +6102,10 @@ HD.mendTick = function()
   local K = MPZ.Link
   if K and K.sRole and (K.sState ~= "idle" or K.bHold or K.bQuiet) or MPZ.bFrozen then return end
   HD.tMend = now + 60
-  if #HD.brokenFences() > 0 then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "FENCEMEND" end
+  if #HD.brokenFences() > 0 then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "FENCEMEND" } end
 end
 H.FENCEMEND = function()
-  if MPZ.sCoopPeer then return "REFUSED|FENCEMEND" end
+  if MPZ.sCoopPeer or nFrom ~= 0 then return "REFUSED|FENCEMEND" end
   local t = HD.brokenFences()
   local tPosts, tPanels, tOld, tAt, nNew = {}, {}, {}, {}, 0
   local function postAt(v)
@@ -6428,21 +6475,103 @@ H.TRAINS = function(a)
   return (commit(clh) and "OK" or "REFUSED") .. "|TRAINS|" .. sK
 end
 -- the track of a ride (trackmsg.lua)
-for sK, sF in pairs({ TRACK = "Track", RIDE = "Ride", RIDEDEL = "Remove", RIDEMOVE = "Move", GATE = "Gate", RIDECOL = "Colour", RPRINT = "Same" }) do
+for sK, sF in pairs({ TRACK = "Track", RIDE = "Ride", RIDEDEL = "Remove", RIDEMOVE = "Move", GATE = "Gate", RIDECOL = "Colour", RPRINT = "Same", RFIX = "Fix" }) do
   H[sK] = function(a)
     if not MPZ.TrackMsg then return "REFUSED|" .. sK .. "|no track module" end
+    -- (both games found the other's track wrong: the host's stays)
+    if sK == "RFIX" and not MPZ.sCoopPeer and HD.fixOut(nFrom, a[2]) then return "REFUSED|RFIX|the host's first" end
+    if sK == "RFIX" then
+      -- (this player went on with this track since the change it refused: the other game has not seen that yet. Its pieces would go for nothing)
+      local sR = HD.rideId(a[2])
+      local nMine, nRef = HD.tRideMine[sR] or 0, HD.tRideRef[sR]
+      HD.tRideRef[sR] = nMine
+      if nRef and nMine ~= nRef then return "REFUSED|RFIX|later|" .. tostring(a[2]) end
+      acquire() wait(idle)
+      local okD, bD = pcall(MPZ.TrackMsg.FixDone, a)
+      if okD and bD then return "OK|RFIX" end   -- (the same already: the editor of this player stays open)
+      -- (its preview goes back to the editor before it is closed: held here, the editor waited for it, and this for the editor)
+      release()
+      if not HD.leaveTrack(tostring(a[2])) then return "REFUSED|RFIX|a tool holds this ride|" .. tostring(a[2]) end
+      if (HD.tRideMine[sR] or 0) ~= nMine then HD.tRideRef[sR] = HD.tRideMine[sR] return "REFUSED|RFIX|later|" .. tostring(a[2]) end   -- (a last piece went down as it closed)
+    end
     if (sK == "TRACK" or sK == "RIDEDEL" or sK == "RIDEMOVE") and not HD.leaveTrack(tostring(a[2])) then return "REFUSED|" .. sK .. "|a tool holds this ride" end
     if sK ~= "RPRINT" then HD.rideDone(sK ~= "GATE" and sK ~= "RIDE" and a[2] or nil) end
     acquire() wait(idle) strokeEnd()
     if sK == "RPRINT" then for _ = 1, 4 do coroutine.yield() end wait(idle) end
-    return MPZ.TrackMsg[sF](a, { newHier = newHier, commit = commit, setXform = setXform, rigid = HD.rigid, wait = wait, move = api.track.MoveTrack, applyMove = HD.applyMove, ground = HD.rideGround })
+    if sK == "RFIX" then HD.tFixed[HD.rideId(a[2])] = true end
+    local sGone = sK == "RIDEDEL" and HD.rideId(a[2])
+    local res = MPZ.TrackMsg[sF](a, { newHier = newHier, commit = commit, setXform = setXform, rigid = HD.rigid, wait = wait, move = api.track.MoveTrack, applyMove = HD.applyMove, ground = HD.rideGround })
+    if sGone and res:sub(1, 2) == "OK" then HD.tRideGone[sGone], HD.tRideGone[tostring(a[2])] = true, true end
+    -- (which ride: the game that told the change puts it right, HD.rideFix)
+    if (sK == "TRACK" or sK == "RPRINT" or sK == "RFIX") and res:sub(1, 7) == "REFUSED" then
+      local sR = HD.rideId(a[2])
+      if sK ~= "RFIX" then HD.tRideRef[sR] = HD.tRideMine[sR] or 0 end
+      res = "REFUSED|" .. sK .. "|" .. (res:match("^REFUSED|%u+|(.*)$") or "") .. "|" .. tostring(a[2]) end
+    -- (two players may have put each other right at the same moment: the host's word is the last)
+    if sK == "RFIX" and res == "OK|RFIX" and not MPZ.sCoopPeer then
+      local e = MPZ.SetSync.RideAt(tostring(a[2]))
+      local track = e and api.track.GetTrackHolder(e)
+      if track then HD.trackLater(track)() end
+    end
+    return res
   end
 end
+-- Another game refused what this one said of the track of a ride, or has another one: it is told all of it, and changes what differs
+-- (trackmsg.lua, M.Fix). False: not possible, or five times in five minutes already
+HD.tRideMine, HD.tRideRef = {}, {}   -- ride -> how many changes this player made to its track; the same when one of another game was refused
+HD.rideId = function(sKey) local ok, k = pcall(function() local e = MPZ.SetSync.RideAt(tostring(sKey)) return e and MPZ.SetSync.RideKey(e) end) return ok and k or tostring(sKey) end   -- (two games may round its place differently)
+-- (a ride demolished here or there while the message about its track was on its way: nothing is wrong)
+HD.tRideGone = {}
+HD.rideGone = function(sKey) return sKey ~= nil and HD.tRideGone[tostring(sKey)] == true and not MPZ.SetSync.RideAt(tostring(sKey)) end
+HD.tFixSent, HD.tFixed = {}, {}   -- (tFixSent: "player/ride" -> { bWait = not answered yet, the times })
+HD.fixOut = function(k, sKey) local t = HD.tFixSent[k .. "/" .. HD.rideId(sKey)] return t and t.bWait and api.time.GetTotalTimeUnscaled() - t[#t] < 30 or false end
+HD.fixAnswered = function(k) for x, t in pairs(HD.tFixSent) do if x:match("^(%d+)/") == tostring(k) then t.bWait = false end end end
+HD.rideFix = function(k, sKey, bLater)   -- (bLater: that player went on building, nothing was tried)
+  if MPZ.bNoRideFix or not MPZ.TrackMsg or not sKey or not MPZ.SetSync or not MPZ.SetSync.RideAt(sKey) then return false end
+  sKey = HD.rideId(sKey)
+  if bLater then local t = HD.tFixSent[k .. "/" .. sKey] if t then table.remove(t) t.bWait = false end end
+  if HD.fixOut(k, sKey) then return true end   -- (the change was refused, and what the track looks like after it: one answer to both)
+  local x, now, t = k .. "/" .. sKey, api.time.GetTotalTimeUnscaled(), { bWait = true }
+  for _, v in ipairs(HD.tFixSent[x] or {}) do if now - v < 300 then t[#t + 1] = v end end
+  if #t >= 5 then return false end
+  t[#t + 1] = now
+  HD.tFixSent[x], HD.tFixed[sKey] = t, true
+  -- (as a message of this game to itself: read between two actions, with no piece shown by a tool)
+  local q = MPZ.Coop.tInject
+  q[#q + 1] = { k = 0, s = "RFIXTELL|" .. k .. "|" .. sKey }
+  return true
+end
+H.RFIXTELL = function(a)
+  if nFrom ~= 0 then return "REFUSED|RFIXTELL" end
+  if not MPZ.SetSync.RideAt(tostring(a[3])) then return "OK|RFIXTELL|gone" end
+  -- (what this player just built is told first: it would be in the whole track, then come once more)
+  for _ = 1, 300 do if (HD.nLater or 0) == 0 then break end coroutine.yield() end
+  acquire() wait(idle)
+  local ok, s = pcall(MPZ.TrackMsg.Whole, a[3])
+  if not ok or not s then L("track not described: " .. tostring(s)) HD.uncovered("the track of a ride this game could not describe to the others", math.tointeger(tonumber(a[2])), true) return "OK|RFIXTELL|no" end
+  HD.toPeer(math.tointeger(tonumber(a[2])), s)
+  return "OK|RFIXTELL"
+end
+-- A ride put right so is another change there than here: once something of it is undone, the tracks are compared again
+HD.fixedAgain = function()
+  if next(HD.tFixed) == nil then return end
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    for _ = 1, 30 do if api.task.YieldFrame() or bStop then return end end
+    local n = 0
+    while (MPZ.Coop.bBusy or api.undo.IsBusy() or HD.tUndoPrev.IsPreviewingChangeList()) and n < 900 do n = n + 1 if api.task.YieldFrame() or bStop then return end end
+    if n >= 900 then return end   -- (a tool shows its next piece: it would be read with the track)
+    for sKey in pairs(HD.tFixed) do
+      local e = MPZ.SetSync.RideAt(sKey)
+      local track = e and api.track.GetTrackHolder(e)
+      if track then HD.trackLater(track)() end
+    end
+  end)
+end
 -- The step another player took back is not the last one here (somebody built in between, or a message crossed): what it had placed is taken
--- away by its place, instead of refusing it. s: "P<name> x y z", or "D1<name> x y z" when a deletion is made again.
+-- away by its place, instead of refusing it. s: "P<name> x y z", or "D0<name> x y z" when a deletion is made again.
 HD.byPlace = function(s)
   local sName, x, y, z = tostring(s):match("^P(%S+) (%S+) (%S+) (%S+)$")
-  if not sName then sName, x, y, z = tostring(s):match("^D1(%S+) (%S+) (%S+) (%S+)$") end
+  if not sName then sName, x, y, z = tostring(s):match("^D0(%S+) (%S+) (%S+) (%S+)$") end   -- (the number: how many more went with it)
   x, y, z = tonumber(x), tonumber(y), tonumber(z)
   if not (x and y and z) then return nil end
   local W, best, nBest, id, last = api.world.GetWorldAPIs(), nil, 0.3, 1, 0
@@ -6541,22 +6670,46 @@ for _, sWhat in ipairs({ "UNDO", "REDO" }) do
     local n = sName ~= "!" and HD.count(HD.who(), sName, bRedo)
     if not n then return not sName:find("\30", 1, true) and HD.undoByPlace(a, bRedo) or "REFUSED|" .. sWhat .. "|the " .. (bRedo and "next" or "last") .. " step here is " .. HD.lastName(bRedo) .. ", not " .. sName .. "|" .. sName end
     if not HD.backBy(n, bRedo) then return "REFUSED|" .. sWhat end
+    HD.fixedAgain()
     return "OK|" .. sWhat
   end
 end
 -- A path this guest laid and the host's game refuses: it is taken back here at once. It stayed, in this zoo only: the next ones were joined to
 -- it, their player deleted what nobody else had, and the paths jumped about at the next load (a glass tunnel, 22 times in an evening, 27/12/2026).
+-- (the same for a path taken away, or a hole: OUTLINE, DELVOL, DELCHUNK, since 0.5.13 of dkdknight, where a game that made what another one refuses takes it back)
+HD.tTakeable = { PATH = true, OUTLINE = true, DELVOL = true, DELCHUNK = true }
+HD.gameNo = function(a) return table.concat(a, "|"):find("can=false", 1, true) ~= nil end
 HD.tNoPath = {}   -- { s = name of the step, sAll = the message, t }
 HD.pathNo = function(a, s)
-  if not MPZ.sCoopPeer or a[2] ~= "PATH" or not s or MPZ.bAutoLoad then return false end
+  if not MPZ.sCoopPeer or not HD.tTakeable[a[2]] or a[1] ~= "REFUSED" or not s or MPZ.bAutoLoad then return false end
+  -- (taken away, or its shape changed: only when the game itself says no. Something missing at the host means that the paths differ already)
+  if a[2] ~= "PATH" and not HD.gameNo(a) then return false end
   HD.tTold["1" .. s] = nil
   for _, x in ipairs(HD.tNoPath) do x.t = api.time.GetTotalTimeUnscaled() end   -- (they may be joined to this one)
   HD.tNoPath[#HD.tNoPath + 1] = { s = HD.stepName(s), sAll = s, t = api.time.GetTotalTimeUnscaled() }
-  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = "UNPATH"
+  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "UNPATH" }
   if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le jeu de l'hôte refuse le chemin que vous venez de poser : il est retiré.", "The host's game does not accept the path you just laid: it is taken away.", true) end
   return true
 end
-H.UNPATH = function()   -- (never sent)
+-- The host's own path, which a guest's game refuses every time it is told again: that guest would walk past it for ever, and every path joined to it
+-- would be refused as well. It is taken back in all games, if nothing was built since, and no more than twice in five minutes for one guest (dkdknight, 0.5.13).
+HD.tBackOf = {}
+HD.hostBack = function(k, a, s, sWhy)
+  if MPZ.sCoopPeer or MPZ.bAutoLoad or MPZ.bNoTakeBack or a[1] ~= "REFUSED" or not HD.tTakeable[a[2]] or not s or not HD.gameNo(a) then return false end
+  local sName = HD.stepName(s)
+  local e = HD.top()
+  if not e or e.who ~= 0 or not HD.count(0, sName, false) then return false end
+  local now, t = api.time.GetTotalTimeUnscaled(), {}
+  for _, x in ipairs(HD.tBackOf[k] or {}) do if now - x < 300 then t[#t + 1] = x end end
+  HD.tBackOf[k] = t
+  if #t >= 2 then return false end
+  t[#t + 1] = now
+  HD.tNoPath[#HD.tNoPath + 1] = { s = sName, sAll = s, t = now, k = k, sWhy = sWhy }
+  MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "UNPATH" }
+  return true
+end
+H.UNPATH = function(a)   -- (never sent)
+  if nFrom ~= 0 then return "REFUSED|UNPATH" end
   if #HD.tNoPath == 0 then return "OK|UNPATH" end
   acquire() wait(idle) wait(HD.cut)
   local bAgain = true
@@ -6564,8 +6717,14 @@ H.UNPATH = function()   -- (never sent)
     bAgain = false
     for i = #HD.tNoPath, 1, -1 do
       local n = HD.count(0, HD.tNoPath[i].s, false)
-      if n and HD.backBy(n, false) then
-        L("the host's game refuses this path: taken back here too, " .. HD.tNoPath[i].s)
+      local x = HD.tNoPath[i]
+      local sBack = n and HD.backBy(n, false)
+      if sBack then
+        L((x.k and "guest " .. x.k .. "'s" or "the host's") .. " game refuses this path: taken back here too, " .. x.s)
+        if x.k then
+          out("UNDO|" .. sBack) HD.afterUndo(sBack)
+          if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Le chemin que vous avez posé ne passe pas dans le jeu d'un autre joueur : il est retiré. Refaites-le un peu autrement.", "The path you laid does not fit in another player's game: it is taken away. Build it again a little differently.", true) end
+        end
         table.remove(HD.tNoPath, i)
         bAgain = true
         break
@@ -6578,7 +6737,7 @@ HD.noPathTick = function()   -- (something else was built since: the host looks 
   local t = api.time.GetTotalTimeUnscaled()
   for i = #HD.tNoPath, 1, -1 do
     local x = HD.tNoPath[i]
-    if t - x.t > 12 then table.remove(HD.tNoPath, i) uncovered("a path the host's game refuses, with something else built after it", 1, false, x.sAll) end
+    if t - x.t > 12 then table.remove(HD.tNoPath, i) uncovered(x.k and x.sWhy or "a path the host's game refuses, with something else built after it", x.k or 1, false, x.sAll) end
   end
 end
 -- WHAT DID IT COST? The game tells after every committed change what it cost (CashSpentMessage: one for each, in their order, zero too, measured 27/12/2026).
@@ -6701,6 +6860,8 @@ HD.itemsOf = function(rec)
 end
 HD.keepItems = function(e, tItems, tSent)
   HD.payFor(e)
+  e.tMsg = e.tMsg or {}
+  for _, s in ipairs(tSent or {}) do if #e.tMsg < 100 then e.tMsg[#e.tMsg + 1] = s end end
   local ok = type(tItems) == "table" and e.tItems ~= false
   for _, s in ipairs(tSent or {}) do if not (s:sub(1, 6) == "PLACE|" or s:sub(1, 5) == "MOVE|" or s:sub(1, 6) == "PARTS|" or s:sub(1, 7) == "DELETE|") then ok = false end end
   if not ok then e.tItems = false return end
@@ -6875,6 +7036,7 @@ HD.renumber = function(e, tNum)   -- parts put back have new numbers: this step,
 end
 -- UNDOOWN|UNDO or REDO: this player's own Ctrl+Z, when the last step here is not that player's, or is a stroke in several pieces. (never sent)
 H.UNDOOWN = function(a)
+  if nFrom ~= 0 then return "REFUSED|UNDOOWN" end
   if not table.remove(HD.tOwn) then return "OK|UNDOOWN" end
   local bRedo = a[2] == "REDO"
   acquire() wait(idle) wait(HD.cut)
@@ -6888,14 +7050,14 @@ H.UNDOOWN = function(a)
     local e = HD.tAlone[#HD.tAlone]
     if not e then return "OK|UNDOOWN" end
     local ok, sWhy = HD.goTo(e, "a")
-    if ok then HD.tAlone[#HD.tAlone] = nil e.bOver = nil L("redo: what was taken back by itself is there again")
+    if ok then HD.tAlone[#HD.tAlone] = nil e.bOver = nil HD.unsaid(e, false) L("redo: what was taken back by itself is there again")
     else HD.tAlone = {} L("redo: not possible, " .. tostring(sWhy)) end
     return "OK|UNDOOWN"
   end
   local e for i = #HD.tHist, 1, -1 do if HD.tHist[i].who == 0 and not HD.tHist[i].bOver and not HD.tHist[i].bEmpty then e = HD.tHist[i] break end end
   if e and e.tItems and #e.tItems > 0 then
     local ok, sWhy = HD.goTo(e, "b")
-    if ok then e.bOver = true HD.tAlone[#HD.tAlone + 1] = e L("undo: this player's change is taken back by itself, others have built since")
+    if ok then e.bOver = true HD.unsaid(e, true) HD.tAlone[#HD.tAlone + 1] = e L("undo: this player's change is taken back by itself, others have built since")
     else L("undo: not possible by itself, " .. tostring(sWhy)) HD.sayUndo() end
     return "OK|UNDOOWN"
   end
@@ -6910,6 +7072,7 @@ H.UNDOOWN = function(a)
   if not ok then error(r, 0) end
   if tostring(r):sub(1, 3) ~= "OK|" then HD.sayUndo() return "OK|UNDOOWN" end
   e.bOver = true
+  HD.unsaid(e, true)
   L("undo: what this player placed before the others' steps is taken away by itself (" .. #tHere .. ")")
   HD.nHist0 = 0 HD.step("?DELETE")
   out("DELETE|" .. table.concat(tThere, ","))
@@ -7234,7 +7397,7 @@ HD.pump = function()
           if bLink then local ok, err = pcall(MPZ.Link.OnFrame, s, k) if not ok then L("link frame error " .. tostring(err)) end end
           s = nil
         end
-        if s and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
+        if s and k ~= 0 and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
           if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 6) ~= "NAMES|" and s ~= "OK|NAMES" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "WHERE" and s ~= "OK|WHERE" and s:sub(1, 6) ~= "SAMEQ|" and s:sub(1, 5) ~= "GUEST" and s ~= "OK|GUESTS" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
@@ -7281,11 +7444,18 @@ HD.pump = function()
             if a[1] == "OK" and a[2] == "SAMEQ" and HD.sameBack then pcall(HD.sameBack, k, a) end
             -- (not CloseAttraction: the tool that has just placed a ride closes its station before the others have it)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "SET" and HD.tRideSet[a[3]] then HD.failed(k, a, sWas, "a setting of a ride the other game could not change: " .. s:sub(1, 80)) end
+            if a[1] == "REFUSED" and (a[2] == "TRACK" or a[2] == "RPRINT" or a[2] == "RFIX") and HD.rideGone(a[4]) then if a[2] == "RFIX" then HD.fixAnswered(k) end a[2] = "gone" end
+            if a[2] == "RFIX" and a[3] == "later" then if HD.rideFix(k, a[4], true) then a[3] = "the host's first" end end
+            if a[2] == "RFIX" and a[3] ~= "the host's first" then HD.fixAnswered(k) end
+            if bNo and a[2] == "RFIX" and a[3] ~= "the host's first" and a[3] ~= "synchronising" then uncovered("a ride the other game could not put right: " .. s:sub(1, 80), k, true) end
+            if a[1] == "REFUSED" and (a[2] == "TRACK" or a[2] == "RPRINT") and a[3] ~= "synchronising" and HD.rideFix(k, a[4]) then if sWas then HD.tTold[k .. sWas] = nil end a[2] = "put right" end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TRAINS" or a[2] == "TRACK" or a[2] == "RIDE" or a[2] == "RIDEDEL" or a[2] == "RIDEMOVE" or a[2] == "GATE" or a[2] == "RIDECOL" or a[2] == "RPRINT") then HD.failed(k, a, sWas, "a ride the other game could not change: " .. s:sub(1, 80)) end
             if a[1] == "OK" and a[2] == "HPRINT" then tStats.nPathSame = (tStats.nPathSame or 0) + 1 end
             if a[1] == "OK" and a[2] == "LPRINT" then tStats.nLakeSame = (tStats.nLakeSame or 0) + 1 end
             if a[1] == "REFUSED" and a[2] == "PARTS" and tostring(a[3]):sub(1, 6) == "a ride" then uncovered("a selection with a ride the other game could not move", k, true) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" then HD.failed(k, a, sWas, "a water pipe the other game could not join: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" and not (MPZ.PlumbSync and MPZ.PlumbSync.Repair and MPZ.PlumbSync.Repair(k, s)) then HD.failed(k, a, sWas, "a water pipe the other game could not join: " .. s:sub(1, 80)) end
+            if a[2] == "PIPEA" or a[1] ~= "OK" and (a[2] == "PIPEQ" or a[2] == "PIPEL") then if MPZ.PlumbSync and MPZ.PlumbSync.Done then MPZ.PlumbSync.Done(k, a[3] == "again") end end
+            if bNo and (a[2] == "PIPEA" or a[2] == "PIPEQ" or a[2] == "PIPEL") and a[3] ~= "synchronising" then uncovered("the water networks could not be made the same: " .. s:sub(1, 80), k, true) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then L("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) if a[2] == "LPRINT" and MPZ.Heal then MPZ.Heal.Lakes(k, a) else HD.lakesAsk(k) end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS" or (a[2] == "PATH" or a[2] == "DELVOL" or a[2] == "DELCHUNK" or a[2] == "OUTLINE") and a[1] == "REFUSED" and a[3] ~= "synchronising") then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 if not HD.pathNo(a, sWas) then HD.failed(k, a, sWas, "a path the other game did not change the same way: " .. s:sub(1, 80)) end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" or a[1] == "OK" and a[2] == "BARRIER" and s:find("|odd", 1, true) then
@@ -7321,7 +7491,7 @@ HD.pump = function()
           elseif bLink and MPZ.Link.bHostSyncing and MPZ.Link.bPartial and MPZ.Link.sState == "saving" and not MPZ.Link.tTargets[k] and not tReply[a[1]] and a[1] ~= "ANIM" and a[1] ~= "APOS" then
             -- that guest keeps its zoo: what it does during the save is done right after it (link.lua), never refused
             MPZ.Link.tLater[#MPZ.Link.tLater + 1] = { s = s, k = k }
-          elseif bLink and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.bPartial and not MPZ.Link.tWait or MPZ.Link.tWait and MPZ.Link.tWait[k] or MPZ.Link.bPartial and MPZ.Link.Loading(k)) then
+          elseif bLink and k ~= 0 and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.bPartial and not MPZ.Link.tWait or MPZ.Link.tWait and MPZ.Link.tWait[k] or MPZ.Link.bPartial and MPZ.Link.Loading(k)) then
             -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that
             -- already loaded the new zoo plays on: its actions are applied, and the guests still loading get them afterwards.)
             L("refused during synchronisation: " .. s:sub(1, 60)) N.send_to(k, "REFUSED|" .. tostring(a[1]) .. "|synchronising")
@@ -7355,9 +7525,10 @@ HD.pump = function()
               if ok and HD.tBuild[a[1]] and tostring(r):sub(1, 3) == "OK|" and not tostring(r):find("^OK|MOVE|%d+|SAME$") and not tostring(r):find("^OK|%u+|SAME|odd") and r ~= "OK|FENCEFIX|0" and not (a[1] == "TERRAIN" and a[8] == "+")
                 and sStep then HD.step(sStep) end   -- (none: an undo done by its place, which has counted its step; asked again it failed, and the other guests were never told)
               if HD.tBuild[a[1]] or a[1] == "UNDO" or a[1] == "REDO" then HD.fenceHand() end
+              if ok and a[1] == "RFIX" and r == "OK|RFIX" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("~") end   -- (put right in this game alone)
               if ok and HD.tRideStep[a[1]] and tostring(r):sub(1, 3) == "OK|" and HD.nCkpt0 ~= HD.nCkptAll then HD.step("?" .. a[1]) end
               HD.giveBack(not ok) if not ok then error(r, 0) end return r end)
-          else N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
+          elseif k ~= 0 then N.send_to(k, "ERROR|unknown|" .. tostring(a[1])) end
         end
       end
       if co then
@@ -7413,10 +7584,11 @@ HD.pump = function()
           else
           if res ~= "OK|ANIM" and res ~= "OK|NARR" and res ~= "OK|SIM" and res ~= "OK|SKY" and res ~= "OK|RATING" and res ~= "OK|DRIFT" and res ~= "OK|LOANS" and res ~= "OK|PINS" and res ~= "OK|NAMES" and res ~= "OK|HEALTH" and res ~= "OK|FENCES" and res ~= "OK|IDS" and tostring(res):sub(1, 7) ~= "DRIFTA|" and tostring(res):sub(1, 5) ~= "WHERE" and res ~= "OK|WHERE" and res ~= "OK|GUESTS" and tostring(res):sub(1, 5) ~= "GUEST" then L("reply " .. tostring(res)) end
           HD.numAsk()
-          N.send_to(coFrom, tostring(res))
+          if coFrom ~= 0 then N.send_to(coFrom, tostring(res)) end   -- (0: this game itself asked)
           local okF, errF = pcall(forward, coA, res, coFrom)
           if not okF then L("forward error " .. tostring(errF)) end
-          local okA, errA = pcall(HD.fenceAfter, coFrom, coA, res)
+          local okA, errA = true, nil
+          if coFrom ~= 0 then okA, errA = pcall(HD.fenceAfter, coFrom, coA, res) end
           if not okA then L("fence after error " .. tostring(errA)) end
           end
           if tAgain then for _, s in ipairs(tAgain) do if s:sub(1, 5) == "MOVE|" then out(s) end end end

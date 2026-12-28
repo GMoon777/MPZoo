@@ -101,7 +101,7 @@ ST = "api.world.GetWorldAPIs().staff"; ROS = "MPZ.StaffSync and MPZ.StaffSync.Ro
 def same_roster(name):
     a, b = both(ROS); n = a.count(';') + 1 if ':' in a else 0
     d = [x for x in set(a.split(';')) ^ set(b.split(';'))][:4]
-    check(name, a == b and n > 0, '%d employes' % n if a == b else 'differences : %s' % ' | '.join(sorted(d)))
+    check(name, a == b and n > 0, '%d employes' % n if a == b else 'liste non lue : PC1 %s / PC2 %s' % (a[:70], b[:70]) if ':' not in a or ':' not in b else 'differences : %s' % ' | '.join(sorted(d)))
     return a
 ros = same_roster('employes : meme liste au depart (memes cles)')
 if ':' in ros:
@@ -113,11 +113,12 @@ if ':' in ros:
     lua(2, "%s:FireStaffMember(%s) return 'x'" % (ST, E), 3); time.sleep(1.5)
     r = same_roster('employes : renvoi depuis PC2'); check('employes : renvoi pris en compte', 'fired=true' in r.split(';')[0], r.split(';')[0])
     lua(1, "%s:RehireStaffMember(%s) return 'x'" % (ST, E), 3); time.sleep(1.5); same_roster('employes : reembauche depuis PC1')
-    for pc, key in ((1, 'h1'), (2, 'g1')):
+    G1 = 'g1'   # (each guest has a prefix of its own: g<tag>-1)
+    for pc, key in ((1, r'h1'), (2, r'g[0-9a-z]+-1')):
         lua(pc, "MPZ.sHireNear='%s' MPZ.sHireType='Keeper' return dofile('%st_hire.lua')" % (K, D), 4); time.sleep(4)
-        r = same_roster('employes : embauche depuis PC%d' % pc); check('employes : le nouvel employe existe des deux cotes', (key + ':Keeper') in r, val(pc, "MPZ.sHireState"))
-    lua(1, "MPZ.sMoveKey='g1' MPZ.sMoveNear='%s' return dofile('%st_move.lua')" % (K, D), 3); time.sleep(2)
-    a, b = both("MPZ.StaffSync.Pos('g1')")
+        r = same_roster('employes : embauche depuis PC%d' % pc); check('employes : le nouvel employe existe des deux cotes', bool(re.search('(?:^|;)' + key + ':Keeper', r)), val(pc, "MPZ.sHireState")); G1 = (re.findall('(?:^|;)(g[0-9a-z]+-1):Keeper', r) or [G1])[-1]
+    lua(1, "MPZ.sMoveKey='%s' MPZ.sMoveNear='%s' return dofile('%st_move.lua')" % (G1, K, D), 3); time.sleep(2)
+    a, b = both("MPZ.StaffSync.Pos('%s')" % G1)
     try:
         pa, pb = [float(x) for x in a.split(',')], [float(x) for x in b.split(',')]
         check('employes : deplacement depuis PC1', max(abs(x - y) for x, y in zip(pa, pb)) < 3, '%s / %s' % (a, b))   # they start walking at once
@@ -134,8 +135,9 @@ else:
     a, b = both(PK + ":GetParkEntranceAdultTicketPrice()"); check('reglages : prix remis depuis PC2', a == b == p0, '%s / %s' % (a, b))
     AN = "api.world.GetWorldAPIs().animals"
     lua(2, "%s:SetName(MPZ.AnimalSync.First(), 'Essai MPZoo') return 'x'" % AN, 3); time.sleep(1.5)
-    a, b = both("(function() local A=%s local W=api.world.GetWorldAPIs() local n=0 for _,h in ipairs(W.habitat:GetHabitats()) do for _,id in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if tostring(A:GetName(id)):find('Essai MPZoo',1,true) then n=n+1 end end end return n end)()" % AN)
-    check('reglages : nom d\'un animal change depuis PC2', a == b == '1', '%s / %s' % (a, b))
+    # (wherever it is: one that walks out, or waits in its crate, is in no habitat for a while)
+    a, b = both("(function() local A=%s local W=api.world.GetWorldAPIs() local n,w=0,'' for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if tostring(A:GetName(e)):find('Essai MPZoo',1,true) then n=n+1 if A:IsEscaped(e) then w=w..' out' end if A:IsAnimalBoxed(e) then w=w..' crate' end end end return n..w end)()" % AN)
+    check('reglages : nom d\'un animal change depuis PC2', a[:1] == b[:1] == '1', '%s / %s' % (a, b))
     a, b = both("MPZ.SetSync.Keys()"); check('reglages : memes objets designes par leur position', a == b and a[:2] != '0:', '%s / %s' % (a[:40], b[:40]))
     HK = val(1, "MPZ.SetSync.Key(api.world.GetWorldAPIs().habitat:GetHabitats()[1])")
     OPEN = "api.world.GetWorldAPIs().facilities:IsOpen(MPZ.SetSync.Find('%s'))" % HK

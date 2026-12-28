@@ -1,9 +1,9 @@
 -- The animals of the exhibits, one by one: what the host's zoo has and this one has not is made here, what the host no longer has goes, and nobody
 -- loads the zoo. (Those of the habitats: driftsync.lua.)
 --   EXQ   a guest asks, when the comparison of driftsync.lua shows a difference
---   EXA|uid~x~exhibit~species~gender~contraceptive~name;...|p   the answer (p: the host could not name them all, so none is taken away)
+--   EXA|uid~x~exhibit~species~gender~contraceptive~name;...|p|uid,...   the answer (p: the host could not name them all, so none is taken away) | its dead ones
 -- The game gives an animal made here an id (UID) of its own: MPZ.tExTwin keeps under which one the host knows it, and it goes by that one in every
--- message (animalsync.lua, setsync.lua). No function sets its age, its colours or its genes: those come right with the next load.
+-- message (animalsync.lua, setsync.lua). No function sets its age, its colours or its genes: the library writes them (gene.lua).
 -- Real game, 26/12/2026: AddAnimalToExhibit is free, true makes a male, 0 when the exhibit has no resting point left; the UID of a new animal reads ""
 -- in the frame it is made in; TryDestroyExhibitAnimalEntity takes the UID, always answers true, and the animal is gone a frame later.
 -- MPZ.bNoExhibitTwins = true: told and loaded, as before.
@@ -125,7 +125,9 @@ MPZ.Coop.H.EXQ = function()
   local r = {}
   for g, a in pairs(t) do local s = describe(g, a) if s then r[#r + 1] = s else bAll = false end end
   table.sort(r)
-  return "EXA|" .. table.concat(r, ";") .. (bAll and "" or "|p")
+  local d = {}
+  pcall(function() for _, g in pairs(X:GetDeadAnimalIDsForUI(nil, true, {}) or {}) do if #d < 200 then d[#d + 1] = tostring(M.Name(g)) end end end)
+  return "EXA|" .. table.concat(r, ";") .. "|" .. (bAll and "" or "p") .. "|" .. table.concat(d, ",")
 end
 MPZ.Coop.H.EXA = function(a)
   local K = MPZ.Link
@@ -145,10 +147,12 @@ MPZ.Coop.H.EXA = function(a)
   for g, x in pairs(mine) do if not tHost[g] then tExtra[g] = x end end
   -- One the host lacks and one missing here that are the same but for the id: the same animal, made by each game for itself, or one that took the
   -- place of another at the host. It only changes its name.
+  local tDead = {}
+  for g in tostring(a[4] or ""):gmatch("[^,]+") do tDead[g] = true end
   for i = #tMissing, 1, -1 do
     local d, best = tMissing[i].d, nil
     for g, x in pairs(tExtra) do
-      if not new(g) and x.sp == d.sp and x.sex == d.sex and MPZ.SetSync and MPZ.SetSync.Key(x.x) == d.sKey then best = g break end
+      if not new(g) and not tDead[g] and x.sp == d.sp and x.sex == d.sex and MPZ.SetSync and MPZ.SetSync.Key(x.x) == d.sKey then best = g break end
     end
     if best then
       MPZ.tExTwin[tostring(tExtra[best].uid)] = d.g
@@ -159,15 +163,23 @@ MPZ.Coop.H.EXA = function(a)
       table.remove(tMissing, i)
     end
   end
-  local nOut, tOurs = 0, nil
+  local nOut, tOurs, bKill = 0, nil, false
+  M.tKilled = M.tKilled or {}
   for g, x in pairs(tExtra) do
     if MPZ.tExKnown[g] and not new(g) then
       -- (one placed again a moment ago: the host may not have been told yet when it answered)
       if a[3] ~= "p" and M.tSince[g] and now() - M.tSince[g] > 15 then
         nOut = nOut + 1
-        local ok, err = pcall(X.TryDestroyExhibitAnimalEntity, X, x.uid)
-        MPZ.tExTwin[tostring(x.uid)] = nil
-        L(g:sub(1, 12) .. " (" .. x.sp .. ") is no longer in the host's exhibits, taken away here -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+        local ok, err
+        if tDead[g] and not M.tKilled[g] then   -- dead at the host's: it dies here too, for its memorial; taken away when it is still there the next time
+          -- (a guest's game lets no exhibit animal die: the call does nothing then, dkdknight, real game, 28/12/2026)
+          if not bKill then bKill = true pcall(X.SetDisableExhibitAnimalDeath, X, false) end
+          M.tKilled[g] = true ok, err = pcall(X.KillAnimal, X, x.e)
+        else
+          ok, err = pcall(X.TryDestroyExhibitAnimalEntity, X, x.uid)
+          MPZ.tExTwin[tostring(x.uid)] = nil
+        end
+        L(g:sub(1, 12) .. " (" .. x.sp .. ") " .. (tDead[g] and "died at the host's, here too" or "is no longer in the host's exhibits, taken away here") .. " -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
       end
     else   -- this player's own, unknown to the host: told, never taken away (seen twice: its message may be on its way)
       M.tOdd[g] = (M.tOdd[g] or 0) + 1
@@ -175,7 +187,8 @@ MPZ.Coop.H.EXA = function(a)
     end
   end
   M.nGone = M.nGone + nOut
-  if nOut > 0 then for _ = 1, 3 do coroutine.yield() end end   -- (their resting points are free then)
+  if nOut > 0 then for _ = 1, bKill and 60 or 3 do coroutine.yield() end end
+  if bKill then pcall(X.SetDisableExhibitAnimalDeath, X, true) end   -- (their resting points are free then)
   local t, tDo = now(), {}
   for _, m in ipairs(tMissing) do
     local y = M.tTry[m.d.g]

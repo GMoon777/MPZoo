@@ -99,8 +99,10 @@ IF SOMETHING GOES WRONG
 The launcher shows the session's status. The full log is the file MPZoo\out.log in the game folder
 ("Open the mod folder").
 A problem? Click "Report a problem", in the game's MPZoo panel or in the launcher: every
-player's log is gathered (without addresses, Steam IDs or chat) and the message for
-https://github.com/dkdknight/MPZoo/issues is prepared for you.
+player's log is gathered (without addresses, Steam IDs or chat), then the launcher sends the
+report, once you agree: it becomes public, on https://github.com/dkdknight/MPZoo/issues, and no
+GitHub account is needed. When the report service cannot be reached, the message is prepared for
+you to post yourself.
 To play without the mod: simply do not open the "Multiplayer" card, or "Uninstall".
 When the game closes, the launcher shows a thank-you window with the ways to support the mod
 (Ko-fi, Discord, GitHub).

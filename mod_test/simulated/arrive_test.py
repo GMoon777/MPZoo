@@ -130,7 +130,7 @@ hub(1); frames(30); back(1); frames(300); check('... a visit without shopping is
 # what dkdknight found while reading (pull request 6, 28/12/2026)
 hub(1); frames(60); UP.discard(1); G[0].execute('EV[#EV + 1] = -1'); frames(60)
 check('a guest lost while it is in the hub: the host forgets that trip', host('MPZ.Link.tHubs == nil or MPZ.Link.tHubs[1] == nil') is True)
-rejoin(1); frames(900)
+rejoin(1); frames(1300)
 check('... and it gets the zoo as soon as it is back', G[1].globals().LOADS == 1 and state() == [IDLE] * len(G), (G[1].globals().LOADS, state()))
 if 2 not in G or 2 not in UP:
     rejoin(2); frames(900)

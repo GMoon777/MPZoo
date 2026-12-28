@@ -24,6 +24,16 @@ near = lambda x, z: "(function() local W=api.world.GetWorldAPIs() for id in pair
 ja, pa = count(val(1, T)); lua(2, "return %s:PlumbingAddPipe(%s, %s)" % (P, near(40, -300), near(60, -340)), 3); same('PC2 joins its network to the one of PC1', lambda s: count(s) == (ja, pa + 1))
 lua(1, "%s:PlumbingRemovePipe(%s, %s) return 1" % (P, near(60, -340), near(72, -340)), 3); same('PC1 removes a pipe of PC2', lambda s: count(s) == (ja, pa))
 lua(2, "api.entity.DestroyEntity(%s) return 1" % near(52, -300), 3); same('PC2 removes a junction of PC1, its pipe goes with it', lambda s: count(s) == (ja - 1, pa - 1))
-for pc, x, z in ((1, 40, -300), (2, 60, -340), (1, 72, -340)): lua(pc, "api.entity.DestroyEntity(%s) return 1" % near(x, z), 3); time.sleep(.4)
+# a junction one game lost without a word: the next pipe to it is refused there. The networks are compared, no zoo is sent
+for pc, x, z in ((2, 40, -300), (1, 60, -340)):
+    ja, pa = count(both(T)[0]); f0 = val(2, 'MPZ.PlumbSync.nFixed')
+    if pc == 2:   # the guest lost the one of the host; the host joins it to another
+        lua(2, "MPZ.bCoopMute=true api.entity.DestroyEntity(%s) MPZ.bCoopMute=nil return 1" % near(x, z), 3)
+        lua(1, "%s:PlumbingAddPipe(%s, %s) return 1" % (P, near(x, z), near(72, -340)), 3); want = (ja, pa + 1)
+    else:   # the host lost it; the guest joins it: the host's network wins
+        lua(1, "MPZ.bCoopMute=true api.entity.DestroyEntity(%s) MPZ.bCoopMute=nil return 1" % near(x, z), 3); time.sleep(1); want = count(val(1, T))
+        lua(2, "%s:PlumbingAddPipe(%s, %s) return 1" % (P, near(x, z), near(72, -340)), 3)
+    same('PC%d had lost a junction: put right' % pc, lambda s: count(s) == want); check('... by the comparison', val(2, 'MPZ.PlumbSync.nFixed') == str(int(f0) + 1), (f0, val(2, 'MPZ.PlumbSync.nFixed')))
+for pc, x, z in ((1, 40, -300), (1, 72, -340)): lua(pc, "api.entity.DestroyEntity(%s) return 1" % near(x, z), 3); time.sleep(.4)
 same('all removed: as at the start', lambda s: s == s0)
 check('without sending the zoo', val(2, 'MPZ.Link.nSyncs') == sy and both('tostring(MPZ.Link.tShareAt ~= nil)') == ('false', 'false')); check('both games hold', alive(1) and alive(2)); summary(t0)

@@ -6,7 +6,9 @@
 --   RIDE|type|movement|pieces      RIDEDEL|ride      RIDEMOVE|ride|movement
 --   GATE|N, M or D|station|Entrance or Exit|part|place      the way in or out of a station: new, moved, deleted
 --   RIDECOL|ride|T, C0, C1 or S|which colour|red,green,blue|pieces      the track, the trains (C1: a pattern's), some pieces of the track
---   RPRINT|ride|what the whole track looks like once done (the other games compare, and ask for the zoo when theirs is not the same)
+--   RPRINT|ride|what the whole track looks like once done (the other games compare)
+--   RFIX|ride|all its pieces|print|way    to a game that refused a TRACK or an RPRINT: it changes the pieces that differ, and only those. The zoo is
+--                                         sent when that cannot be done (a station, a gate, too many pieces)
 local Vector3, TransformQ = require("Vector3"), require("TransformQ")
 local K = api.track
 local M = {}
@@ -75,13 +77,15 @@ local function sign(s)
   return el .. "@" .. p .. "/" .. q
 end
 M.Sign = sign
+local function norm(s)   -- a piece as it is compared
+  return sign(s) .. s:match("^%a![^!]*![^!]*![^!]*(!.*)$"):gsub("=%-?[%d%.e%-+]+", function(x) return string.format("=%.4g", tonumber(x:sub(2)) + 0.0) end)
+    :gsub("(,)(%-?[%d%.e%-+]+)", function(c, x) return tonumber(x) and c .. string.format("%.3f", tonumber(x)) or c .. x end)
+end
 function M.Print(track)
   local sel = K.CreateSelectionOfWholeTrack(track)
   local t, n, h = {}, sel:GetLength(), 5381
   for i = 1, n do
-    local s = M.Piece(sel, i)
-    t[i] = sign(s) .. s:match("^%a![^!]*![^!]*![^!]*(!.*)$"):gsub("=%-?[%d%.e%-+]+", function(x) return string.format("=%.4g", tonumber(x:sub(2)) + 0.0) end)
-      :gsub("(,)(%-?[%d%.e%-+]+)", function(c, x) return tonumber(x) and c .. string.format("%.3f", tonumber(x)) or c .. x end)
+    t[i] = norm(M.Piece(sel, i))
   end
   -- (the way in and the way out of its stations: how many)
   local e, S = K.GetTrackEntity(track), W.ridestation
@@ -159,15 +163,15 @@ local function makeAll(track, sType, sPieces, tRes, bNew)
   end
   return t
 end
--- the same pieces in this game's track, as one selection
+-- the same pieces in this game's track, as one selection. (GetSection gives another object each time it is asked for the same piece: a piece is
+-- recognised by what it is and where. Compared as objects, several pieces were never found: refused, and the zoo sent; 28/12/2026)
 local function find(track, sPieces)
   local whole, tAt, tWant, nWant, sFirst = K.CreateSelectionOfWholeTrack(track), {}, {}, 0, nil
   for i = 1, whole:GetLength() do tAt[sign(M.Piece(whole, i, true))] = i end
   for s in (sPieces .. ";"):gmatch("([^;]*);") do
     local okS, k = pcall(sign, s)
     if not okS or not tAt[k] then return nil end
-    local x = whole:GetSection(tAt[k])
-    if not tWant[x] then nWant = nWant + 1 tWant[x] = true end
+    if not tWant[k] then nWant = nWant + 1 tWant[k] = true end
     sFirst = sFirst or k
   end
   if nWant == 0 then return nil end
@@ -179,7 +183,7 @@ local function find(track, sPieces)
       local okN, sel = pcall(K.NewSelection, from, t[1], t[2])
       if okN and sel and sel:GetLength() == nWant then
         local n, tSeen = 0, {}
-        for i = 1, nWant do local x = sel:GetSection(i) if tWant[x] and not tSeen[x] then tSeen[x] = true n = n + 1 end end
+        for i = 1, nWant do local okP, x = pcall(function() return sign(M.Piece(sel, i, true)) end) if okP and tWant[x] and not tSeen[x] then tSeen[x] = true n = n + 1 end end
         if n == nWant then return sel end
       end
     end
@@ -187,6 +191,21 @@ local function find(track, sPieces)
   return nil
 end
 M.Find = find
+-- the same pieces, one selection each: those of a track that has a gap do not follow one another in this game (three taken away over a gap: refused, 28/12/2026)
+local function findEach(track, sPieces)
+  local t, tSeen = {}, {}
+  for s in (sPieces .. ";"):gmatch("([^;]*);") do
+    local okS, k = pcall(sign, s)
+    if not okS or #t >= MAXP then return nil end
+    if not tSeen[k] then
+      tSeen[k] = true
+      local one = find(track, s)
+      if not one then return nil end
+      t[#t + 1] = one
+    end
+  end
+  return #t > 0 and t or nil
+end
 -- What the tool asks of the game while it prepares a change: kept in the record of the hierarchy (coop.lua, tHier).
 -- rec.tTrack = { sKind, sKey, ops } ; sBad when something of it could not be described (the whole zoo goes then).
 function M.Hook(tHier, fnRemote, fnXform, fnOwner)
@@ -288,7 +307,10 @@ function M.Text(t, rec)
   if t.sKind == "TRACK" then
     if #t.ops == 0 then return nil, "nothing in it" end
     local r = {}
-    for i, op in ipairs(t.ops) do r[i] = op[1] .. (op[2] and M.Pieces(op[2]) or "") end
+    for i, op in ipairs(t.ops) do
+      r[i] = op[1] .. (op[2] and M.Pieces(op[2]) or "")
+      if op[1]:match("^[AR]~%d*1") then local e = MPZ.SetSync.RideAt(t.sKey) if e then M.tTun[e] = true end end
+    end
     return "TRACK|" .. t.sKey .. "|" .. table.concat(r, "^")
   elseif t.sKind == "RIDECOL" then return "RIDECOL|" .. t.sKey .. "|" .. t.ops[1][1]
   elseif t.sKind == "RIDEDEL" then return "RIDEDEL|" .. t.sKey
@@ -310,24 +332,33 @@ function M.Release()
   local e, TR = track and K.GetTrackEntity(track), W.trackedrides
   if e then TR:RequestRemoveNormalTrainsOnTrackedRide(e, false) TR:NotifyTrackedRideOfTrackEdit(e, false) end
 end
+local change
+M.tTun = {}   -- rides whose track was drawn with the tunnels of the tool: put right with them too, or the ground would not be dug there
 function M.Track(a, x)
   local e = MPZ.SetSync.RideAt(tostring(a[2]))
   local track = e and K.GetTrackHolder(e)
   if not track then return "REFUSED|TRACK|no such ride" end
   local sType = K.GetRideType(track)
   local tRes = db().BuildTrackResData(sType)
-  local tDo, sWhy = {}, nil
+  local tDo, sWhy, nOp = {}, nil, 0
   for op in (tostring(a[3]) .. "^"):gmatch("([^^]*)^") do
     local k, b, p1, p2 = op:match("^([ADR])~([01]+)~([^~]*)~?([^~]*)$")
-    if not k or #tDo > 20 then return "REFUSED|TRACK|not understood" end
+    nOp = nOp + 1
+    if not k or nOp > 21 then return "REFUSED|TRACK|not understood" end
     local d = { k = k, b1 = b:sub(1, 1) == "1", b2 = b:sub(2, 2) == "1" }
-    if k ~= "A" then d.old = find(track, p1) if not d.old then return "REFUSED|TRACK|pieces this game does not have" end end
+    local tEach = nil
+    if k ~= "A" then d.old = find(track, p1) if not d.old and k == "D" then tEach = findEach(track, p1) d.old = tEach and tEach[1] end if not d.old then return "REFUSED|TRACK|pieces this game does not have" end end
     if k ~= "D" then d.new, sWhy = makeAll(track, sType, k == "A" and p1 or p2, tRes) if not d.new then return "REFUSED|TRACK|" .. sWhy end end
     -- (one piece cannot be put in the place of another by itself here when there are several: a station would lose its name,
     -- its rules and its gates)
     if k == "R" and #d.new ~= 1 then for i = 1, d.old:GetLength() do if K.IsStationElement(track, K.GetElementName(d.old:GetSection(i))) then return "REFUSED|TRACK|a station among several pieces replaced" end end end
     tDo[#tDo + 1] = d
+    for i = 2, tEach and #tEach or 0 do tDo[#tDo + 1] = { k = "D", old = tEach[i] } end
+    if d.b1 or d.b2 then M.tTun[e] = true end
   end
+  return (change(e, track, tDo, x) and "OK" or "REFUSED") .. "|TRACK"
+end
+change = function(e, track, tDo, x)
   -- (as the tool does when it opens: no train on the track while it changes)
   local TR = W.trackedrides
   M.trBusy = track
@@ -350,7 +381,64 @@ function M.Track(a, x)
   end)
   M.Release()
   if not ok then error(r, 0) end
-  return (r and "OK" or "REFUSED") .. "|TRACK"
+  return r
+end
+-- The whole track of a ride, for a game where it came out otherwise. Read with no piece shown by a tool
+function M.Whole(sKey)
+  local e = MPZ.SetSync.RideAt(tostring(sKey))
+  local track = e and K.GetTrackHolder(e)
+  if not track then return nil end
+  return "RFIX|" .. MPZ.SetSync.RideKey(e) .. "|" .. M.Pieces(K.CreateSelectionOfWholeTrack(track)) .. "|" .. M.Print(track) .. "|" .. M.Way(e) .. "|" .. (M.tTun[e] and "1" or "0")
+end
+-- the track of an RFIX is this game's already
+function M.FixDone(a)
+  local e = MPZ.SetSync.RideAt(tostring(a[2]))
+  local track = e and K.GetTrackHolder(e)
+  return track and M.Print(track) == tostring(a[4]) and M.Same({ "RPRINT", a[2], a[4], a[5] }) == "OK|RPRINT" or false
+end
+-- what differs: which pieces of mine go, which of theirs are to be made. mine, theirs: lists of pieces as M.Piece writes them
+function M.Differ(mine, theirs)
+  local tHave, tDel, tAdd = {}, {}, {}
+  for _, s in ipairs(theirs) do local k = norm(s) tHave[k] = (tHave[k] or 0) + 1 end
+  local tKept = {}
+  for i, s in ipairs(mine) do local k = norm(s) if (tHave[k] or 0) > 0 then tHave[k] = tHave[k] - 1 tKept[k] = (tKept[k] or 0) + 1 else tDel[#tDel + 1] = i end end
+  for _, s in ipairs(theirs) do local k = norm(s) if (tKept[k] or 0) > 0 then tKept[k] = tKept[k] - 1 else tAdd[#tAdd + 1] = s end end
+  return tDel, tAdd
+end
+M.nFixed = 0
+function M.Fix(a, x)
+  local e = MPZ.SetSync.RideAt(tostring(a[2]))
+  local track = e and K.GetTrackHolder(e)
+  if not track then return "REFUSED|RFIX|no such ride" end
+  local function way(s) local p, q = tostring(s):match("^([^,]+),([^,]+)$") return tonumber(p), tonumber(q) end
+  local x1, z1 = way(a[5]) local x2, z2 = way(M.Way(e))
+  if x1 and x2 and math.abs(x1 - x2) + math.abs(z1 - z2) > 0.02 then return "REFUSED|RFIX|the ride is not turned the same way here" end
+  local theirs, mine, whole = {}, {}, K.CreateSelectionOfWholeTrack(track)
+  for s in (tostring(a[3]) .. ";"):gmatch("([^;]*);") do
+    if #theirs >= MAXP or not pcall(norm, s) then return "REFUSED|RFIX|not understood" end
+    theirs[#theirs + 1] = s
+  end
+  for i = 1, whole:GetLength() do mine[i] = M.Piece(whole, i) end
+  local tDel, tAdd = M.Differ(mine, theirs)
+  if #tDel + #tAdd > 0 then
+    if #tDel + #tAdd > 80 then return "REFUSED|RFIX|too many pieces" end
+    for _, i in ipairs(tDel) do if mine[i]:sub(1, 1) == "T" then return "REFUSED|RFIX|a station" end end
+    for _, s in ipairs(tAdd) do if s:sub(1, 1) == "T" then return "REFUSED|RFIX|a station" end end
+    local sType, tDo = K.GetRideType(track), {}
+    local tNew, sWhy = {}, nil
+    if #tAdd > 0 then tNew, sWhy = makeAll(track, sType, table.concat(tAdd, ";"), db().BuildTrackResData(sType)) end
+    if not tNew then return "REFUSED|RFIX|" .. sWhy end
+    for _, i in ipairs(tDel) do tDo[#tDo + 1] = { k = "D", old = M.One(whole, i) } end
+    if #tNew > 0 then tDo[#tDo + 1] = { k = "A", new = tNew, b1 = a[6] == "1", b2 = a[6] == "1" } end
+    if a[6] == "1" then M.tTun[e] = true end
+    M.sFixed = #tDel .. "/" .. #tAdd
+    MPZ.log("TRACK put right: " .. #tDel .. " pieces taken away, " .. #tAdd .. " made")
+    if not change(e, track, tDo, x) then return "REFUSED|RFIX|the game does not take the pieces" end
+    local n = 0 x.wait(function() n = n + 1 return n > 4 end)
+  end
+  if M.Print(track) ~= tostring(a[4]) then return "REFUSED|RFIX|the track is still not the same" end
+  M.nFixed = M.nFixed + 1
+  return "OK|RFIX"
 end
 function M.Ride(a, x)
   local sType = tostring(a[2])

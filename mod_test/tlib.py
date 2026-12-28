@@ -20,8 +20,9 @@ def both(expr): return val(1, expr), val(2, expr)
 def test_save(pc=1, name='test animaux', old=False):
     """the number, in the game's list, of the newest sandbox save of the test zoo: a career or another zoo saved since must not
     be taken (seen on 23/12/2026: after a career test, "save 1" was the career and a dozen tests failed). old: the first one
-    ever saved, for the tests whose animals must behave as they did then (on 26/12/2026 a newer save had no animal that gets out)"""
-    r = val(pc, "(function() local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD if not hud.tAvailableSaves then hud:CacheSaveData() end local nBest=0 for i,tok in ipairs(hud.tAvailableSaves or {}) do local ok,d=pcall(function() return hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(tok,i,1) end) if ok and type(d)=='table' and tostring(d.uiParkName):lower():find('%s',1,true) and d.sGameMode=='Sandbox' then nBest=i if not %s then return i end end end return nBest end)()" % (name, 'true' if old else 'false'), 6)
+    ever saved, for the tests whose animals must behave as they did then (on 26/12/2026 a newer save had no animal that gets out). The saves the game makes by itself are left out: after
+    a long test they are the zoo that test filled (seen on 26/12/2026: 5081 parts instead of 3154, a path and 71 plants where two tests build)"""
+    r = val(pc, "(function() local hud=require('StartScreen.Shared.BaseStartScreenMode').GetCurrentMode().startScreenHUD if not hud.tAvailableSaves then hud:CacheSaveData() end local nBest=0 for i,tok in ipairs(hud.tAvailableSaves or {}) do local ok,d=pcall(function() return hud.parkLoadSaveManager:GetFlatSaveDataTableForSave(tok,i,1) end) if ok and type(d)=='table' and tostring(d.uiParkName):lower():find('%s',1,true) and d.sGameMode=='Sandbox' and api.save.GetSaveType(tok)~=api.save.GetIdentForSaveID(api.save.ID_ZooAutosave) then nBest=i if not %s then return i end end end return nBest end)()" % (name, 'true' if old else 'false'), 6)
     if not r.isdigit() or r == '0': print('   (no save of the zoo "%s" found on PC%d: the first one is taken) %s' % (name, pc, r[:80])); return '1'
     return r
 def check(name, ok, detail=''):
