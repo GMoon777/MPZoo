@@ -31,6 +31,7 @@ S.GetSalary = function(_, e) return tE[e].pay end
 S.SetSalary = function(_, e, n) tE[e].pay = n end
 S.GetStaffMemberCurrentTrainingLevel = function(_, e) return tE[e].lvl end
 S.SetScheduledLevelUp = function(_, e) tE[e].lvl = tE[e].lvl + 1 end
+S.IsScheduledLevelUp = function(_, e) return tE[e].sched == true end
 S.ClearScheduledLevelUp = function(_, e) tE[e].lvl = tE[e].lvl - 1 end
 S.WasStaffMemberFired = function(_, e) return tE[e].fired end
 S.FireStaffMember = function(_, e) tE[e].fired = true end
@@ -191,6 +192,8 @@ G.execute('local M = MPZ.StaffSync for k in pairs(M.tByKey) do if k:sub(1, 1) ==
 G.execute('MPZ.Tick(1)'); G.eval('MPZ.Hire')('Mechanic', 90); G.execute('MPZ.tOut = {} MPZ.Tick(1) MPZ.StaffSync.tAsked = api.time.GetTotalTimeUnscaled()')   # (its message never reached the host)
 r, out, eq = fromlist(); check('liste : celui que l\'hote n\'a pas s\'en va, une seule fois', out == 0 and r == 'OK|STAFFA|0|0|1|0' and roster()[0] == roster()[1] and fromlist()[0] == 'OK|STAFFA|0|0|0|0', (r, roster()))
 G.eval('function(e) %s:SetSalary(e, 5) end' % ST)(E(G, 's1')); G.execute('MPZ.tOut = {}'); r, out, eq = fromlist(); check('liste : le salaire de l\'hote', eq and out == 0, (r, H.eval('MPZ.StaffSync.List()'), G.eval('MPZ.StaffSync.List()')))
+H.eval('function(e) MPZ.Mock.tE[e].lvl = 3 end')(E(H, 's1')); G.eval('function(e) MPZ.Mock.tE[e].lvl = 1 end')(E(G, 's1')); G.execute('MPZ.Mock.tE[MPZ.StaffSync.tByKey.s3].lvl = 5'); r, out, eq = fromlist(); lv = lambda k: G.eval('function(e) return MPZ.Mock.tE[e].lvl end')(E(G, k)); l1 = lv('s1'); n1 = G.eval('MPZ.StaffSync.Train()'); l2 = lv('s1'); n2 = G.eval('MPZ.StaffSync.Train()')
+check('liste : un employe reprend le niveau de l\'hote, un cran a la fois, sans message ; jamais moins', (l1, l2, n1, n2, lv('s3'), out) == (2, 3, 1, 0, 5, 0), (l1, l2, n1, n2, lv('s3'), out, r))
 check('liste : un invite n\'en donne pas, l\'hote n\'en prend pas', G.eval('MPZ.Deliver')('STAFFQ').startswith('REFUSED') and H.eval('MPZ.Deliver')('STAFFA|').startswith('REFUSED'))
 H.eval('MPZ.StaffSync.Uninstall()'); H.eval('function(e) %s:SetSalary(e, 1) end' % ST)(E(H, 's1')); check('apres retrait : plus rien n\'est envoye', pump() == [])
 # animals
