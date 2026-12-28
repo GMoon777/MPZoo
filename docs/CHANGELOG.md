@@ -61,6 +61,8 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   another player made in the same instant as a Ctrl+Z can go with it, then in every game alike; Ctrl+Y brings both back.
   Tried on two PCs: plants and brush strokes made at the same moment, then undone and done again from each side, the same parts and the
   same ground each time, the zoo never sent. Every player needs this version: it does not play with 0.5.9.
+- **Fixed: several pieces of track removed or replaced at once** were never found in the other players' games, and the whole zoo was sent
+  again each time.
 
 ## 0.5.9 - the window of the visitors for everybody; leaving a co-op game with an object in hand
 
