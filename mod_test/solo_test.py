@@ -277,6 +277,7 @@ if 'old' in DO:
     lua(1, "MPZ.Link.Resync() return 1", 3); r = g.wait('FILE|END', 60, k); settle(8); n0 = val(1, SYNCS); check('le zoo est envoye de nouveau', m and r, (m, r)); wait(1, "MPZ.Link.State()", 'state=idle session=true', 60, g)
     k = len(g.got); lua(1, "api.undo.Undo() return 1", 3); u = g.wait('UNDO|', 15, k); u and g.send('REFUSED|UNDO|' + told(u)[5:]); r = g.wait('MENDN', 10, k); settle(22)
     check('... Ctrl+Z de l\'hote sur ce qui a ete fait avant : l\'invite compare ses objets', u and r and val(1, 'tostring((api.world.GetWorldAPIs().placement:GetPartResourceName(%s)))' % a) == 'nil', (u, r)); check('... sans que le zoo reparte', not [x for x in g.got[k:] if x.startswith('RESYNC')] and val(1, SYNCS) == n0, [x[:80] for x in g.got[k:]])
+for f in filter(None, os.environ.get('SOLO_EXTRA', '').split(';')): exec(compile(open(f, encoding='utf8').read(), f, 'exec'))   # (one more thing to look at in the same game)
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)
