@@ -4,9 +4,9 @@ import time, sys, re
 from tlib import *
 for pc in (1, 2):
     if 'session=true' not in val(pc, 'MPZ.Link.State()'): sys.exit('PC%d: no running session' % pc)
-W = "local W=api.world.GetWorldAPIs() local A=W.animals local function find(g) for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do if tostring(A:EntityIDToAnimalGUID(e))==g then return e end end end "
+W = "local W=api.world.GetWorldAPIs() local A=W.animals local function find(g) for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do if MPZ.GuidOf(e)==g then return e end end end "
 RAW = "local function raw(f,e) return ((MPZ.AnimalSync and MPZ.AnimalSync.tPrev['animals:'..f]) or A[f])(A,e) end "
-LIST = "(function() %s local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do r[#r+1]=tostring(A:EntityIDToAnimalGUID(e))..'='..(A:IsEscaped(e) and 'E' or '-')..(A:IsAnimalBoxed(e) and 'B' or '-')..(A:IsInHabitat(e) and 'H' or '-') end table.sort(r) return table.concat(r,' ') end)()" % W
+LIST = "(function() %s local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat)) do r[#r+1]=MPZ.GuidOf(e)..'='..(A:IsEscaped(e) and 'E' or '-')..(A:IsAnimalBoxed(e) and 'B' or '-')..(A:IsInHabitat(e) and 'H' or '-') end table.sort(r) return table.concat(r,' ') end)()" % W
 def st(pc): return dict(x.split('=') for x in val(pc, LIST, 3).split() if '=' in x)
 def until(name, ok, sec):
     t = time.time(); a, b = st(1), st(2)

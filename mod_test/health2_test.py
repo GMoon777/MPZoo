@@ -4,7 +4,7 @@ import time, sys
 from tlib import *
 for pc in (1, 2):
     if 'session=true' not in val(pc, 'MPZ.Link.State()'): sys.exit('PC%d: no running session' % pc)
-A = "local W=api.world.GetWorldAPIs() local A=W.animals local ids={} for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do ids[#ids+1]={tostring(A:EntityIDToAnimalGUID(e)),e} end end table.sort(ids,function(a,b) return a[1]<b[1] end) local e=ids[1][2] local id=next(A:GetDiseasesForSpecies(A:GetSpecies(e))) "
+A = "local W=api.world.GetWorldAPIs() local A=W.animals local ids={} for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do ids[#ids+1]={MPZ.GuidOf(e),e} end end table.sort(ids,function(a,b) return a[1]<b[1] end) local e=ids[1][2] local id=next(A:GetDiseasesForSpecies(A:GetSpecies(e))) "
 SHOW = "(function() local r={} for g in (MPZ.HealthSync.Frame()..';'):gmatch('([^;]*);') do if g~='' then r[#r+1]=g:sub(1,6)..g:match('=.*') end end return #r..' '..table.concat(r,' ') end)()"
 def do(code): return lua(1, A + code + ' return "ok"', 4)[0]
 def same(name, want=None, sec=45):

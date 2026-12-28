@@ -22,9 +22,9 @@ check('cloture reparee par l\'invite : reparee chez les deux', not re.search(r'\
 lua(2, W + PAN + "MPZ.FenceSync.SetProp(L[5].o,0.1) return 1", 5); until('usure propre a l\'invite : effacee', WEAR, lambda a, b: '5=' not in b, 60)
 # an escape: the habitat's barriers fall to pieces, the animals find their way out
 lua(1, W + LAND + "A:SetEnableEscapes(true) for _,p in ipairs(MPZ.FenceSync.Panels(true)) do MPZ.FenceSync.SetProp(p.o,0) end return 1", 5)
-OUT = fn("local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if A:IsEscaped(e) and not A:IsAnimalBoxed(e) then r[#r+1]=tostring(A:EntityIDToAnimalGUID(e)) end end return table.concat(r,' ')")
+OUT = fn("local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if A:IsEscaped(e) and not A:IsAnimalBoxed(e) then r[#r+1]=MPZ.GuidOf(e) end end return table.concat(r,' ')")
 def pos(pc, g): 
-    s = val(pc, fn("for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if tostring(A:EntityIDToAnimalGUID(e))=='%s' then local p=W.transform:CalculateWorldPosition(A:GetAnimalVisual(e)) return string.format('%%.2f %%.2f %%s',p:GetX(),p:GetZ(),tostring(A:IsEscaped(e))) end end return 'none'" % g), 3)
+    s = val(pc, fn("for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if MPZ.GuidOf(e)=='%s' then local p=W.transform:CalculateWorldPosition(A:GetAnimalVisual(e)) return string.format('%%.2f %%.2f %%s',p:GetX(),p:GetZ(),tostring(A:IsEscaped(e))) end end return 'none'" % g), 3)
     m = re.match(r'(\S+) (\S+) (\w+)$', s); return (float(m[1]), float(m[2]), m[3]) if m else None
 t = time.time(); g = ''; shown = 0
 while time.time() - t < 600 and not g:
