@@ -16,7 +16,7 @@ return function(G)
   local LOG = {}
   local function log(s) LOG[#LOG + 1] = s end
   local function L(s) end
-  local HD, H = { ticketWatch = function() end, fenceHand = function() end, fenceAfter = function() end, undoNow = function() return false end, laterTick = function() end, answer = function() end, failed = function() end, undoRefused = function() end, tBuild = { TERRAIN = true }, tRideStep = {}, tUndone = {}, tSteps = {}, stepName = function() return "?" end,
+  local HD, H = { numAsk = function() end, delOver = function() end, tHandPass = {}, tAnsAt = {}, away = function() return G.away == true end, ticketWatch = function() end, fenceHand = function() end, fenceAfter = function() end, undoNow = function() return false end, laterTick = function() end, answer = function() end, failed = function() end, undoRefused = function() end, tBuild = { TERRAIN = true }, tRideStep = {}, tUndone = {}, tSteps = {}, stepName = function() return "?" end,
     step = function(s) G.steps = (G.steps or 0) + 1 end, echoUndone = function() end, lend = function() return false end, again = function(_, _, r) return r end, payBack = function() end, giveBack = function() end, keeps = function() return false end }, {}
   local tStats, tInject, bLink, bStop, bRemote, nFrom = { nRecv = 0 }, {}, true, false, false, 1
   local nPumpGen = 1
@@ -69,7 +69,7 @@ return function(G)
   local P = coroutine.create(fn)
   return { feed = function(at, k, s) FR[#FR + 1] = { at = at, k = k, s = s } end,
     run = function(n) for _ = 1, n do nF = nF + 1 MPZ.nTicks = MPZ.nTicks + 1 if coroutine.status(P) ~= "dead" then local ok, e = coroutine.resume(P) if not ok then log("PUMP ERROR " .. tostring(e)) end end end end,
-    stop = function() bStop = true end, hold = function(b) MPZ.Link.bHold = b end, nobatch = function() MPZ.bNoTerBatch = true end,
+    stop = function() bStop = true end, hold = function(b) MPZ.Link.bHold = b end, away = function(b) G.away = b MPZ.Link.bHold = b end, going = function(t) MPZ.nGoing = t end, nobatch = function() MPZ.bNoTerBatch = true end,
     log = function() return table.concat(LOG, "\\n") end, nSteps = function() return G.steps or 0 end, nTer = function() return tStats.nTer or 0 end, frame = function() return nF end }
 end
 """
@@ -107,6 +107,12 @@ w = world()
 for i in range(40): w.feed(1 + 2 * i, 1, T('dig', i))
 w.run(160); nMade = len(lines(w, 'made['))
 check('forty edits of a long stroke, one every other frame: at most twelve changes, all in order', nMade <= 12 and ops(w) == ' '.join('dig%d' % i for i in range(40)), (nMade, ops(w)))
+# the zoo goes into the background in the middle of a stroke (planet hub): what waited to be made in one change is not made there, and comes first afterwards
+w = world()
+for i in range(12): w.feed(1 if i < 6 else 40, 1, T('dig', i, more='+')); w.feed(1 if i < 6 else 40, 1, T('paint', i))
+w.run(1); w.away(True); w.run(38); nIn = len(lines(w, 'made[')); w.away(False); w.run(120)
+check('the zoo in the background: at most what had begun is made, the rest once it is back, in order, each once', nIn <= 1 and ops(w) == ' '.join('dig%d paint%d' % (i, i) for i in range(12)), (nIn, ops(w)))
+check('... every message answered once, no error', lines(w, 'to1:').count('to1:OK|TERRAIN') == 24 and 'ERROR' not in w.log(), (len(lines(w, 'to1:')), w.log()[-200:]))
 # 3. two players at once: never in one change
 w = world()
 for i in range(3): w.feed(1, 1, T('dig', i)); w.feed(1, 2, T('dig', 10 + i))

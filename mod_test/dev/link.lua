@@ -442,11 +442,27 @@ M.Differs = function(k, sWhy, bSure)
 end
 -- host: is the zoo on its way to guest k, or being loaded by it?
 M.Loading = function(k) return M.tTargets ~= nil and M.tTargets[k] == true and (M.tWait == nil or M.tWait[k] == true) end
+-- A guest says every two minutes that it still has animals to place, and its zoo waited for that as long as it said so: one whose game was stuck
+-- clicked twice for the host's zoo and got none in an hour (27/12/2026). A minute after its player's click it is sent all the same; without a click
+-- after ten minutes. True: it still waits.
+M.nPlaceMost, M.nPlaceAsked = 600, 60
+M.PlacingStill = function(k)
+  local t, t0 = now(), M.tPlacing and M.tPlacing[k]
+  M.tPlaceFrom = M.tPlaceFrom or {}
+  local f = M.tPlaceFrom[k]
+  if not t0 or t - t0 >= 330 then M.tPlaceFrom[k] = nil return false end
+  if not f then f = { t = t0 } M.tPlaceFrom[k] = f end
+  if not M.tNeed[k] then return true end
+  local x = M.tClicked and M.tClicked[k]
+  if t - f.t < M.nPlaceMost and not (x and t - x >= M.nPlaceAsked) then return true end
+  if not f.bSaid then f.bSaid = true L("guest " .. k .. " still has animals to place after " .. global.math.floor(t - f.t) .. " s: it is sent the zoo all the same" .. (x and ", its player asked for it" or "")) end
+  return false
+end
 local function takeNeeded()   -- the guests whose turn has come; nil: none
   local r, t = nil, now()
   for k, at in global.pairs(M.tNeed) do
     if not (M.tPeers[k] and M.tPeers[k].bHello) then M.tNeed[k] = nil
-    elseif not (MPZ.bNoGuestLook or MPZ.bLoadForAnimals) and not M.tPeers[k].bJoins and M.tPlacing and M.tPlacing[k] and t - M.tPlacing[k] < 330 then   -- (its new animals first: they are in its zoo only)
+    elseif not (MPZ.bNoGuestLook or MPZ.bLoadForAnimals) and not M.tPeers[k].bJoins and M.PlacingStill(k) then   -- (its new animals first: they are in its zoo only)
     elseif t >= at and not (M.tHubs and M.tHubs[k] and t - M.tHubs[k] < 1800) then r = r or {} r[k] = true end   -- (never loaded behind the hub)
   end
   return r
@@ -719,12 +735,18 @@ local function onFrame(s, k)
     elseif a[2] == "ASK" and M.sRole == "host" then
       L("guest " .. k .. " asks for the zoo: " .. tostring(a[3] or "no reason given"))
       if p then p.bBusy = nil end
+      M.tClicked = M.tClicked or {}
+      if a[3] == "the player clicked" then
+        M.tClicked[k] = M.tClicked[k] or now()
+        if M.PlacingStill(k) then sendTo(k, "CHAT|MPZoo|Your new animals are still on their way to their habitats: the host's zoo comes to you in a minute. Send them again if they are missing after that.") end
+      end
       -- asked while the zoo is already on its way to it: that one is the answer (it made everybody load twice in a row)
       if M.Loading(k) then L("guest " .. k .. " is being sent the zoo already") else M.Need(k) end
     elseif a[2] == "DONE" and M.sRole == "host" then
       M.tLastDone = now()
       -- (what it wanted to share was in the zoo it just left: the host kept every zoo back for five minutes waiting for it)
       if M.tPlacing then M.tPlacing[k] = nil end
+      if M.tClicked then M.tClicked[k] = nil end
       M.tFails[k] = nil syncAnswered(k)
     elseif a[2] == "FAILED" and M.sRole == "host" then
       M.sLastError = a[3]
@@ -1063,6 +1085,14 @@ end
 local function askText() local t = aliveGuids() if not t then return "HANDOFF|ASK|?" end local r = {} for g in global.pairs(t) do r[#r + 1] = g end return "HANDOFF|ASK|" .. table.concat(r, ",") end
 -- Host: may guest k's whole zoo replace this one? Not while another player has animals this zoo or that one does not hold yet: they would be gone.
 -- (Two guests who both ask do not wait for each other: the first one goes first.) -> why not, or nil
+-- host: when a player (0: this one) last was in the hub (HD.movedBy, coop.lua). Two trips within five minutes count as one.
+M.Trip = function(k, bGo)
+  M.tTrips = M.tTrips or {}
+  local e = M.tTrips[k]
+  if not bGo then if e then e.t1 = now() end
+  elseif not e or e.t1 and now() - e.t1 > 300 then M.tTrips[k] = { t0 = now() }
+  else e.t1 = nil end
+end
 M.OthersBring = function(k)
   local t = now()
   if M.nHandoffFrom and M.nHandoffFrom ~= k and M.tPeers[M.nHandoffFrom] or M.bOwed then return "another zoo is on its way" end
@@ -1083,6 +1113,7 @@ M.OnHandoff = function(a, k)
     if c == "HUB" then   -- a guest went to the hub (1) or left it (0): the first one there may send animals, the others are told before they buy
       M.tHubs = M.tHubs or {}
       M.tHubs[k] = a[3] == "1" and (M.tHubs[k] or now()) or nil
+      M.Trip(k, a[3] == "1")
       M.away(k, a[3] == "1")
       -- told before it sends anything: its zoo could not be shared as it is
       local n = a[3] == "1" and lackingIn(a[4]) or 0
@@ -1306,6 +1337,7 @@ local function peerLost(k)
   if M.tAway then M.tAway[k] = nil end
   if MPZ.Coop and MPZ.Coop.Forget then pcall(MPZ.Coop.Forget, k) end
   if M.tPlacing then M.tPlacing[k] = nil end
+  if M.tClicked then M.tClicked[k] = nil end
   local bWasUp = M.bUp
   updateUp()
   if M.sRole == "host" then
@@ -1365,6 +1397,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
   M.tAway, M.bRebaseLate, M.tBackAt, M.tTook, M.sAnimals = nil, nil, nil, nil, nil
+  M.tTrips = nil
   M.tHubs, M.bKept, M.tKeep, M.tCrate, M.tNew, M.tWayAt, M.tWayFrom = nil, nil, nil, nil, nil, nil, nil
   M.tGive, M.tBefore, M.tGot, M.tPaid = nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
@@ -1520,7 +1553,7 @@ M.Tick = function()
       L("zoo in the background (planet hub)")
       M.bAsked = false
     end
-    if M.sRole == "host" then M.tHubs = M.tHubs or {} M.tHubs[0] = M.tHubs[0] or t if M.bUp then send("LOBBY|AWAY|1") end end
+    if M.sRole == "host" then M.Trip(0, true) M.tHubs = M.tHubs or {} M.tHubs[0] = M.tHubs[0] or t if M.bUp then send("LOBBY|AWAY|1") end end
     M.nLack = nil
     -- (its zoo takes nobody's place when its new animals are told one by one: whether it has all of the host's does not matter)
     if M.sRole == "guest" and M.bUp then send(MPZ.bNoGuestLook and ((M.sAnimals or "HANDOFF|ASK|?"):gsub("^HANDOFF|ASK", "HANDOFF|HUB|1")) or "HANDOFF|HUB|1|?", "HANDOFF|HUB|1") end
@@ -1534,7 +1567,7 @@ M.Tick = function()
     M.bBackFromHub = true   -- finished once the zoo is stable again (below)
     L("back from the planet hub" .. (MPZ.bArrivals and ", with animals" or ""))
     if M.sRole == "guest" and M.bUp and MPZ.bArrivals then send("HANDOFF|PLACING") end   -- the host keeps its zoo to itself meanwhile
-    if M.sRole == "host" then if M.tHubs then M.tHubs[0] = nil end if M.bUp then send("LOBBY|AWAY|0") end end
+    if M.sRole == "host" then M.Trip(0, false) if M.tHubs then M.tHubs[0] = nil end if M.bUp then send("LOBBY|AWAY|0") end end
     if M.sRole == "guest" and M.bUp then send("HANDOFF|HUB|0") end   -- (after PLACING: the turn is never free in between)
   end
   -- 1. the zoo: start the session modules once a zoo has been ready for 3 s (never while a guest is receiving / loading one)

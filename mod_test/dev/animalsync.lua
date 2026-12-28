@@ -153,6 +153,15 @@ MPZ.Coop.H.ANIMAL = function(a)
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
       if tostring(guidOf(id)) == sGuid then x = id break end
     end
+    -- An animal a guest brought from the hub is another one here, under a GUID of its own (NEWA, driftsync.lua). The guest's hub gave it out a second
+    -- time after a load, for another habitat: its old GUID was unknown here, and the animal stayed where it had been put first (27/12/2026).
+    local sHere = not x and not MPZ.sCoopPeer and MPZ.Link and MPZ.Link.tGot and MPZ.Link.tGot[sGuid]
+    if sHere then
+      for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
+        if tostring(guidOf(id)) == sHere then x = id break end
+      end
+      if x then L(sGuid:sub(1, 8) .. " of a guest is " .. sHere:sub(1, 8) .. " here") sGuid, a[4] = sHere, sHere end   -- (a[4]: what the other guests are told)
+    end
     if not x and sKind == "et" then
       x = M.FromExhibit(sGuid) bMixed = x ~= nil
       if x and target() == nil then return "REFUSED|ANIMAL|" .. sFn .. "|the destination is gone" end

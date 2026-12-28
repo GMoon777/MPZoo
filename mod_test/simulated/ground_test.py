@@ -6,7 +6,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); src = open(o
 def cut(a, b): i = src.index(a); return src[i:src.index(b, i)]
 L = LuaRuntime(unpack_returned_tuples=True)
 L.execute(r'''
-LOG, PARTS, NEXT, HD, SHIFT, NTRY = {}, {}, 100, { theirs = function() end, tMyMove = {} }, 0, 0
+LOG, PARTS, NEXT, HD, SHIFT, NTRY = {}, {}, 100, { stale = function() return false end, goneThere = function() end, theirs = function() end, tMyMove = {} }, 0, 0
 local function L(s) LOG[#LOG + 1] = s end
 local V = {} V.__index = V V.new = function(_, x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
 V.GetX = function(v) return v.x end V.GetY = function(v) return v.y end V.GetZ = function(v) return v.z end
@@ -31,7 +31,7 @@ local function acquire() end
 local function partName() return true end
 local PL, nFrom = { GetPartResourceName = function(_, id) return PARTS[id] and PARTS[id].sName end }, 1
 local H = {}
-HD = { who = function() return 1 end, groupIn = function() end, groupsEnd = function() end, theirs = function() end, tMyMove = {} }
+HD = { stale = function() return false end, goneThere = function() end, who = function() return 1 end, groupIn = function() end, groupsEnd = function() end, theirs = function() end, tMyMove = {} }
 ''' + cut('local function setXform(obj, a, i, tCtx)', '-- unrecorded hierarchy.') + cut('-- the ground under a part: asked as', 'local nFrom = 1') + cut('H.PLACE = function(a)', '-- DELETE|id,id,...') + r'''
 HANDLERS = H
 -- (a refused part is set down again over some frames: the handlers wait, as in the game)
