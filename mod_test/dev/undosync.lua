@@ -53,7 +53,11 @@ end
 function U:Join(k, kHere)
   known(self, k)
   for _, st in ipairs({ self.tOpen or false, table.unpack(self.tSteps) }) do
-    if st and st.t[kHere] then st.t[k] = true self.tMade[k] = true return true end
+    if st and st.t[kHere] then
+      st.t[k] = true self.tMade[k] = true
+      st.tJoin = st.tJoin or {} st.tJoin[k], st.tJoin[kHere] = true, true   -- (one thing done by two players: ownundo.lua)
+      return true
+    end
   end
   self.tMade[k] = true   -- (that step is gone: an undo of k is refused, so that the zoo is shared)
   return false
@@ -89,7 +93,8 @@ function U:Check(n)
 end
 
 local function odd(self, k) return (self.tN[k] or 0) % 2 == 1 end
--- The game undid (or did again) its last step. Returns the names in it whose number changed.
+-- The game undid (or did again) its last step. Returns the names in it whose number changed (those the others are told), then all the names in
+-- it (another player's undo changed their numbers before), and what was done of them: a step still open is always undone.
 function U:Took(sWhat)
   local st = self.tOpen
   if st then self.tOpen, sWhat = nil, "UNDO"
@@ -101,12 +106,13 @@ function U:Took(sWhat)
     if st then self.tSteps[#self.tSteps + 1] = st end
   end
   if not st then return nil end
-  local r = {}
+  local r, rAll = {}, {}
   for k in pairs(st.t) do
+    rAll[#rAll + 1] = k
     if odd(self, k) ~= (sWhat == "UNDO") then self.tN[k] = (self.tN[k] or 0) + 1 r[#r + 1] = k end
   end
-  table.sort(r)
-  return r
+  table.sort(r) table.sort(rAll)
+  return r, rAll, sWhat
 end
 
 -- "name~number,..." of these names; nil when there is nothing the others have to know

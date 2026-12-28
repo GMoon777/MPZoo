@@ -13,15 +13,17 @@ local function txt(p) return p.x .. "\29" .. p.c end
 -- the engine: a step is a list of { id, before, after }
 local function change(t) OPEN = OPEN or {} for _, c in ipairs(t) do P[c[1]] = c[3] OPEN[#OPEN + 1] = c end end
 local function new(s, sUid) nNext = nNext + 1 UID[nNext] = sUid or sMe .. nNext ID[UID[nNext]] = nNext return nNext end
+local function strokeEnd() if OPEN then US:Mark() STEPS[#STEPS + 1] = OPEN OPEN = nil UNDONE = {} end end
 local function commit(t, tKeys) change(t) US:Made(tKeys) US:Mark() STEPS[#STEPS + 1] = OPEN if #STEPS > 49 then table.remove(STEPS, 1) end OPEN = nil UNDONE = {} end
 local function engine(w)
+  if OPEN then for i = #OPEN, 1, -1 do P[OPEN[i][1]] = OPEN[i][2] end OPEN = nil return true end   -- (what is in no step yet: taken away for good)
   local a, b = STEPS, UNDONE if w == "REDO" then a, b = b, a end
   local st = table.remove(a) if not st then return false end
   b[#b + 1] = st
   if w == "UNDO" then for i = #st, 1, -1 do P[st[i][1]] = st[i][2] end else for _, c in ipairs(st) do P[c[1]] = c[3] end end
   return true
 end
-local function took(w) local t = US:Took(w) if t and not OLD then MPZ.OwnUndo.Took(w, t) end return t end
+local function took(w) local t, tAll, sDone = US:Took(w) if t and not OLD then MPZ.OwnUndo.Took(sDone, tAll) end return t end
 local H = {}
 H.PARTS = function(a)
   if REFUSE then return "REFUSED|PARTS|" end
@@ -46,7 +48,7 @@ local function out(s, k)   -- numbers become names every game knows
   s = s:gsub("[\1\3](%d+)[\2\4]", function(i) return "<" .. UID[tonumber(i)] .. ">" end):gsub("PLACE\29(%d+)", function(i) return "PLACE\29<" .. UID[tonumber(i)] .. ">" end)
   OUT[#OUT + 1] = s .. "\31" .. k
 end
-MPZ.Coop = { H = H, tInject = {}, From = function() return FROM end, Own = { US = function() return US end, keys = function(k) KEYS = { k } end, hands = function() end, pid = function(i) return "\1" .. i .. "\2" end, out = out } }
+MPZ.Coop = { H = H, tInject = {}, From = function() return FROM end, Own = { US = function() return US end, keys = function(k) KEYS = { k } end, hands = function() strokeEnd() end, undo = function() return UNDOOUT() end, pid = function(i) return "\1" .. i .. "\2" end, out = out } }
 MPZ.Mend = { Describe = function(id, bMove) local p = P[id] if not p or p.s == "shop" and not bMove then return nil, "no" end return (bMove and "MOVE\29\3" .. id .. "\4" or "PLACE\29" .. id .. "\29" .. p.s) .. "\29" .. txt(p), nil, { tSets = { { sKey = "colour" } } } end }
 -- this player
 function ACT(what, t, x, c, key)
@@ -61,16 +63,18 @@ function ACT(what, t, x, c, key)
     end
     out((what == "delete" and "DELETE|" or "PARTS|") .. table.concat(r, what == "delete" and "," or "\30"), k)
   end
-  MPZ.OwnUndo.Record(k, tNow, tDel) commit(tC, { k }) return k
+  if DROP then local t = {} for _, l in ipairs({ tNow, tDel }) do for _, p in ipairs(l) do t[#t + 1] = p.id end end MPZ.OwnUndo.Drop(k, t) else MPZ.OwnUndo.Record(k, tNow, tDel) end
+  commit(tC, { k }) return k
 end
 local function step(w) if not engine(w) then return nil end return took(w) or {} end
+function UNDOOUT() local t = step("UNDO") if not t then return false end local x = US:Text(t) if x then OUT[#OUT + 1] = "UNDO|" .. x end return true end
 function PRESS(w)
   MPZ.nTicks = MPZ.nTicks + 1
   if not OLD then
     local r if w == "UNDO" then r = MPZ.OwnUndo.Ask() else r = MPZ.OwnUndo.Redo() end
     if r == "undo" then w = "UNDO"
     elseif r == nil then return "nothing"
-    elseif r ~= "game" then assert(not r.fnDone()) FROM = 0 KEYS = {} local a = table.remove(MPZ.Coop.tInject, 1).s if BEFORE then BEFORE() end local x = MPZ.Coop.H.OWNUNDO({ "OWNUNDO", a:match("|(.*)") }) assert(r.fnDone()) return x end
+    elseif r ~= "game" then assert(not r.fnDone()) FROM = 0 KEYS = {} local a = table.remove(MPZ.Coop.tInject, 1).s if BEFORE then BEFORE() end if LATE then MPZ.nTicks = MPZ.nTicks + 700 end local x = MPZ.Coop.H[a:match("^%u+")]({ a:match("^%u+"), a:match("|(.*)") }) assert(r.fnDone()) return x end
   end
   local t = step(w) if not t then return "none" end
   local x = US:Text(t) if x then OUT[#OUT + 1] = "UNDO|" .. x end
@@ -84,6 +88,7 @@ function RECV(s)
     local ok, tBack = US:Told(r) if not ok then REFUSED = (REFUSED or 0) + 1 return end
     for _ = 1, 200 do local w = US:Next() if not w then break end for _, x in ipairs(step(w) or {}) do tBack[#tBack + 1] = x end end
     local x = US:Text(tBack) if x and #tBack > 0 then OUT[#OUT + 1] = "UNDO|" .. x end return
+  elseif h == "STROKE" then change({ { 0, P[0], { s = "ground", x = r, c = k } } }) US:Made({ k }) return
   elseif h == "TERRAIN" then commit({ { 0, P[0], { s = "ground", x = r:match("^[^|]*"), c = k } } }, { k }) return end
   local tMoved = {}
   for u in r:gmatch("MOVE\29<(.-)>") do if ID[u] then tMoved[#tMoved + 1] = ID[u] end end
@@ -142,6 +147,18 @@ n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.act(0, 'move', n.g[
 n = Net(); n.act(0, 'place', 'bench', '1'); n.act(1, 'place', 'lamp', '2'); n.g[0].L.execute('BEFORE = function() BEFORE = nil RECV("UNDO|%s~1") end' % n.g[0].L.eval('(next(US.tSteps[1].t))')); r = n.press(0); check('annule par un autre entre-temps : rien de plus', 'REFUSED' in r and 'bench' not in n.g[0].zoo(), (r, n.g[0].zoo()))
 n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.act(0, 'move', n.g[0].ids(a), 5); n.act(1, 'place', 'lamp', '2'); n.g[0].L.execute('REFUSE = true'); r = n.press(0); check('le jeu refuse (place prise) : prevenu, rien n\'est envoye', 'REFUSED' in r and n.same() and 'bench 5' in n.g[0].zoo() and n.g[0].L.eval('SAID') == 1, r)
 n.g[0].L.execute('REFUSE = false FROM = 1'); check('un ordre venu d\'un autre joueur est refuse', n.g[0].L.eval('MPZ.Coop.H.OWNUNDO({ "OWNUNDO", "a:1" })') == 'REFUSED|OWNUNDO')
+def stroke(G, x): G.g.RECV('STROKE|%s\x1fb:9%s' % (x, x))   # another player in the middle of a brush stroke
+n = Net(); stroke(n.g[0], '7'); n.g[0].g.ACT('place', 'bench', '1', 'red'); z = n.g[0].zoo(); r = n.press(0); check('mon action melee au coup de pinceau d\'un autre : prevenu, rien ne part', r == 'nothing' and n.g[0].zoo() == z and n.g[0].L.eval('SAID') == 1, (r, n.g[0].zoo()))
+r = n.press(0, wait=2); check('... appuyer encore annule les deux', r == 'game' and n.g[0].zoo() == '', (r, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); n.act(1, 'place', 'lamp', '2'); stroke(n.g[0], '7'); r = [n.press(0)]; z = n.g[0].zoo(); r.append(n.press(0, 'REDO')); check('repris a part pendant le coup de pinceau d\'un autre, puis refait : son trait reste', 'OWNUNDO' in r[0] and 'bench' not in z and 'ground 7' in z and 'bench' in n.g[0].zoo() and 'ground 7' in n.g[0].zoo(), (r, z, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.act(0, 'move', n.g[0].ids(a), 5); [n.act(1, 'place', 'lamp', str(i)) for i in (2, 3)]; r = [n.press(0), n.press(0), n.press(0)]; z = n.g[0].zoo(); r.append(n.press(0, wait=2)); check('appuyer encore pour l\'action d\'un autre : elle seule part, la mienne ne revient pas', z == 'lamp 2 red\nlamp 3 red' and n.same() and n.g[0].zoo() == 'lamp 2 red' and 'OWNPAST' in r[3], (r, z, n.g[0].zoo()))
+r = [n.press(0), n.press(0, wait=2)]; check('... puis la suivante', n.same() and n.g[0].zoo() == '', (r, n.g[0].zoo())); k = n.g[0].L.eval('SAID'); r = [n.press(0), n.press(0, wait=2)]; check('... puis plus rien : rien ne tourne en rond', n.same() and n.g[0].zoo() == '' and r[0] == 'nothing', (r, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.act(1, 'move', n.g[1].ids(n.of(0, 1, a)), 8); n.press(1); n.act(1, 'place', 'lamp', '2'); r = n.press(0); check('l\'autre avait deplace mon objet puis annule : je peux le reprendre', n.same() and n.g[0].zoo() == 'lamp 2 red', (r, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.act(1, 'move', n.g[1].ids(n.of(0, 1, a)), 8); n.press(1); n.press(1, 'REDO'); n.act(1, 'place', 'lamp', '2'); r = n.press(0); check('... mais plus s\'il l\'a refait', r == 'nothing' and 'bench 8' in n.g[0].zoo(), (r, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); a = n.last(0); n.g[0].L.execute('DROP = true'); n.act(0, 'move', n.g[0].ids(a), 5); n.g[0].L.execute('DROP = nil'); n.act(0, 'move', n.g[0].ids(a), 9); n.act(1, 'place', 'lamp', '2'); r = n.press(0); check('apres un deplacement non note : l\'objet revient d\'un seul coup', n.same() and 'bench 5' in n.g[0].zoo(), (r, n.g[0].zoo()))
+n = Net(); n.act(0, 'place', 'bench', '1'); n.act(1, 'place', 'lamp', '2'); n.g[0].L.execute('LATE = true'); r = n.press(0); check('une demande restee trop longtemps en attente ne fait plus rien', 'too late' in r and 'bench' in n.g[0].zoo(), r)
+co = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); m = co[co.index('HD.movesOf = function'):]; L = lupa.LuaRuntime(); L.execute('HD = {} ' + m[:m.index('\nend') + 4]); f = lambda x: list(L.eval('HD.movesOf')(x).values())
+r = [f(x) for x in ('PARTS|MOVE\x1d\x0312\x04\x1d1\x1eMOVE\x1d13\x1d1', 'MOVE|14|1|2', 'CHUNKS|a|b|MOVE\x1d15\x1d1\x1eMOVE\x1d16\x1d1', 'PLACE|17|x', 'PARTS|PLACE\x1d18\x1dx\x1eMOVE\x1d19\x1d1')]; check('les objets deplaces par un message, quel que soit son debut', r == [[12, 13], [14], [15, 16], [], [19]], r)
 # many players at random, one message at a time: every game is the same after each action, and nobody ever loses what is not theirs without being told
 def run(seed, players, late, old=False, own=False):
     r = random.Random(seed); n = Net(players, old); mine = {}; bad = []; nOwn = 0

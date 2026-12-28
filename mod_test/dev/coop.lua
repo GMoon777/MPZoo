@@ -37,11 +37,11 @@ local function onCall(rec, name, a1, r1, r2)
   elseif name == "CreateNewPart" then rec.tPending[r1] = { sKind = "PLACE", sName = a1 }
   elseif name == "CloneExistingPart" then
     rec.tPending[r1] = { sKind = "PLACE", sName = api.world.GetWorldAPIs().placement:GetPartPresentedResourceName(a1), nFrom = a1 }
-  elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" } if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, false) end
-  elseif name == "DestroyExistingPart" then if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, true) end rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
+  elseif name == "EditExistingPart" then rec.tPending[r1] = { sKind = "MOVE" } if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, false, rec) end
+  elseif name == "DestroyExistingPart" then if MPZ.OwnUndo then MPZ.OwnUndo.Before(a1, true, rec) end rec.tDel[#rec.tDel + 1] = a1 rec.tDelName[a1] = PL:GetPartResourceName(a1)
   elseif name == "DestroyExistingParts" then
     local ok, ids = pcall(function() return a1:GetPartIDCollection() end)
-    if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) if MPZ.OwnUndo and #rec.tDel <= 200 then MPZ.OwnUndo.Before(id, true) end end
+    if ok and type(ids) == "table" then for _, id in pairs(ids) do rec.tDel[#rec.tDel + 1] = id rec.tDelName[id] = PL:GetPartResourceName(id) if MPZ.OwnUndo then MPZ.OwnUndo.Before(id, true, rec) end end
     else rec.tDel[#rec.tDel + 1] = "?" .. tostring(ids) end
   elseif name == "AddBlueprintToCompositeObject" then rec.tBlueprint = { obj = a1, sPath = sLastBlueprint }
     -- (its movement is followed from here, as for path chunks and rides)
@@ -1387,6 +1387,7 @@ HD.partsOnly = function(s)
 end
 HD.movesOf = function(s)   -- the parts moved, turned or painted by a message (numbers of the host): what no comparison of places shows
   local r = {}
+  s = s:gsub("|MOVE\29", "\30MOVE\29")   -- (after a head: PARTS, or CHUNKS with its paths)
   for sId in ("\30" .. s):gmatch("\30%u*|?MOVE[|\29][\1\3]?(%d+)") do r[#r + 1] = math.tointeger(tonumber(sId)) end
   return r
 end
@@ -1867,10 +1868,10 @@ HD.tMended = {}   -- those of the change that is being made
 -- The game undid its last step, or did it again (undosync.lua). The changes in it that were put right by comparing the parts are unknown to the
 -- others under their name: those parts are compared once more
 HD.took = function(sWhat)
-  local t = HD.US:Took(sWhat)
-  if t and MPZ.OwnUndo then MPZ.OwnUndo.Took(sWhat, t) end
+  local t, tAll, sDone = HD.US:Took(sWhat)
+  if t and MPZ.OwnUndo then MPZ.OwnUndo.Took(sDone, tAll) end
   if t and HD.fixedAgain then HD.fixedAgain() end
-  for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and t or {}) do
+  for _, k in ipairs(MPZ.Mend and not MPZ.bNoMend and tAll or {}) do
     for _, x in ipairs(HD.US.tMend[k] or {}) do
       local bHere = PL:GetPartResourceName(x.id) == x.s
       if MPZ.sCoopPeer then if bHere then MPZ.Mend.Want(x.id, x.s) elseif x.tAt then MPZ.Mend.Want(x.id, x.s, x.tAt) end
@@ -2387,7 +2388,12 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and (HD.nMendable or 0) == nMend0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
     end
-    if MPZ.OwnUndo and rec and not sWhy and not HD.tMended[1] then
+    if MPZ.OwnUndo and rec and (sWhy or HD.tMended[1]) then   -- (not taken back alone; what was read before it is no longer true)
+      local t = {}
+      for _, p in ipairs(rec.tObjs) do local ok, id = pcall(function() return p.obj:GetPlacementPartID() end) if ok and id then t[#t + 1] = id end end
+      for _, id in ipairs(rec.tDel) do t[#t + 1] = id end
+      MPZ.OwnUndo.Drop(sName, t)
+    elseif MPZ.OwnUndo and rec then
       local okO, errO = pcall(function()
         local tNow, tDel = {}, {}
         for _, p in ipairs(rec.tObjs) do local id = p.obj:GetPlacementPartID() tNow[#tNow + 1] = { sKind = p.sKind, id = id, s = p.sKind == "PLACE" and p.sName or PL:GetPartResourceName(id), tSets = p.tSets } end
@@ -2463,6 +2469,7 @@ HD.undoNow = function()
   if tUndoPrev.IsPreviewingChangeList() then x.bGone = true L("undo asked during a peer action: given up, a tool is previewing") return end
   x.go()
 end
+HD.prevCanRedo = undo.CanRedo
 local function undoRedo(sWhat, prev)
   local function go(...)
     -- Ctrl+Z takes back what this player did, Ctrl+Y does it again, whatever another player did since (ownundo.lua)
@@ -2521,6 +2528,13 @@ local function undoRedo(sWhat, prev)
 end
 rawset(undo, "Undo", undoRedo("UNDO", prevUndo))
 rawset(undo, "Redo", undoRedo("REDO", prevRedo))
+-- (what was taken back alone can be done again though the game has nothing to do again: its button would be grey)
+rawset(undo, "CanRedo", function(...)
+  local b = HD.prevCanRedo(...)
+  if b or bRemote or not MPZ.OwnUndo or #peers() == 0 then return b end
+  local ok, r = pcall(MPZ.OwnUndo.Redo)
+  return ok and r == "undo" or b
+end)
 
 ---------------------------------------------------------------- incoming: apply peer actions
 local function setXform(obj, a, i, tCtx)
@@ -2529,7 +2543,11 @@ local function setXform(obj, a, i, tCtx)
   local q = Quaternion.FromFU(Vector3:new(n(3), n(4), n(5)), Vector3:new(n(6), n(7), n(8)))
   obj:SetTransform(TransformQ.FromOrPos(q, vPos), tCtx or {})
   local s = n(9)
-  if s and s ~= 1 then pcall(function() obj:SetScale(s, {}) end) end
+  if s then   -- (a part made smaller again: 1 has to be said too)
+    local okS, n0 = pcall(function() return obj:GetScale() end)
+    if not okS or type(n0) ~= "number" then n0 = 1 end
+    if math.abs(n0 - s) > 1e-6 then pcall(function() obj:SetScale(s, {}) end) end
+  end
   return vPos
 end
 -- what the game's own tool does after its commit (SingleFeatureUndoablePlacementModeBase._CommitPreview)
@@ -2606,7 +2624,7 @@ MPZ.Coop = { H = H, N = NP, From = function() return nFrom end, NextName = HD.ne
 MPZ.Coop.Mend = { tell = HD.tell, text = partText, group = HD.lastField, sent = HD.sentNow, uncovered = HD.uncovered, hands = function() acquire() wait(function() return not api.undo.IsBusy() end) end,
   -- something built here is not told, or not answered, yet
   busy = function(k) return tQueue[k] ~= nil or HD.nLater > 0 or not tMapped[k] or next(tPend[k] or {}) ~= nil or #bpq(tBpMineOf, k) > 0 end }
-MPZ.Coop.Own = { US = function() return HD.US end, pid = pid, hands = MPZ.Coop.Mend.hands, keys = function(k) HD.tKeys = { k } end, out = function(s, k) HD.sKey = k out(s) HD.sKey = nil end }
+MPZ.Coop.Own = { US = function() return HD.US end, pid = pid, hands = function() MPZ.Coop.Mend.hands() MPZ.Coop.StrokeEnd() end, undo = function() return HD.undoOut() end, mates = function(...) return HD.mates(...) end, keys = function(k) HD.tKeys = { k } end, out = function(s, k) HD.sKey = k out(s) HD.sKey = nil end }
 MPZ.tTasks = MPZ.tTasks or {}
 -- a name the game's list of parts does not have must never reach the game: it crashed it (22/12/2026)
 local tPartName = {}
@@ -4525,12 +4543,33 @@ HD.undoStep = function(sWhat)
   if (sWhat == "REDO" or HD.undoRide()) and not HD.leaveTrack() then return nil end
   HD.nRide = HD.nRide + 1
   acquire() wait(idle)
-  if sWhat == "UNDO" and not api.undo.CanUndo() or sWhat == "REDO" and not api.undo.CanRedo() then return nil end
+  if sWhat == "UNDO" and not api.undo.CanUndo() or sWhat == "REDO" and not HD.prevCanRedo() then return nil end
   local t
   if sWhat == "UNDO" then t = prevUndo() else t = prevRedo() end
   if t == nil then return nil end
   wait(function() return api.undo.IsOperationComplete(t) end)
-  return HD.took(sWhat) or {}
+  local r = HD.took(sWhat)
+  return r or {}, r == nil
+end
+-- one step of this game undone and told, from the task that receives (ownundo.lua)
+HD.undoOut = function()
+  local t, bUnknown = HD.undoStep("UNDO")
+  if not t then return false end
+  local x = bUnknown and "?~1" or HD.US:Text(t)
+  if x then out("UNDO|" .. x) end
+  MPZ.Coop.tFences = {}
+  if HD.US:Next() then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end
+  return true
+end
+-- up to three parts of this building that stand and that the others know, but not these
+HD.mates = function(g, tNot)
+  local r = {}
+  if PL:GetPartResourceName(g) ~= "PartDataBuildingGroup" then return r end
+  for _, m in ipairs(HD.SG:GetGroupMembers(g) or {}) do
+    if #r >= 3 then break end
+    if not tNot[m] and PL:GetPartResourceName(m) and (known(m) or HD.sentNow(m)) then r[#r + 1] = m end
+  end
+  return r
 end
 HD.undoTold = function(a)
   -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
@@ -4875,7 +4914,7 @@ MPZ.Coop.Uninstall = function()
   for k2, p in pairs(tPkgMade) do pcall(function() p:ReleaseContents() end) tPkgMade[k2] = nil end   -- (a stroke another player had not ended)
   for k2, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[k2] = nil end
   rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
-  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "Checkpoint", prevCheckpoint)
+  rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "CanRedo", HD.prevCanRedo) rawset(undo, "Checkpoint", prevCheckpoint)
   if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)

@@ -29,6 +29,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       obj = clh:StartEditingPart_Scenery(c)
       vPos = Vector3:new(t.x, t.y, t.z)
       obj:SetTransform(TransformQ.FromOrPos(Quaternion.FromYawPitchRoll(Vector3:new(0, 0, 0)), vPos), {})
+      if t.nScale then obj:SetScale(t.nScale, {}) end
       if t.sOp == "PLACE" then
         MPZ.nLanPart = obj:GetPlacementPartID()
         if obj:IsGridObject() then   -- (as SubModePlacement._EnsureGroupForGridObject: the game does not save it otherwise)

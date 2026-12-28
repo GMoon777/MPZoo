@@ -401,6 +401,7 @@ function M.Fix(a, x)
     if not tNew then return "REFUSED|RFIX|" .. sWhy end
     for _, i in ipairs(tDel) do tDo[#tDo + 1] = { k = "D", old = M.One(whole, i) } end
     if #tNew > 0 then tDo[#tDo + 1] = { k = "A", new = tNew, b1 = false, b2 = false } end
+    M.sFixed = #tDel .. "/" .. #tAdd
     MPZ.log("TRACK put right: " .. #tDel .. " pieces taken away, " .. #tAdd .. " made")
     if not change(e, track, tDo, x) then return "REFUSED|RFIX|the game does not take the pieces" end
     local n = 0 x.wait(function() n = n + 1 return n > 4 end)

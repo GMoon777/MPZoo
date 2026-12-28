@@ -106,14 +106,26 @@ local function flexi(nPart)
   if not ok then return nil, err end
   return t
 end
+local tLinked = {}
 local tById = {}   -- the last settings of each part changed in this session, whoever changed it
 M.Keep = function(id, tSets)
   if type(id) ~= "number" or not tSets then return end
   local q = { tSets = tById[id] or {} }
-  for _, x in ipairs(tSets) do remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil) end
+  for _, x in ipairs(tSets) do
+    remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil)
+    if x.sKey:find("SeatingArea", 1, true) or x.sKey:find("VistaPoint", 1, true) or x.sKey:find("Spawner", 1, true) then
+      tLinked[id] = true
+      local a = type(x.v[4]) == "table" and x.v[4][1]
+      if type(a) == "table" and type(a.p) == "number" then tLinked[a.p] = true end
+    end
+  end
   tById[id] = q.tSets
 end
+-- a part tied to another one (the seats of a talk point, what a view point looks at): built again from its description, it would not be
+M.Linked = function(id, s) return tLinked[id] == true or tostring(s):find("TalkPoint", 1, true) ~= nil or tostring(s):find("VistaPoint", 1, true) ~= nil end
 M.FromCopy = function(p, nPart)
+  -- (first what was last told of it, then what the game says it has now: an undo changes the one and not the other)
+  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   pcall(function()   -- a sign or a light of the loaded zoo
     local S, G = W.scenery, W.scenery_signage
     if S:IsSignPart(nPart) then
@@ -122,7 +134,6 @@ M.FromCopy = function(p, nPart)
     end
     if S:IsLightPart(nPart) then remember(p, "scenery_lights:SetLightState", { "scenery_lights", "SetLightState", 1, { W.scenery_lights:GetLightState(nPart) } }) end
   end)
-  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   local t, err = flexi(nPart)
   if not t then if not M.bSaidCopy then M.bSaidCopy = true L("colours of a copied part not read: " .. tostring(err)) end return end
   for sTag, tUses in pairs(t) do
