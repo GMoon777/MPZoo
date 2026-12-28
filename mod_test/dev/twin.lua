@@ -140,12 +140,13 @@ T.Ask = function(tHost, mine)
   return nNot
 end
 -- in storage, at the vet's, in quarantine or on its way: nobody sees it in the zoo, and it is made in the other games once it is in a habitat.
--- (It used to send the zoo after five minutes.)
+-- (It used to send the zoo after five minutes.) The same for one in its crate, which stays there until a keeper lets it out or the game knows
+-- its new habitat (six minutes on 28/12/2026, and the zoo was sent), and for one that got out: it comes back to its habitat.
 local function stored(g)
   for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
     if MPZ.GuidOf(e) == g then
-      local ok, n = pcall(function() return A:IsAlive(e) and A:GetCurrentLocationType(e) or nil end)
-      return ok and n ~= nil and (n == A.CurrentLocationType_TradeCentre or n == A.CurrentLocationType_Quarantine or n == A.CurrentLocationType_VetSurgery or n == A.CurrentLocationType_BeingCarried)
+      local ok, n = pcall(function() return A:IsAlive(e) and ((A:IsAnimalBoxed(e) or A:IsEscaped(e)) and "crate" or A:GetCurrentLocationType(e)) or nil end)
+      return ok and n ~= nil and (n == "crate" or n == A.CurrentLocationType_TradeCentre or n == A.CurrentLocationType_Quarantine or n == A.CurrentLocationType_VetSurgery or n == A.CurrentLocationType_BeingCarried)
     end
   end
   return false

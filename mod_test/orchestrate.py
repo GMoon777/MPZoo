@@ -288,7 +288,8 @@ class Games:
         raise RuntimeError('the shared zoo did not start')
     def shared(self):
         import tlib
-        return all('state=idle session=true' in tlib.val(pc, 'MPZ.Link.State()') for pc in (1, 2))
+        # (each test counts its own refusals: those of the one before are forgotten)
+        return all('state=idle session=true' in tlib.val(pc, 'MPZ.Link.State()') and tlib.lua(pc, 'if MPZ.Coop then MPZ.Coop.tStats.nRefused, MPZ.Coop.tStats.nError = 0, 0 end return 1', 3)[0] == '1' for pc in (1, 2))
     def keep_logs(self, folder, name):
         """both games' logs, next to the test's"""
         try:

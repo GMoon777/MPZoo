@@ -301,6 +301,10 @@ M.HostOut = function(sOut, sIn)
   if now < (M.tNextOut or 0) then return end
   M.tNextOut = now + 2
   M.tSince = M.tSince or {}
+  -- nothing moves in a paused zoo: that time does not count
+  local S = MPZ.Speed and MPZ.Speed.hud
+  if S and S.bPaused then for _, e in pairs(M.tSince) do e.t0, e.t = e.t0 + now - (M.tOutAt or now), e.t + now - (M.tOutAt or now) end M.tOutAt = now return end
+  M.tOutAt = now
   if not next(tNew) and not next(M.tSince) then return end
   for _, id in habitatAnimals() do
     if A:IsAlive(id) then

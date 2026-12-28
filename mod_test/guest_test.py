@@ -97,7 +97,9 @@ if 'out' in sys.argv:
     def stream():
         n = 0
         while where['on'] and not h.err: n += 1; h.send('ANIM|%.3f|%s,%.3f,%.3f,%.3f|%s=%s' % (n * 0.5, g, where['x'], where['y'], where['z'], g, where['c'])); time.sleep(0.5)
-    threading.Thread(target=stream, daemon=True).start(); t = time.time(); seen = None
+    # nothing counts in a paused zoo (the session begins paused here), then the game runs
+    threading.Thread(target=stream, daemon=True).start(); time.sleep(20); check('zoo en pause : rien n\'est tente', val(1, 'MPZ.Drift.nCarried') == 'nil', at())
+    h.send('SPEED|0|1'); time.sleep(1); print('  ', val(1, 'MPZ.Speed.State()')); t = time.time(); seen = None
     def far(p): return ((p[0] - where['x']) ** 2 + (p[2] - where['z']) ** 2) ** 0.5 if p else 999
     while time.time() - t < 45:
         p = at(); print('   %.0f s: %s  %.1f m' % (time.time() - t, p, far(p)), flush=True)
