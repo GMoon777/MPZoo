@@ -17,6 +17,7 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   an object the game refuses three times. What differs on the ground, in the water or the paths still needs a load.
 - **So is the track of a transport ride**: when it is not the same in another player's game, that game is told the whole track and changes only
   the pieces that differ. The zoo is sent as before for a station, or a way in or out, that is missing.
+- **Fixed: pieces of a track taken away in one go on both sides of a gap** were refused by the other players' games.
 - **Ctrl+Z takes back what you did yourself, not what another player built since.** Objects you placed, moved, painted or removed are put back
   alone, unless another player changed the same ones; money then comes back as for a demolition. When it cannot be done alone (ground, water, paths, rides, shops), MPZoo tells you first,
   and nothing happens: press again to undo the last action, even if it is another player's. (idea of GMoon777)
