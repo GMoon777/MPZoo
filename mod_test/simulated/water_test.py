@@ -113,9 +113,9 @@ def drill(G, frames, loads):
     check('... refused once or twice, not for minutes', said(0, 'REFUSED|LAKE') - s0 <= 2, said(0, 'REFUSED|LAKE') - s0)
     check('... and its player is told', any('water' in str(x) for x in G[1].globals().MPZ.Lobby.SAID.values()), [str(x) for x in G[1].globals().MPZ.Lobby.SAID.values()])
     # one a guest refuses, for good
-    G[2].execute('NOWATER = function(x) return x > 1600 and x < 1700 end'); m0 = said(0, 'missing')
+    G[2].execute('NOWATER = function(x) return x > 1600 and x < 1700 end'); m0 = said(0, ': lakes: 1 missing')
     hold(0, 1650); frames(60); click(0); frames(20); free(); frames(6000)
-    check('water a guest can\'t take: three tries, then silence', said(0, 'missing') - m0 <= 4, said(0, 'missing') - m0)
+    check('water a guest can\'t take: three tries, then silence', said(0, ': lakes: 1 missing') - m0 <= 4, said(0, ': lakes: 1 missing') - m0)
     # the same lake emptied by two players at once
     G[0].execute('NOWATER = nil'); G[2].execute('NOWATER = nil')
     bin_ = '''function empty(x)
