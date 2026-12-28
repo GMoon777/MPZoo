@@ -1352,7 +1352,7 @@ end
 -- HD.sKey: the name of the change being told (undosync.lua). It goes at the very end, and is taken off before anything reads the message.
 local function out(s, nExcept)
   if HD.tHeld then HD.held() end   -- (in the order things were done)
-  if HD.sKey then s = s .. "\31" .. HD.sKey end
+  if HD.sKey then HD.kind(HD.sKey, s) s = s .. "\31" .. HD.sKey end
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
   tStats.nSent = tStats.nSent + 1
   for _, k in ipairs(peers()) do
@@ -1363,9 +1363,36 @@ local function out(s, nExcept)
   end
 end
 HD.send = out
+-- Was this change one of placed parts only, all of it seen when the parts of two zoos are compared (mend.lua)? The ground levelled under a
+-- building is not, nor a colour given to a part that did not move. A game that loaded the zoo since cannot undo it: its parts are compared
+-- then, where the whole zoo was sent again.
+HD.partsOnly = function(s)
+  local sHead = s:match("^%u+")
+  if sHead == "DELETE" then return true end
+  if not HD.tPartMsg[sHead] then return false end
+  local sIn = sHead == "PARTS" and s:sub(7) or s:gsub("|", "\29")
+  for sItem in (sIn .. "\30"):gmatch("(.-)\30") do
+    local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
+    local sT = b[#b]:match("^T(%d*)")
+    if sT and sT ~= "" and tonumber(sT) ~= ed.TerrainActionType_None then return false end
+    if b[1] == "MOVE" then if #b - (sT and 1 or 0) ~= 12 then return false end
+    elseif b[1] ~= "PLACE" then return false end
+  end
+  return true
+end
+HD.kind = function(sKey, s)
+  local t = HD.US.tKind
+  if t[sKey] ~= false then t[sKey] = HD.partsOnly(s) end
+end
+-- of an undo a guest refused ("name~number,..."): were they all changes of parts only?
+HD.kindsOf = function(sNames)
+  local n = 0
+  for sKey in tostring(sNames or ""):gmatch("([^,]+)~%d+") do n = n + 1 if HD.US.tKind[sKey] ~= true then return false end end
+  return n > 0
+end
 -- to one peer only, in its turn. bKey: a change with a name of its own (undosync.lua)
 HD.tell = function(k, s, bKey)
-  if bKey then s = s .. "\31" .. HD.US:Key() end
+  if bKey then local x = HD.US:Key() HD.kind(x, s) s = s .. "\31" .. x end
   local q = tQueue[k]
   if q or not trySend(k, s) then if not q then q = {} tQueue[k] = q end q[#q + 1] = s end
 end
@@ -4414,7 +4441,7 @@ HD.undoTold = function(a)
   local tSay, tNames = {}, {}
   if a[2] ~= "+" then
     local ok, tBack = HD.US:Told(a[2])
-    if not ok then return "REFUSED|" .. a[1] end
+    if not ok then return "REFUSED|" .. a[1] .. "|" .. a[2] end   -- (the names: the host may put the parts right alone)
     for _, k in ipairs(tBack) do tSay[k] = true L("undo: " .. k .. " cannot be done again here, it stays undone") end
     -- the other guests, for the changes that were made here (one refused here was never passed on)
     for k in a[2]:gmatch("([^,]+)~%d+") do if HD.US.tMade[k] and not tSay[k] then tNames[#tNames + 1] = k end end
@@ -4628,7 +4655,10 @@ HD.atTools(function()
                 if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game") end
               end)
             end
-            if (a[1] == "REFUSED" or a[1] == "ERROR") and (a[2] == "UNDO" or a[2] == "REDO") then uncovered("an undo the other game could not do") end
+            if (a[1] == "REFUSED" or a[1] == "ERROR") and (a[2] == "UNDO" or a[2] == "REDO") then
+              if not MPZ.sCoopPeer and MPZ.Mend and not MPZ.bNoMend and HD.kindsOf(a[3]) then L("an undo guest " .. k .. " could not do: only parts, it looks at those it has") N.send_to(k, "MENDN|")
+              else uncovered("an undo the other game could not do") end
+            end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
             -- (not CloseAttraction: the tool that has just placed a ride closes its station before the others have it)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "SET" and HD.tRideSet[a[3]] then uncovered("a setting of a ride the other game could not change: " .. s:sub(1, 80)) end
@@ -4667,7 +4697,7 @@ HD.atTools(function()
             if not tostring(a[1]):find("Q$") then tStats.nAct = (tStats.nAct or 0) + 1 end   -- (questions change nothing: driftsync.lua)
             coFrom, coA, coBat = k, a, nil
             HD.tKeys = { a.sKey }
-            if a.sKey then HD.US:Heard(a.sKey) end
+            if a.sKey then HD.US:Heard(a.sKey) if tForward[a[1]] then HD.kind(a.sKey, s) end end
             a.bBat = true
             MPZ.Coop.bBusy = true
             co = coroutine.create(function() local ok, r = pcall(h, a) release() if not ok then error(r, 0) end return r end)

@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -213,6 +213,12 @@ if 'mend' in DO:
             elif len(part) == 1: odd.append((part[0][0].split('\x1d')[2], a))
     check('... refaits ici d\'apres ces mots : meme objet, meme sens, meme taille, memes couleurs', made > 5 and same >= made * 0.95, odd[:3]); print('   %d refaits, %d pareils' % (made, same), [str(x)[:200] for x in odd[:4]])
     print('  ', val(1, 'MPZ.Mend.State()'))
+if 'old' in DO:
+    # the host takes back something it built before this guest loaded the zoo: the guest has nothing to undo, its parts are compared
+    k = len(g.got); act(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',x=20,y=2.25,z=-404"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); k = len(g.got)
+    lua(1, "MPZ.Link.Resync() return 1", 3); r = g.wait('FILE|END', 60, k); settle(8); n0 = val(1, SYNCS); check('le zoo est envoye de nouveau', m and r, (m, r)); wait(1, "MPZ.Link.State()", 'state=idle session=true', 60, g)
+    k = len(g.got); lua(1, "api.undo.Undo() return 1", 3); u = g.wait('UNDO|', 15, k); u and g.send('REFUSED|UNDO|' + told(u)[5:]); r = g.wait('MENDN', 10, k); settle(22)
+    check('... Ctrl+Z de l\'hote sur ce qui a ete fait avant : l\'invite compare ses objets', u and r and val(1, 'tostring((api.world.GetWorldAPIs().placement:GetPartResourceName(%s)))' % a) == 'nil', (u, r)); check('... sans que le zoo reparte', not [x for x in g.got[k:] if x.startswith('RESYNC')] and val(1, SYNCS) == n0, [x[:80] for x in g.got[k:]])
 settle(3); check('le zoo n\'a jamais ete renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (n0, val(1, SYNCS), e0, errors()))
 check('le jeu tient', alive(1)); g.close()
 n = sum(1 for r in RES if r[1]); print('%d / %d reussis' % (n, len(RES))); sys.exit(0 if n == len(RES) else 1)

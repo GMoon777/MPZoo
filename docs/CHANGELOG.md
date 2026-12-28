@@ -11,6 +11,10 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   GMoon777)
 - **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat. The price is
   taken once every one of them is there with its genes. Exhibit animals a guest brings still come with its whole zoo.
+- **An object that is not the same in two zoos is put right alone.** One bench that got lost on the way, or that one game refused, made the guest
+  load the host's zoo again. Now the guest compares what stands in each square of its zoo with the host's, and only what differs is
+  made, moved or taken away. The zoo is sent as before when that does not help: a missing shop or other facility, more than 300 objects,
+  an object the game refuses three times. What differs on the ground, in the water, the paths or the rides still needs a load.
 - **Births, deaths and sales in the host's exhibits come without a load too.** The game has no way to set the age, the colours and the genes of
   such an animal: in the guests' zoos they are right after the next load only.
 - **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's

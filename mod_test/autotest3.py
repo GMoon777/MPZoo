@@ -3,6 +3,7 @@ python autotest3.py [--restart]"""
 import sys, time, subprocess, os
 from tlib import *
 D = "H:/Planete zoo 2/mod_test/dev/"
+BENCH = 'Plant_Candelabra_Aloe_Medium_01'
 FIND = "local function f(p) for mine,peer in pairs(MPZ.Coop.tPeerId) do if peer==p then return mine end end end "
 if '--restart' in sys.argv:
     print(sh([sys.executable, os.path.join(HERE, 'session.py'), 'start'], timeout=900)[-300:])
@@ -63,8 +64,23 @@ lua(2, "MPZ.bCoopMute=true return 'x'", 3)
 act(2, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-430"); time.sleep(2)
 lua(2, "MPZ.bCoopMute=nil return 'x'", 3)
 a, b = both(PARTS); check('veille de derive : difference creee expres', a != b, 'PC1 %s PC2 %s' % (a, b))
-dt, s = wait_sync(n3, 150); check('veille de derive : resynchronisation automatique', dt is not None, ('%.0f s' % dt) if dt else val(2, "MPZ.Drift.State()"))
-time.sleep(3); same_parts('veille de derive : pieces a nouveau identiques')
+def equal(sec):
+    t = time.time()
+    while time.time() - t < sec:
+        a, b = both(PARTS)
+        if a == b: return time.time() - t
+        time.sleep(3)
+    return None
+dt = equal(120); check('veille de derive : l\'objet de trop est retire, sans rechargement', dt is not None and syncs(2)[0] == n3, (dt, syncs(2), val(2, 'MPZ.Mend.State()')))
+# ... one that only the host has (a bench), then the same without the repair: the zoo is sent, as before
+for sWho, bOff in (('fait chez l\'invite sans rechargement', False), ('zoo renvoye quand la reparation est coupee', True)):
+    if bOff: lua(2, "MPZ.bNoMend=true return 'x'", 3)
+    n3, _ = syncs(2); lua(1, "MPZ.bCoopMute=true return 'x'", 3)
+    act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-430" % BENCH); time.sleep(2); a4 = val(1, 'MPZ.nLanPart'); lua(1, "MPZ.bCoopMute=nil return 'x'", 3); a, b = both(PARTS); made = a != b
+    if bOff: dt, s = wait_sync(n3, 150); time.sleep(3); check('objet que l\'hote seul a : ' + sWho, made and dt is not None and equal(20) is not None, (made, dt))
+    else: dt = equal(120); check('objet que l\'hote seul a : ' + sWho, made and dt is not None and syncs(2)[0] == n3, (made, dt, syncs(2), val(2, 'MPZ.Mend.State()'))); print('   en %.0f s' % (dt or -1))
+    act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a4); same_parts('... demoli ensuite des deux cotes')
+lua(2, "MPZ.bNoMend=nil return 'x'", 3)
 # 4c. animals: the host alone decides. An animal that only the guest has is removed there, without a new load;
 #     an animal that only the host has (a birth) arrives with the host's zoo.
 SPAWN = ("local W=api.world.GetWorldAPIs() for _,h in ipairs(W.habitat:GetHabitats()) do for _,id in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do "
@@ -79,7 +95,9 @@ n5, _ = syncs(2)
 check('animaux : retire chez l\'invite sans rechargement', val(2, AL) == a0 and n5 == n4, 'PC2 %s en %d s, resynchronisations %d -> %d' % (val(2, AL), time.time() - t, n4, n5))
 r = lua(1, SPAWN, 4)[0]; time.sleep(2)
 a1 = val(1, AL); check('animaux : naissance simulee chez l\'hote', a1.isdigit() and int(a1) == int(a0) + 1, '%s  PC1 %s' % (r[:30], a1))
-dt, s = wait_sync(n5, 150); check('animaux : le nouvel animal arrive chez l\'invite avec le zoo de l\'hote', dt is not None, ('%.0f s' % dt) if dt else val(2, "MPZ.Drift.State()"))
+t = time.time()
+while time.time() - t < 60 and val(2, AL) != a1: time.sleep(2)
+check('animaux : le nouvel animal est fait chez l\'invite, sans rechargement', val(2, AL) == a1 and syncs(2)[0] == n5, 'PC2 %s en %d s, %s' % (val(2, AL), time.time() - t, val(2, 'MPZ.Twin.State()'))); time.sleep(12)
 time.sleep(3); same('animaux : listes identiques', "MPZ.AnimalSync.List()")
 # 5. the simulation follows again
 time.sleep(15)

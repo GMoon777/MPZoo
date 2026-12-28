@@ -129,4 +129,10 @@ for i in range(25):
     w.mend(); ok = ok and w.h.eval('(function() local n = 0 for _ in pairs(P) do n = n + 1 end return n end)()') == w.g.eval('(function() local n = 0 for _ in pairs(P) do n = n + 1 end return n end)()'); w.g.execute('MPZ.Mend.Same()')
 check('25 accidents de suite, hauteurs un peu differentes : toujours autant d\'objets', ok and not w.errs(), w.errs()); print('  ', w.g.eval('MPZ.Mend.State()'))
 check('... chacun avec le numero de l\'autre', w.numbers())
+# which changes are seen whole when the parts are compared
+C = open(os.path.join(HERE, 'dev', 'coop.lua'), encoding='utf8').read(); K = lupa.LuaRuntime(unpack_returned_tuples=True); K.execute('HD = { US = { tKind = {} }, tPartMsg = { PLACE = true, PARTS = true, MOVE = true, DELETE = true } } ed = { TerrainActionType_None = 0 } ' + C[C.index('HD.partsOnly = function(s)'):C.index("-- the answer to a PLACE or PARTS came")])
+po = K.eval('HD.partsOnly'); X = '|'.join(['1'] * 10); Y = X.replace('|', '\x1d')
+check('un objet pose, deplace, enleve : tout se voit en comparant', all(po(x) for x in ('PLACE|5|bench|' + X, 'PLACE|5|bench|' + X + '|T0', 'MOVE|\x015\x02|' + X, 'MOVE|\x015\x02|' + X + '|T0G7:1', 'DELETE|\x015\x02~a', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1d\x1dt1:\x1eMOVE\x1d\x035\x04\x1d' + Y)))
+check('sol aplani, couleur seule, chemin, manege, plan : non', not any(po(x) for x in ('PLACE|5|bench|' + X + '|T2', 'MOVE|\x015\x02|' + X + '||t1:', 'PATH|1', 'PARTS|RIDE\x1dx\x1dy\x1d0', 'BLUEPRINT|x', 'TERRAIN|1', 'PARTS|PLACE\x1d5\x1da\x1d' + Y + '\x1dT2G4N')))
+K.execute('HD.kind("a:1", "DELETE|5~x") HD.kind("a:2", "DELETE|5~x") HD.kind("a:2", "TERRAIN|1") HD.kind("a:2", "DELETE|5~x")'); f = K.eval('HD.kindsOf'); check('annulation refusee : zoo entier des qu\'un des changements n\'est pas d\'objets seuls', f('a:1~1') and not f('a:1~1,a:2~1') and not f('a:3~1') and not f(None) and not f('?~1'))
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
