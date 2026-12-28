@@ -1,14 +1,16 @@
 """Two PCs, a long game: the two players build at the same time, without a pause, for as long as asked: plants, paths, ground, undo and
 redo, hour and speed. Every few minutes both stop and the two zoos are compared: parts, paths, ground, animals, money. The zoo must never
 have been sent again, and the games hold.      python long_test.py [minutes, 180 by default] [seed] [minutes between two comparisons, 8]
-With a fourth argument, it stops at the first difference (to look for its cause in the logs)."""
-import random, sys, time
+With a fourth argument, it stops at the first difference (to look for its cause in the logs).
+With the word life in the fourth place, the zoo lives too. About once a minute an animal is born, dies or is sold, somebody is hired or a building is placed: what made
+the zoo be sent again in real games. A reload does not stop the test: each one is told with its reason, and how many that makes per hour."""
+import os, random, sys, time
 from tlib import *
 from path2_test import MSG, line, diff
 from hand_test import grid, differ, syncs
 MIN = float(sys.argv[1]) if len(sys.argv) > 1 else 180
 rnd = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-EVERY, STOP = float(sys.argv[3]) if len(sys.argv) > 3 else 8, len(sys.argv) > 4
+EVERY, STOP = float(sys.argv[3]) if len(sys.argv) > 3 else 8, len(sys.argv) > 4 and sys.argv[4] != 'life'
 SPOTS = [(x, z) for x in (100, 140, 180, 220) for z in (-420, -380, -340, -300)]
 ANIMALS = "(function() local n=0 for _ in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do n=n+1 end return n end)()"
 STAT = "(function() local s=MPZ.Coop.tStats return s.nOk..' ok, '..s.nRefused..' refused, '..s.nError..' error, '..(s.nLost or 0)..' lost, '..math.floor(collectgarbage('count')/1024)..' MB of Lua' end)()"
@@ -22,6 +24,22 @@ def start(pc):
     elif k < 0.93: s = "if not api.undo.IsBusy() then api.undo.Undo() end return 1"
     else: s = "if not api.undo.IsBusy() and api.undo.CanRedo() then api.undo.Redo() end return 1"
     lua(pc, s, 1)
+LIFE = 'life' in sys.argv
+HERD = "local W=api.world.GetWorldAPIs() local A,L=W.animals,{} for _,h in ipairs(W.habitat:GetHabitats() or {}) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if A:IsAlive(e) and not A:IsAnimalBoxed(e) and not A:IsEscaped(e) then L[#L+1]={e,h} end end end local p=L[%d%%#L+1] "
+def live():
+    """one event of a zoo that lives"""
+    k, i, pc = rnd.random(), rnd.randint(0, 99), rnd.choice((1, 2)); many = int(val(1, ANIMALS)) if val(1, ANIMALS).isdigit() else 0
+    if k < 0.35 and many < 14:   # (made by a call the mod does not see, like a birth)
+        what = 'born', 1, lua(1, HERD % i + "if not p then return 'none' end local v=W.transform:CalculateWorldPosition(A:GetAnimalVisual(p[1])) local r=W.facilities:CreateAnimalInHabitatAtTransform(p[2],%d,1,A:GetSpecies(p[1]),require('TransformQ').FromOrPos(require('Quaternion').Identity,v)) return A:GetSpecies(p[1])..' '..tostring(r and r.nEntityID)" % (i % 2), 4)[0]
+    elif k < 0.45 and many > 4: what = 'dead', 1, lua(1, HERD % i + "if not p then return 'none' end A:KillAnimal(p[1]) return A:GetSpecies(p[1])", 4)[0]
+    elif k < 0.65 and many > 4: what = 'sold', pc, lua(pc, HERD % i + "if not p then return 'none' end local s=A:GetSpecies(p[1]) return s..' '..tostring(A:InstantlySellAnimal(p[1]))", 4)[0]
+    elif k < 0.8: what = 'hired', pc, lua(pc, "MPZ.sHireNear=next(MPZ.StaffSync.tByKey) MPZ.sHireType='%s' return dofile('%st_hire.lua')" % (rnd.choice(('Keeper', 'Janitor', 'Mechanic')), D), 4)[0]
+    else: x, z = rnd.choice(range(20, 80, 8)), rnd.choice((-462, -454, -446)); what = 'built', pc, lua(pc, "MPZ.tLan={sOp='PLACE',sName='FAC_Guest_Toilet',x=%d,y=2.25,z=%d} return dofile('%st_lan1.lua')" % (x, z, D), 4)[0]
+    print('     %.1f min  PC%d %s: %s' % ((time.time() - t0) / 60, what[1], what[0], what[2][:90]), flush=True)
+def reloads():
+    """the reloads the host's game wrote down since the test began, each with its reason"""
+    return [x.strip()[15:] for x in open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read().split('\n')[nLog:] if ' RELOAD ' in x and 'for a player who arrives' not in x]
+nLog = open(os.path.join(HERE, 'dev', 'out.log'), encoding='utf8', errors='replace').read().count('\n')
 def quiet():
     t = time.time()
     while time.time() - t < 90:
@@ -34,7 +52,7 @@ def cells(g, x0, x1, z0, step=3.0):
     return ['(%.0f %.0f) %s | %s' % (x0 + i % nx * step, z0 + i // nx * step, s(a), s(b)) for i, (a, b) in enumerate(zip(*g)) if differ([a], [b])]
 def compare(n):
     quiet(); bad = []
-    for _ in range(4):   # (what is on its way arrives)
+    for _ in range(12 if LIFE else 4):   # (what is on its way arrives; a new animal can stay in its crate for a while)
         bad = []
         p = both(PARTS); a = both(ANIMALS); m = both("math.floor(api.world.GetWorldAPIs().money:GetCash())")
         if p[0] != p[1]: bad.append('parts %s %s' % p)
@@ -52,10 +70,12 @@ def compare(n):
     check('after %d min and %d changes: the same zoo' % ((time.time() - t0) / 60, n), not bad, '; '.join(bad) if bad else 'parts %s, animals %s, money %s' % (p[0], a[0], m))
     print('     PC1 %s\n     PC2 %s' % both(STAT), flush=True)
     return not bad
-t0 = time.time(); s0 = syncs(); n = 0; tCmp = t0; nBad = 0
+t0 = time.time(); s0 = syncs(); n = 0; tCmp = t0; nBad = 0; tLive = t0 + 30; nSaid = 0
 while time.time() - t0 < MIN * 60:
     for pc in rnd.sample((1, 2), rnd.choice((1, 2, 2))): start(pc); n += 1
     if rnd.random() < 0.02: lua(1, "pcall(function() api.world.GetScript(api.world.GetActive()):GetHUD():ChangeSimulationSpeedSettings(%d) end) return 1" % rnd.randint(1, 3), 1)
+    if LIFE and time.time() > tLive: live(); tLive = time.time() + rnd.uniform(30, 90)
+    if LIFE and len(reloads()) > nSaid: print('     ' + '\n     '.join(reloads()[nSaid:]), flush=True); nSaid = len(reloads())
     time.sleep(rnd.uniform(0.2, 4))
     if time.time() - tCmp > EVERY * 60:
         if not (alive(1) and alive(2)): break
@@ -64,4 +84,5 @@ while time.time() - t0 < MIN * 60:
         if nBad >= (1 if STOP else 3): break
 check('both games hold', alive(1) and alive(2))
 if alive(1) and alive(2): compare(n); check('the zoo was never sent again', syncs() == s0, '%s -> %s' % (s0, syncs()))
+if LIFE: h = (time.time() - t0) / 3600; print('   %d reload(s) in %.0f min: %.1f per hour' % (len(reloads()), h * 60, len(reloads()) / h)); print('\n'.join('     ' + x for x in reloads()))
 summary(t0); sys.exit(0 if all(r[1] for r in RES) else 1)
