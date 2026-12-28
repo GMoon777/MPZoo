@@ -645,14 +645,31 @@ HD.leaveTrack0 = function(sKey)
   end
   if not open() then return true end
   -- A gate being moved is out of the zoo until it is put down, and closing its tool undoes that: not possible while a change of
-  -- another player is being made (the undo would wait for it, and it for the tool).
-  for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
-    local ok, b = pcall(function()
-      local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
-      return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview")
-    end)
-    if ok and b then return false end
+  -- another player is being made (the undo would wait for it, and it for the tool). It is waited for: refused, this change is repaired or has the
+  -- zoo sent. Ten seconds for one gate in hand, however many messages ask: nothing else is read meanwhile. Not a moment longer
+  -- once this player gives it up: the undo that puts it back waits for this very message.
+  local function inHand()
+    for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
+      local ok, b = pcall(function()
+        local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
+        return type(m) == "table" and rawget(m, "rideStationEntity") and rawget(m, "bRestoreOldModelOnCancel") and not rawget(m, "bDidCommitPreview") and m
+      end)
+      if ok and b then return b end
+    end
   end
+  local m, bWaited = inHand(), false
+  while m do
+    if not HD.tHand or HD.tHand.m ~= m then
+      HD.tHand = { m = m, t = api.time.GetTotalTimeUnscaled() }
+      L("a way in or out of this ride is in this player's hand: waited for")
+    end
+    if #HD.tUndoAsk > 0 or api.time.GetTotalTimeUnscaled() - HD.tHand.t > 10 then return false end
+    bWaited = true
+    coroutine.yield()
+    m = inHand()
+  end
+  HD.tHand = nil
+  if bWaited and not open() then return true end
   L("the track editor is closed: another player changes this ride")
   BU.SetNewMode("Select")
   local n = 0
@@ -1838,6 +1855,7 @@ HD.mark = function(raw, tData, ...)   -- every step marked in the game goes thro
     pcall(rawset, tData, "nMpzStep", e.id) pcall(rawset, tData, "nMpzWho", e.who)
     HD.tHist[#HD.tHist + 1] = e
     if #HD.tHist > 200 then table.remove(HD.tHist, 1) end
+    if MPZ.PartSet and MPZ.PartSet.Changed then e.tSets = MPZ.PartSet.Changed() end
     if not e.bEmpty then HD.tHistU = {} end
   end
   local r = raw(tData, ...)
@@ -1934,6 +1952,7 @@ HD.stepBack = function(bRedo)   -- the last step was taken back (or made again):
   if not bRedo and HD.tAcc then e, HD.tAcc = HD.tAcc, nil else e = table.remove(hA) if e then hB[#hB + 1] = e end end
   for _ = 1, e and e.n or 0 do local s = table.remove(tA) if s then tB[#tB + 1] = s end end
   HD.unsaid(e, not bRedo)
+  if e and e.tSets and MPZ.PartSet and MPZ.PartSet.Undone then pcall(MPZ.PartSet.Undone, e.tSets, not bRedo) end
   if not e then return "!" end   -- (older than this session: the others loaded the zoo with it in, they have no such step and must not take back another one)
   return #e.t > 0 and table.concat(e.t, "\30") or "?", e
 end

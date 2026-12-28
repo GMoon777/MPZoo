@@ -405,7 +405,7 @@ MPZ.Coop.H.SET = function(a)
   if sKind == "c" then t[2] = animalByGuid(t[2]) if not t[2] then return "REFUSED|SET|" .. sFn .. "|unknown animal" end end
   if sKind == "x" then t[3] = W.exhibits:ExhibitAnimalUIDToEntityID(t[3]) if t[3] == nil then return "REFUSED|SET|" .. sFn .. "|no entity" end end
   if sKind == "u" then return "REFUSED|SET|" .. sFn .. "|not a message" end
-  if sKind == "r" then local okO, b = pcall(function() return W.rides:IsOpen(t[1]) end) if okO and (sFn == "OpenRide" and b or sFn == "CloseRide" and not b) then return "OK|SET|" .. sFn .. "|nothing to do" end end
+  if sKind == "r" then local okO, b = pcall(function() return W.rides:IsOpen(t[1]) end) if okO and (sFn == "OpenRide" and b or sFn == "CloseRide" and not b and not (W.rides.IsTesting and W.rides:IsTesting(t[1]))) then return "OK|SET|" .. sFn .. "|nothing to do" end end
   if sFn == "SetStationName" or sFn == "SetRideName" or sFn == "SetParkZoneName_PlayerOverride" then
     if type(t[2]) ~= "string" then return "REFUSED|SET|" .. sFn .. "|name" end
     n = 2 t[2] = t[2]:sub(1, 200)

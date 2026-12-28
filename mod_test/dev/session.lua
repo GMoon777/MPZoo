@@ -15,6 +15,10 @@ if MPZ.SessionStop then pcall(MPZ.SessionStop) end
 if MPZ.Coop and not bLink then pcall(MPZ.Coop.N.close) end
 local sRole = MPZ.sCoopPeer and ("guest of " .. MPZ.sCoopPeer) or "host"
 MPZ.log("SESSION start role=" .. sRole .. " version=" .. tostring(dofile(base .. "version.lua")) .. " park=" .. tostring(W.park:GetParkName()))
+-- the name of an animal between the players: its GUID in the host's game (driftsync.lua, exhibit.lua: those made here in place of the host's)
+MPZ.GuidShared = function(g) if g == nil then return nil end g = tostring(g) return MPZ.tTwin and MPZ.tTwin[g] or MPZ.tExTwin and MPZ.tExTwin[g] or g end
+MPZ.GuidOf = function(e) local g = api.world.GetWorldAPIs().animals:EntityIDToAnimalGUID(e) return g ~= nil and MPZ.GuidShared(g) or nil end
+MPZ.GuidHere = function(g) for _, t in pairs({ MPZ.tTwin or {}, MPZ.tExTwin or {} }) do for here, there in pairs(t) do if there == g then return here end end end return g end
 local r1 = dofile(base .. "coop.lua")
 local r2 = dofile(base .. "anim.lua")
 MPZ.Anim.bRun = true

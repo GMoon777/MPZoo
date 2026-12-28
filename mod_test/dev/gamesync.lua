@@ -8,8 +8,7 @@
 if MPZ.GameSync and MPZ.GameSync.Uninstall then pcall(MPZ.GameSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
--- (an animal made here in place of the host's goes by the host's GUID, driftsync.lua)
-local function guidOf(id) local g = A:EntityIDToAnimalGUID(id) return g ~= nil and MPZ.tTwin and MPZ.tTwin[tostring(g)] or g end
+local guidOf = MPZ.GuidOf or function(e) return A:EntityIDToAnimalGUID(e) end   -- (the name of an animal between the players: twin.lua)
 local M = { tPrev = {}, nSent = 0, nRecv = 0 }
 MPZ.GameSync = M
 local bApply = false
@@ -39,10 +38,13 @@ wrap("StartMarketingCampaign", function(sName, nAnimal, nTier, nSlot)
   local g = guidOf(tonumber(nAnimal))
   return g and "MARKET|START|" .. clean(g) .. "|" .. clean(sName) .. "|" .. tostring(nTier) .. "|" .. tostring(nSlot or "")
 end)
-wrap("CancelMarketingCampaign", function(id) return "MARKET|CANCEL|" .. clean(id) end)
-wrap("CompleteMarketingCampaign", function(id) return "MARKET|DONE|" .. clean(id) end)
-wrap("ChangeTierForMarketingCampaign", function(id, n) return "MARKET|TIER|" .. clean(id) .. "|" .. tostring(n) end)
-wrap("SetAutoRenewState", function(id, b) return "MARKET|RENEW|" .. clean(id) .. "|" .. (b and "1" or "0") end)
+-- (a campaign is called by the GUID of its animal in this game: its shared name travels)
+local function named(id, f) local g, x = tostring(id):match("^(.-)(_.*)$") return g and f and f(g) .. x or id end
+local function out(id) return clean(named(id, MPZ.GuidShared)) end
+wrap("CancelMarketingCampaign", function(id) return "MARKET|CANCEL|" .. out(id) end)
+wrap("CompleteMarketingCampaign", function(id) return "MARKET|DONE|" .. out(id) end)
+wrap("ChangeTierForMarketingCampaign", function(id, n) return "MARKET|TIER|" .. out(id) .. "|" .. tostring(n) end)
+wrap("SetAutoRenewState", function(id, b) return "MARKET|RENEW|" .. out(id) .. "|" .. (b and "1" or "0") end)
 local function call(sFn, ...)
   local p = M.tPrev[sFn]
   if not p then return "REFUSED|MARKET|no manager" end
@@ -60,9 +62,10 @@ MPZ.Coop.H.MARKET = function(a)
     for _, x in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if tostring(guidOf(x)) == id then e = x break end end
     if not e then return "REFUSED|MARKET|unknown animal " .. tostring(id) end
     if not (mk:GetAvailableCampaigns() or {})[a[4]] and not (mk.tMarketingData or {})[a[4]] then return "REFUSED|MARKET|unknown campaign" end
-    if (mk:GetCurrentCampaigns() or {})[id .. "_marketing"] then return "OK|MARKET|running already" end
+    if (mk:GetCurrentCampaigns() or {})[(MPZ.GuidHere or tostring)(id) .. "_marketing"] then return "OK|MARKET|running already" end
     return call("StartMarketingCampaign", a[4], e, tonumber(a[5]), tonumber(a[6]))
   end
+  id = named(id, MPZ.GuidHere)
   if not (mk:GetCurrentCampaigns() or {})[id] then return "OK|MARKET|over already" end   -- it may have ended here a moment earlier
   if c == "CANCEL" then return call("CancelMarketingCampaign", id)
   elseif c == "DONE" then return call("CompleteMarketingCampaign", id)

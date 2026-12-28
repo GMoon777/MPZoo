@@ -43,7 +43,7 @@ M.Panels, M.SetProp = panels, setProp
 -- Nothing is read from a fence, or set on it, while a change is shown or being made (a tool in hand is enough): a panel being replaced is half
 -- gone, and this went through every panel of the zoo every ten seconds.
 M.Still = function()
-  local ok, b = pcall(function() return not (api.undo.IsPreviewingChangeList() or api.undo.IsBusy() or MPZ.Coop.bBusy) end)
+  local ok, b = pcall(function() return not (api.undo.IsPreviewingChangeList() or api.undo.IsBusy()) end)   -- (not MPZ.Coop.bBusy: it is set while a message is handled, this one too)
   return not ok or b
 end
 -- fnYield: called between two habitats, true to give up
@@ -123,7 +123,7 @@ if not MPZ.sCoopPeer then
     local tNext, tFull, sLast = 0, 0, nil
     while MPZ.nFenceGen == nGen do
       local t = api.time.GetTotalTimeUnscaled()
-      if t >= tNext and not MPZ.bFrozen and M.Still() then
+      if t >= tNext and not MPZ.bFrozen and M.Still() and not MPZ.Coop.bBusy then
         tNext = t + (M.nPeriod or 10)
         local bEnd
         local ok, s = pcall(M.Frame, function() bEnd = api.task.YieldFrame() or MPZ.nFenceGen ~= nGen return bEnd end)

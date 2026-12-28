@@ -118,7 +118,7 @@ function recv(k, s)   -- what the loop of the session does with a message, and w
       HD.fenceAfter(k, a, r)
     end
   end
-  while MPZ.Coop.tInject[1] do local x = table.remove(MPZ.Coop.tInject, 1) local b = split(x.s) local r = run(H[b[1]], b) if r:sub(1, 3) ~= "OK|" then ERR[#ERR + 1] = r end end
+  while MPZ.Coop.tInject[1] do local x = table.remove(MPZ.Coop.tInject, 1) if type(x) == "string" then x = { k = 1, s = x } end local b, k0 = split(x.s), nFrom nFrom = x.k local r = run(H[b[1]], b) nFrom = k0 if r:sub(1, 3) ~= "OK|" then ERR[#ERR + 1] = r end end
 end
 -- ---- what a player does
 local function posts() local r = {} for _, o in pairs(ALL) do if o.d.vPos and not o.d.sPropName then r[#r + 1] = o end end table.sort(r, function(a, b) return v3(a.d.vPos) < v3(b.d.vPos) end) return r end
@@ -164,9 +164,9 @@ function outpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil end   -- (its panels 
 function unpost(x, z) ALL[postAt(x, z).d.nEntityID] = nil for _, q in ipairs(panels()) do if q.d.vBasePosStart.x == x and q.d.vBasePosStart.z == z then q.d.oStartControlPost = nil end if q.d.vBasePosEnd.x == x and q.d.vBasePosEnd.z == z then q.d.oEndControlPost = nil end end end
 function clear() ALL, SENT, LOG, BAD, ERR = {}, {}, {}, {}, {} MPZ.Coop.tFences = {} end
 function truth(sPos) SENT, WAS = {}, { {}, {}, {} } HD.fenceAsk(nil, sPos) recv(1, "OK|X") for _, x in ipairs(SENT) do if x[2]:sub(1, 8) == "FENCEFIX" then return x[2] end end end
-function mend() SENT = {} return run(H.FENCEMEND, { "FENCEMEND" }) end
+function mend() SENT, nFrom = {}, 0 local r = run(H.FENCEMEND, { "FENCEMEND" }) nFrom = 1 return r end
 function broken() return #HD.brokenFences() end
-function take(s) SENT = {} recv(1, s) return SENT[1] and SENT[1][2] end
+function take(s) SENT = {} recv((s:find("^FENCEMEND") or s:find("^FENCETRUTH")) and 0 or 1, s) return SENT[1] and SENT[1][2] end
 function one(s) SENT = {} act(s, function() return 0 end) end   -- a change of the first piece
 function state() local r = {} for _, o in pairs(ALL) do local d = o.d
   if d.vBasePosStart then local a, b, x, y = v3(d.vBasePosStart), v3(d.vBasePosEnd), d.nWorldHeightStart, d.nWorldHeightEnd if a > b then a, b, x, y = b, a, y, x end r[#r + 1] = "Q" .. a .. ">" .. b .. " " .. d.sBoundaryType .. " " .. f9(x) .. " " .. f9(y) .. (d.oAttachedProp and " gate" or "")

@@ -1,5 +1,102 @@
 # Changelog
 
+## 0.5.13-gm45 - 0.5.13 and the three-player fixes in one version (fork)
+
+- **Everything of 0.5.10 to 0.5.13 is in** (below), with the fork's fixes. Where both did the same job, one of the two stays:
+  - Undo is the fork's: your own changes only, one after the other. The original's "press again to undo the last action, even if it is another player's" is left out on purpose:
+    it takes away what somebody else built.
+  - Repairs without a load are the fork's, which put paths, ground, lakes, pipes and fences right as well as objects and tracks. The zoo is sent only when that did not help, and to that player only.
+  - New from the original: births, deaths and purchases in the exhibits with their genes and age, animals dead at the host kept for their memorial, a construction another game refuses taken back in the game
+    that made it, staff trained to the host's level, the shop of a vendor, marketing campaigns, reports with fewer private details.
+- **Eight faults the author of MPZoo found in our code are fixed**: a player who lost the connection in the hub counted as still there; orders the host gives itself were taken from any player; in a career the
+  same animals could be given twice without being paid; the list of living animals left out copies; two players with the same name threw each other out; the list of animals received was never emptied;
+  one deleted object was not found again by its place; an action refused once was sent again though it had been undone.
+- **An exhibit animal that died at the host** was given back to it as a new one when a guest had not been told about it yet. It dies at the guests too now.
+- `heal.lua` was missing from the files a release is made of.
+- Only simulated so far, none of it tried in the real game: 61 sets of tests, among them 240 games with trips to the hub, more than 500 random games of three and 80 with everybody on the same objects.
+
+## 0.5.13 - a refused construction no longer reloads the zoo
+
+- **A path, fence, hole or blueprint that another player's game refuses** (a slope a little too steep there, a place that is taken) is undone in the game that made it, and its player is told to build it again a little differently. Before, the whole zoo was sent to everybody.
+  - What another player built is never undone with it. When somebody built since, or when the same game refuses a third construction within five minutes, the zoo is sent as before.
+- A blueprint that failed in the other game was missing there, and nobody was told.
+- When two games judge a path differently, the log now holds the ground both of them stand on.
+
+## 0.5.12 - births and purchases without a reload, who is doing what
+
+Much of this version comes from the sessions of three players of [GMoon777](https://github.com/GMoon777), who wrote these fixes and gave
+them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Thank you!
+
+- **A birth, a death or a sale in the host's zoo no longer makes the guests load it again.** Until now each birth sent the whole zoo to every
+  guest. Their games now make the new animal themselves: same species, sex, place, name, colours, genes and age. When a game cannot make it,
+  the zoo is sent as before. An animal the host keeps in storage reaches the others once it is in a habitat. (idea and search of the genes
+  by GMoon777)
+- **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat or their exhibit.
+  The price is taken once every one of them is there with its genes. An animal still in its crate is waited for. The host may take its time to place its own.
+- **An animal that gets out no longer makes a guest load the zoo.** When its copy finds no way out in a guest's game, it stays inside there
+  until the host's is caught: both are then in their crate.
+- **An object that is not the same in two zoos is put right alone.** One bench that got lost on the way, or that one game refused, made the guest
+  load the host's zoo again. Now the guest compares what stands in each square of its zoo with the host's, and only what differs is
+  made, moved or taken away. The zoo is sent as before when that does not help: a missing shop or other facility, more than 300 objects,
+  an object the game refuses three times. What differs on the ground, in the water or the paths still needs a load.
+- **So is the track of a transport ride**: when it is not the same in another player's game, that game is told the whole track and changes only
+  the pieces that differ. The zoo is sent as before for a station, or a way in or out, that is missing.
+- **Fixed: pieces of a track taken away in one go on both sides of a gap** were refused by the other players' games.
+- **Ctrl+Z takes back what you did yourself, not what another player built since.** Objects you placed, moved, painted or removed are put back
+  alone, unless another player changed the same ones; money then comes back as for a demolition. When it cannot be done alone (ground, water, paths, rides, shops), MPZoo tells you first,
+  and nothing happens: press again to undo the last action, even if it is another player's. (idea of GMoon777)
+- **Ctrl+Z of the host on something built before a guest joined** no longer sends the zoo again when only objects are concerned.
+- **Births, deaths and sales in the host's exhibits come without a load too**, with the same genes, colours, age and
+  lifespan. Colonies have none of those that the game shows: they are made as the game makes them.
+- **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
+  game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
+  sent when that did not help. (GMoon777) Somebody hired again that way is trained up to the level the host's has.
+- **Fixed: a path one of the games refused to build was missing there to the end, and nobody was told.** That game now tries once more; if it
+  still cannot, the zoo is sent. A blueprint, a shop or an object is tried twice too, and a water pipe waits two seconds for a filter that is not there yet.
+- **New: the shop a vendor is assigned to** is sent. (GMoon777)
+- **New: the pinned species of the habitats are compared**: a pin lost when a zoo was loaded comes back. (GMoon777)
+- **New: a habitat or an exhibit has the same name for everybody**, the host's: each game numbered its own, and "Habitat 1" could be another
+  one for another player. (GMoon777)
+- **New: the list of players tells how each one is doing**: playing, loading the zoo, in the hub, not answering. When somebody goes, the
+  chat says why: left, connection broken, no answer for 45 seconds, loading that took too long. The host also reads who could not join, and
+  why, with both versions of MPZoo. (GMoon777)
+- **New: Escape closes the MPZoo window or panel**, and nothing else with the same press. (GMoon777)
+- **Stop waiting asks for a second click**: it disconnects the players still loading. (GMoon777)
+- **Fixed: "Exit to desktop" during a session** left the connections open while the game was closing, and could end on a black screen.
+  Everything is stopped first. (GMoon777)
+- **Fixed: a setting could reach the wrong object** when two of them stand at the same place (a shop and its stock). (GMoon777)
+- **Fixed: a ready-made building could face another way in another player's game**, or have two of its identical parts taken one for the
+  other: moving one of them moved the other one there. (GMoon777)
+- **Fixed: a fence with a panel that has lost a post** could stop the session without a word, and the zoo was then sent again and again.
+  (GMoon777)
+- **Fixed: two players who demolish the same thing at the same moment**: the rest of their selection goes all the same, nothing is refused,
+  and undone by either of them it comes back for everybody. (idea of GMoon777)
+- **Fixed: a game could stop when several objects were copied at once.** (GMoon777)
+- **Fixed: a path in a player's hand while another player's path or ground arrived across it** was placed on the ground of before: the ground
+  under it was not the same in the two games. It is worked out again before it is placed.
+- **A water pipe one game refused no longer sends the zoo**: the guest compares its water network with the host's and changes only what differs.
+- A fence another game refuses is tried a second time there, half a second later: somebody may only have been passing.
+- **The log tells each time the zoo is sent again, why, and how many times per hour of play**: a problem report now shows what to correct first.
+- The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
+
+## 0.5.11 - reports sent in one click
+
+- **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
+  and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.
+- The account name is taken out of Linux and Steam Deck paths too in the logs of a report.
+- Nothing else changes in the game since 0.5.10, but every player needs the same version.
+
+## 0.5.10 - Ctrl+Z when two players build at the same moment
+
+- **Fixed: when two players built at the very same moment, the next Ctrl+Z or Ctrl+Y could take back another change in each game**
+  (plants there, a brush stroke here), and the zoos differed from then on. Each change now has a name, the same in every game, and an
+  undo says which changes it takes back: every game takes back those, whatever their order, without the zoo being sent. A change of
+  another player made in the same instant as a Ctrl+Z can go with it, then in every game alike; Ctrl+Y brings both back.
+  Tried on two PCs: plants and brush strokes made at the same moment, then undone and done again from each side, the same parts and the
+  same ground each time, the zoo never sent. Every player needs this version: it does not play with 0.5.9.
+- **Fixed: several pieces of track removed or replaced at once** were never found in the other players' games, and the whole zoo was sent
+  again each time.
+
 ## 0.5.9-gm44 - the way to the planet hub, reused numbers, undo while others build (fork)
 
 - **A game could stop taking what the others build after a trip to the planet hub.** It left while another player's change was half made, and that change stayed open for ever.

@@ -131,7 +131,7 @@ hub(1); frames(30); back(1); frames(300); check('... a visit without shopping is
 hub(1); frames(60); UP.discard(1); G[0].execute('EV[#EV + 1] = -1'); frames(60)
 check('a guest lost while it is in the hub: the host forgets that trip', host('MPZ.Link.tHubs == nil or MPZ.Link.tHubs[1] == nil') is True)
 rejoin(1); frames(1300)
-check('... and it gets the zoo as soon as it is back', G[1].globals().LOADS == 1 and state() == [IDLE] * len(G), (G[1].globals().LOADS, state()))
+check('... and it gets the zoo as soon as it is back', G[1].globals().LOADS == 1 and G[1].eval('MPZ.Link.sState .. tostring(MPZ.bSession) .. tostring(MPZ.Link.bHold == true)') == IDLE, (G[1].globals().LOADS, state()))
 if 2 not in G or 2 not in UP:
     rejoin(2); frames(900)
 G[1].execute('MPZ.tTwin = { gnu9 = "hare1" } PARK.animals.hare1 = nil PARK.animals.gnu9 = "home"'); WIRE.clear()

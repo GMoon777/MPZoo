@@ -111,14 +111,24 @@ local function flexi(nPart)
   if not ok then return nil, err end
   return t
 end
+local tNow = {}   -- part -> { its settings before, after }: changed since the last step for undo
 local tById = {}   -- the last settings of each part changed in this session, whoever changed it
 M.Keep = function(id, tSets)
   if type(id) ~= "number" or id < 0 or not tSets then return end
-  local q = { tSets = tById[id] or {} }
+  local q = { tSets = {} }   -- (a list of its own: the one of before is kept with the change)
+  for i, x in ipairs(tById[id] or {}) do q.tSets[i] = x end
   for _, x in ipairs(tSets) do remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil) end
+  local h = tNow[id]
+  if h then h[2] = q.tSets else tNow[id] = { tById[id] or false, q.tSets } end
   tById[id] = q.tSets
 end
+-- A step taken back, or made again: its parts have the settings of before, or of after (the game cannot be asked for the pose or the kind of a part;
+-- dkdknight, 0.5.12). The step keeps what Changed gives (coop.lua).
+M.Changed = function() local t = tNow tNow = {} return next(t) ~= nil and t or nil end
+M.Undone = function(tSets, bUndo) for id, h in pairs(tSets) do tById[id] = h[bUndo and 1 or 2] or nil end end
 M.FromCopy = function(p, nPart)
+  -- (first what was last told of it, then what the game says it has now)
+  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   pcall(function()   -- a sign or a light of the loaded zoo
     local S, G = W.scenery, W.scenery_signage
     if S:IsSignPart(nPart) then
@@ -127,7 +137,6 @@ M.FromCopy = function(p, nPart)
     end
     if S:IsLightPart(nPart) then remember(p, "scenery_lights:SetLightState", { "scenery_lights", "SetLightState", 1, { W.scenery_lights:GetLightState(nPart) } }) end
   end)
-  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   local t, err = flexi(nPart)
   if not t then if not M.bSaidCopy then M.bSaidCopy = true L("colours of a copied part not read: " .. tostring(err)) end return end
   for sTag, tUses in pairs(t) do

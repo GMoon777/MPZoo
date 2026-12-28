@@ -221,7 +221,7 @@ MPZ.Coop.H.DRIFT = function(a)
         M.nAsked = M.nAsked + 1
         L("the exhibits differ (" .. M.sLast .. "), asking the host for its zoo")
         local K = MPZ.Link
-        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not M.Giving() then K.Resync() end
+        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not M.Giving() then K.Resync("the exhibits differ") end
       end
     elseif M.bAuto then ask(M.sLast) end
   end

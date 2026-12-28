@@ -148,7 +148,7 @@ MPZ.Coop.H.EXA = function(a)
   -- One the host lacks and one missing here that are the same but for the id: the same animal, made by each game for itself, or one that took the
   -- place of another at the host. It only changes its name.
   local tDead = {}
-  for g in tostring(a[4] or ""):gmatch("[^,]+") do tDead[g] = true end
+  for g in tostring(a[4] or ""):gmatch("[^,]+") do tDead[g] = true if not new(g) then MPZ.tExKnown[g] = true end end   -- (the host knew it: never given back to it as a new one)
   for i = #tMissing, 1, -1 do
     local d, best = tMissing[i].d, nil
     for g, x in pairs(tExtra) do

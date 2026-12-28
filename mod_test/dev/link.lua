@@ -309,7 +309,8 @@ M.Status = function(k)
   local p = M.tPeers[k]
   if not p or not p.bHello then return "s" end
   if p.bBusy or M.Loading(k) or M.tWait and M.tWait[k] or (M.tNeed[k] and M.tNeed[k] <= now()) then return "l" end
-  if p.tHeard and now() - p.tHeard > 12 then return "s" end
+  if M.Away and M.Away(k) then return "h" end   -- (in the hub)
+  if p.tHeard and now() - p.tHeard > 12 and now() - (M.tDry or -100) < 5 then return "s" end   -- (judged only when all that arrived was read a moment ago)
   return "p"
 end
 local function pass(s) return (tostring(s or ""):gsub("[|%c]", "_")) end   -- the password as it travels: one field of a frame

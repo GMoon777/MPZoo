@@ -66,4 +66,23 @@ G[0].execute('animal(40, "owl", "2", 9000, 0.4)'); G[1].execute('animal(41, "loc
 nf = G[1].globals().FINDS; frames(3000); check('one that is not found is given up, and keeps its genes', z(1, 41) == '00 10800' and G[1].globals().FINDS - nf <= 4 * 8 and any('given up' in s for s in G[1].globals().LOG.values()), (z(1, 41), G[1].globals().FINDS - nf))
 G.clear(); WIRE.clear(); game(0); game(1, False); G[0].execute('animal(11, "meer", "2", 13600, 0.1)'); G[1].execute('animal(21, "loc1", "0", 10800, 0.1) MPZ.tTwin.loc1 = "meer"'); start(); frames(300)
 check('without the library: as before', z(1, 21) == '00 10800' and G[1].eval('MPZ.tGeneLib') is False and G[0].globals().FINDS == 0)
+# the animals of the exhibits (0.5.12 of dkdknight), with the library of the mod itself
+G.clear(); WIRE.clear(); game(0); game(1)
+for k, L in G.items(): L.execute(r'''local f = {} for _, s in ipairs({ "find", "state", "text", "word", "put" }) do f["gene_" .. s] = package.loadlib("", "mpzg_" .. s) end MPZ.N = f package.loadlib = nil
+  local put0 = f.gene_put f.gene_put = function(i, q, age, tail, now, look) LOOK = look return put0(i, q, age, tail, now, look == "" and "00000000" .. string.format("%08x", (string.unpack("<I4", string.pack("<f", 0.5)))) or look) end
+  EXH = {} MPZ.Exhibit = { List = function() local r = {} for e, x in pairs(EXH) do r[x.name] = { e = e, uid = x.uid, sex = x.sex } end return r end } MPZ.tExTwin = {}
+  local A, X = api.world.GetWorldAPIs().animals, {} api.world.GetWorldAPIs().exhibits = X
+  X.GetMarketAnimalGenes = function(_, u, n) assert(n == 4) for e, x in pairs(EXH) do if x.uid == u then return A:GetGenes(e) end end end
+  X.GetExhibitAnimalColourValue = function(_, e) return ZOO[e].col end
+  X.GetExhibitAnimalData = function(_, e) return { AgeInSeconds = ZOO[e].age, DeathAgeInYears = DIES } end
+  A.GetAge = function(_, e) assert(not EXH[e], "CRASH") return ZOO[e].age / 3600 end A.GetAppearanceColourValue = function(_, e) assert(not EXH[e], "CRASH") return ZOO[e].col end A.GetAppearancePatternValue = A.GetAppearanceColourValue
+  local all = api.world.GetWorldAPIs().animalsDataHelpers api.world.GetWorldAPIs().animalsDataHelpers = { AnimalListType_Habitat = 1, GetAllAnimalEntities = function() local r = {} for e in pairs(ZOO) do if not EXH[e] then r[#r + 1] = e end end return r end }
+  function frog(e, uid, name, d, age, sex) animal(e, uid, d, age, 0.5) EXH[e] = { uid = uid, name = name, sex = sex or 0 } end''')
+G[0].execute('DIES = 7 frog(50, "u50", "u50", "2", 4000) frog(51, "u51", "u51", "3", 100, 2)')
+G[1].execute('frog(60, "mine", "u50", "0", 10) frog(61, "ants", "u51", "0", 10, 2) MPZ.tExTwin.mine = "u50" MPZ.tExTwin.ants = "u51"'); start(); frames(300)
+import struct
+t = G[1].eval('ZOO[60].tail')
+check("an exhibit animal made here in place of the host's: its genes and its age", G[1].eval('ZOO[60].genes') == '2' * 72 and G[1].eval('ZOO[60].age') == 4000, (G[1].eval('ZOO[60].genes'), G[1].eval('ZOO[60].age'), list(G[1].globals().LOG.values())[-3:]))
+check('... the age it will reach now, no looks of its own', struct.unpack('<f', bytes.fromhex(t[8:16]))[0] == 7 * 3600 and G[1].eval('LOOK') == '', (t, G[1].eval('LOOK')))
+check('... a colony is left alone', G[1].eval('ZOO[61].genes') == '0' * 72)
 print('%d / %d' % (ok, n)); sys.exit(ok != n)
