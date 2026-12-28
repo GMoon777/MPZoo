@@ -21,6 +21,7 @@ REAL = L.execute('''return function(G)
   local tUndoPrev = { IsOperationComplete = api.undo.IsOperationComplete, IsPreviewingChangeList = api.undo.IsPreviewingChangeList }
   local prevUndo, prevRedo = function() return G.engine("UNDO") and "w" or nil end, function() return G.engine("REDO") and "w" or nil end
   local function out(s, k) G.out(s, k) end
+  HD.clear = function(_, f, fNo) G.clear(f, fNo) end
   local function uncovered(s) G.uncovered(s) end
   local function acquire() end
   local function idle() return true end
@@ -29,16 +30,15 @@ REAL = L.execute('''return function(G)
   MPZ.Coop.StrokeEnd = strokeEnd
 ''' + cut('HD.undoCheck = function()', 'HD.undoData = ') + cut('HD.tUndoAsk = {}', '---------------------------------------------------------------- incoming') + cut('HD.undoStep = function(', 'H.PING = ') + '''
   return { ask = function(sWhat, nOpen) nTerOpen = nOpen undo[sWhat == "UNDO" and "Undo" or "Redo"]() return table.remove(MPZ.Coop.tInject) ~= nil end,
-    no = function(sKey) return HD.answer({ "PATH", sKey = sKey }, "REFUSED|PATH|x") end,
+    no = function(sKey) return HD.answer({ "PATH", sKey = sKey }, "REFUSED|PATH|approx=true can=false x") end,
     refused = function(sKey, k, bAny)   -- (bAny: as many as come, whatever the time between them)
       if bAny then HD.tBackOf = {} end
-      if not HD.takeBack(k, { "REFUSED", "PATH", "x", sKey = sKey }, "REFUSED|PATH|x") then return "zoo" end
-      local q = table.remove(MPZ.Coop.tInject)
-      if not q then return "nothing" end
-      nFrom = 0 local a = {} for x in (q.s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
-      local r = H.TAKEBACK(a)
-      q = table.remove(MPZ.Coop.tInject) if q then H.UNDO({ "UNDO", "+" }) end
-      return r end,
+      return HD.takeBack(k, { "REFUSED", "PATH", "x", sKey = sKey }, "REFUSED|PATH|approx=true can=false x") end,
+    pump = function(nOpen)   -- what this game has to tell itself
+      local q = table.remove(MPZ.Coop.tInject, 1)
+      if not q then return nil end
+      nTerOpen = nOpen nFrom = 0 local a = {} for x in (q.s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
+      return H[a[1]](a) end,
     told = function(s, k, nOpen) nTerOpen = nOpen nFrom = k local a = {} for x in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = x end return H[a[1]](a) end }
 end''')
 def check(n, c, i=''): RES.append(bool(c)); print('%s %-82s %s' % ('PASS' if c else 'FAIL', n, '' if c else i), flush=True)
@@ -46,8 +46,8 @@ class Game:
     """a pretend game: its stack of steps as the real one keeps it, and what coop.lua does with undosync.lua"""
     def __init__(s, net, no, old, keep):
         s.net, s.no, s.old, s.keep, s.steps, s.undone, s.open, s.here = net, no, old, keep, [], [], [], {}
-        s.u = M.New('g%d' % no); s.box = []; s.refused = 0; s.nUndo = 0; s.theirs = False; s.talk = []
-        if net.real: s.lua = REAL(L.table_from(dict(US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, mark=s.mark, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
+        s.u = M.New('g%d' % no); s.box = []; s.refused = 0; s.nUndo = 0; s.theirs = False; s.talk = []; s.wait = {}; s.nClear = 0
+        if net.real: s.lua = REAL(L.table_from(dict(US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
             out=lambda m, k=None: s.send(('NUMBERS', m), s.net.near(s)[int(k) - 1] if k else None))))
     # the game
     def commit(s, k): s.open.append(k); s.here[k] = s.here.get(k, 0) + 1; s.u.Made(s.u, LIST(k))
@@ -72,8 +72,14 @@ class Game:
     def send(s, m, but=None):
         for o in s.net.near(s): 
             if o is not but: s.net.post(s, o, m)
+    def clear(s, f, fNo):   # HD.clear: every other game has answered
+        s.nClear += 1; s.wait[s.nClear] = [len(s.net.near(s)), f]
+        for o in s.net.near(s): s.net.post(s, o, ('SEEN', s.nClear))
+    def pump(s):
+        r = s.lua.pump(int(bool(s.open and s.theirs))); s.theirs = s.theirs and bool(s.open)
+        if r and 'TAKEBACK' in r: s.net.said.append(r)
     def act(s, r):
-        x = r.random()
+        x = r.random() * (0.72 if s.net.build else 1)
         if x < 0.62:
             k = s.u.Key(s.u); n = r.choice((1, 1, 1, 2, 3))
             s.commit(k); s.mark(); s.send(('MAKE', k, n))   # (one change here may be several messages: as many steps there)
@@ -123,11 +129,15 @@ class Game:
     # a message comes
     def recv(s, frm, m):
         c = m[0]
-        if c == 'MAKE' and s.net.r.random() < s.net.refuse:
+        if c == 'MAKE' and s.net.r.random() < s.net.refuse and (not s.net.only or m[1].startswith(s.net.only)):
             if s.open: s.mark()
             s.u.Heard(s.u, m[1]); s.net.post(s, frm, ('NO', s.lua.no(m[1]).split('\x1f')[1]))
         elif c == 'NO':
-            r = s.lua.refused(m[1], s.net.near(s).index(frm) + 1, s.net.many); s.net.said.append(r)
+            if not s.lua.refused(m[1], s.net.near(s).index(frm) + 1, s.net.many): s.net.said.append('zoo')
+        elif c == 'SEEN': s.net.post(s, frm, ('SEEN!', m[1]))
+        elif c == 'SEEN!':
+            w = s.wait[m[1]]; w[0] -= 1
+            if w[0] == 0: w[1](); s.pump()
         elif c == 'TOOKBACK': pass
         elif c == 'MAKE':
             if s.open: s.mark()
@@ -142,7 +152,7 @@ class Game:
         else: s.refused += 1
     def state(s): return sorted(k for k, n in s.here.items() if n > 0)
 class Net:
-    def __init__(s, r, n, old=False, keep=49, lag=6, real=False, refuse=0, many=True): s.real, s.refuse, s.many, s.said = real, refuse, many, []; s.r, s.lag, s.t, s.q = r, lag, 0, {}; s.g = [Game(s, i, old, keep) for i in range(n)]; s.msgs = 0
+    def __init__(s, r, n, old=False, keep=49, lag=6, real=False, refuse=0, many=True, only=None, build=False): s.real, s.refuse, s.many, s.said, s.only, s.build = real, refuse, many, [], only, build; s.r, s.lag, s.t, s.q = r, lag, 0, {}; s.g = [Game(s, i, old, keep) for i in range(n)]; s.msgs = 0
     def near(s, g): return s.g[1:] if g.no == 0 else s.g[:1]
     def post(s, a, b, m): s.msgs += 1; q = s.q.setdefault((a.no, b.no), []); q.append((max(s.t + s.r.randint(1, s.lag), q[-1][0] if q else 0), m))
     def step(s):
@@ -170,14 +180,20 @@ for n in (2, 3, 4):
     bad, und, ref = many(n); check('%d players, %d undos and redos at random: the same changes everywhere at the end' % (n, und), not bad and und > 5 * N, bad[:3]); check('... and not one refused', ref == 0, ref)
 bad, und, ref = many(2, p=0.9, keep=10**6); check('two players who never stop: the same', not bad and ref == 0, (bad[:3], ref))
 for n in (2, 3): bad, und, ref = many(n, real=True); check('the same with what coop.lua itself does, %d players, %d undos and redos' % (n, und), not bad and ref == 0 and und > 5 * N, (bad[:3], ref))
-# a change that another game cannot make is taken back everywhere; the zoo is only sent when somebody built on top of it
-for n in (2, 3):
-    bad, took, zoo, quiet = [], 0, 0, 0
+# a change that another game cannot make is taken back everywhere; the zoo is only sent when somebody else's work would go with it
+for n, build in ((2, False), (3, False), (2, True), (3, True), (4, True)):
+    bad, took, zoo, quiet, lost = [], 0, 0, 0, []
     for i in range(N * 2):
-        M.nSteps = 10**6; net = Net(random.Random(i), n, keep=10**6, real=True, refuse=0.06); end = net.play(60, 0.08); st = [g.state() for g in net.g]
-        z = sum(x == 'zoo' or x.endswith('|no') for x in net.said); took += net.said.count('OK|TAKEBACK'); zoo += z; quiet += not z
+        M.nSteps = 10**6; net = Net(random.Random(i), n, keep=10**6, real=True, refuse=0.06 if not build else 0.15, only='g1:' if build else None, build=build); end = net.play(60, 0.08); st = [g.state() for g in net.g]
+        z = sum(x == 'zoo' or x.endswith('|no') for x in net.said) + sum(g.refused for g in net.g); took += net.said.count('OK|TAKEBACK'); zoo += z > 0; quiet += not z
         if not end or not z and any(x != st[0] for x in st): bad.append((i, end, net.said, [sorted(set(x) ^ set(st[0]))[:4] for x in st]))
-    check('%d players, changes refused by a game: %d taken back, %d times the zoo; the same everywhere without the zoo (%d parts)' % (n, took, zoo, quiet), not bad and took > zoo and quiet > N, (bad[:3], took, zoo, quiet))
+        # nobody undid anything, and only g1 was refused: what the others built stands in every game, or at least in theirs when the zoo is sent
+        if build:
+            for g in net.g:
+                for k in g.here:
+                    if not k.startswith('g1:') and (g.here[k] < 1 if not z else k.startswith(g.u.sMe + ':') and g.here[k] < 1): lost.append((i, g.no, k, net.said))
+    check('%d players, %s: %d taken back, the zoo in %d parts of %d; else the same everywhere' % (n, 'nobody undoes' if build else 'changes refused by a game', took, zoo, N * 2), not bad and took > N // 5 and quiet > (N // 2 if n < 4 else N // 5), (bad[:3], took, zoo, quiet))
+    if build: check('... and nothing that another player built is ever undone', not lost, lost[:3])
 bad, und, ref = many(3, p=0.5, keep=49); check('with the 49 steps the game keeps: the same, or refused by a game that has not got the step any more (%d in %d parts)' % (ref, N), not bad, bad[:3])
 bad, und, ref = many(2, old=True); check('(as it was: %d parts out of %d end up different)' % (len(bad), N), len(bad) > N // 4, len(bad))
 import re

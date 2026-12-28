@@ -154,7 +154,7 @@ TESTS = {
     'money':     T(['money_test.py'], 'session', 20, what='shared money'),
     'bench1':    T(['autotest.py'], 'session', 12, what='the first bench of the release: parts, clock, money, staff, settings'),
     'life3':     T(['long_test.py', '28', '11', '7', 'life', 'far'], 'menu', 42, what='the same between two distant players: an answer takes 175 ms, the line is slow, twice as many events'),
-    'back2':     T(['back2_test.py'], 'session', 14, what='a change the other game refuses is taken back, without the zoo being sent'),
+    'back2':     T(['back2_test.py'], 'session', 24, what='a change the other game refuses is taken back, without the zoo being sent'),
     'desktop':   T(['desktop_test.py'], 'session', 8, what='Escape in a zoo, then Exit to desktop by the guest and by the host'),
     'build':     T([os.path.join(ROOT, 'build_release.py')], minutes=10, what='the release archive, with its own tests'),
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),

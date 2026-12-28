@@ -175,19 +175,45 @@ function U:Next()
   for _, st in ipairs(self.tUndone) do if any(st, false) then return "REDO" end end
   return nil
 end
--- How many steps have to be undone here to take that change back, when nobody else's work goes with it: nil when another player built in one of
--- them, when a ride is in one, past four, or while this player is in the middle of something
+-- How many steps have to be undone here to take that change back, when nothing but its own player's work goes with it: nil when another player
+-- built in one of them, when a ride is in one, when more than four changes would go, or while this player is in the middle of something.
+-- (a change that came as several messages is in several steps, and each of what goes with it may be as well: down to the lowest)
 function U:Above(sKey)
-  local sWho, n = tostring(sKey):match("^(.*):"), 0
+  local sWho, t = tostring(sKey):match("^(.*):"), self.tSteps
   if self.tOpen or not sWho then return nil end
-  for i = #self.tSteps, math.max(1, #self.tSteps - 3), -1 do
-    local st = self.tSteps[i]
-    n = n + 1
-    if st.bRide then return nil end
-    for k in pairs(st.t) do if k:match("^(.*):") ~= sWho then return nil end end
-    if st.t[sKey] then return n end
+  local tGo, nGo, i, nLow = { [sKey] = true }, 1, #t, nil
+  while i >= 1 do
+    for k in pairs(t[i].t) do if tGo[k] then nLow = i break end end
+    if nLow == i then
+      for j = i, #t do
+        if t[j].bRide then return nil end
+        for k in pairs(t[j].t) do
+          if k:match("^(.*):") ~= sWho then return nil end
+          if not tGo[k] then tGo[k], nGo = true, nGo + 1 i = 0 end
+        end
+      end
+      if nGo > 4 then return nil end
+      if i == 0 then i, nLow = #t + 1, nil end   -- (more goes with it: looked for from the top again)
+    end
+    i = i - 1
   end
-  return nil
+  return nLow and #t - nLow + 1
+end
+-- May these changes ("name~number,...") be undone here without anything else going with them? True as well when none of them was made here
+function U:Only(sText)
+  local t, nLow = {}, nil
+  for k in tostring(sText or ""):gmatch("([^,]+)~%d+") do t[k] = true end
+  for i, st in ipairs(self.tSteps) do for k in pairs(st.t) do if t[k] and not odd(self, k) then nLow = nLow or i end end end
+  local bOpen = false
+  if self.tOpen then for k in pairs(self.tOpen.t) do bOpen = bOpen or t[k] == true end end
+  if not nLow and not bOpen then return true end
+  for i = nLow or #self.tSteps + 1, #self.tSteps do
+    local st = self.tSteps[i]
+    if st.bRide then return false end
+    for k in pairs(st.t) do if not t[k] then return false end end
+  end
+  if self.tOpen then for k in pairs(self.tOpen.t) do if not t[k] then return false end end end
+  return true
 end
 -- Two games that ask each other for opposite things could go on for ever, one undoing what the other does again (seen in the
 -- simulation, three players). Past a few answers (coop.lua counts them) nothing more is done again: only undos are left, and they come to

@@ -1329,6 +1329,20 @@ end
 -- What goes to one peer goes in order. A message waits (tQueue) until that peer's numbers are known; and, after that, while it names a part
 -- whose own message was sent but not answered yet: the answer brings the number (tPend).
 local tPend = {}
+-- a blueprint waits for the parts player k has of it; when that game refused it, there are none to wait for, and what waited behind it goes on
+HD.bpWait = function(k, tNew, sName)
+  if sName and HD.tBpNo[k .. "|" .. sName] then return end
+  local q = bpq(tBpMineOf, k)
+  q[#q + 1] = tNew
+  HD.tBpName[tNew] = sName
+end
+HD.bpNone = function(k, sName)
+  if not sName then return end
+  HD.tBpNo[k .. "|" .. sName] = true
+  local q = bpq(tBpMineOf, k)
+  for i = #q, 1, -1 do if HD.tBpName[q[i]] == sName then table.remove(q, i) end end
+  if MPZ.CoopFlush then MPZ.CoopFlush(k) end
+end
 HD.sentNow = function(id) for _, tP in pairs(tPend) do if tP[id] then return true end end return false end   -- (told, not answered yet)
 local uncovered
 HD.tPartMsg = { PLACE = true, PARTS = true, MOVE = true, DELETE = true }
@@ -2406,11 +2420,11 @@ rawset(undo, "CommitPreview", function(pt, ...)
         local okM, sMove, sNo = pcall(HD.rideMove, rec.tBlueprint.obj)
         if not okM or not sMove then L("blueprint: movement not known: " .. tostring(okM and sNo or sMove)) end
         out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat .. "|" .. (okM and sMove and sMove or ""))
-        local before, prevAfter = snapshot(), fnAfterCommit
+        local before, prevAfter, sBpName = snapshot(), fnAfterCommit, HD.sKey
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
-          for _, k in ipairs(peers()) do local q = bpq(tBpMineOf, k) q[#q + 1] = HD.atPlaces(new) matchBlueprints(k) end
+          for _, k in ipairs(peers()) do HD.bpWait(k, HD.atPlaces(new), sBpName) matchBlueprints(k) end
         end
       end
       if #rec.tDel > 0 then
@@ -3095,10 +3109,13 @@ HD.decList = decList
 local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twenty frames at least, a ride is in it)
   local puppets = api.world.GetWorldAPIs().scenery_puppets
   acquire()
+  local function M(s) if MPZ.bSteps then L("commitVol: " .. s) end end   -- (tests: a game that stops shows where)
+  M("preview")
   local cl = clh:GetFullUndoChangeList()
   local wt, pt = prevPreview(cl)
   while wt == nil or pt == nil do coroutine.yield() wt, pt = prevPreview(cl) end
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  M("shown")
   local bApprox
   for i = 1, 300 do
     wait(function() return not puppets:HasPartsRequiringUpdate() end)
@@ -3107,6 +3124,7 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
     if bApprox and (not bShown or i >= 20) then break end
     coroutine.yield()
   end
+  M("the ground now, approx=" .. tostring(bApprox))
   clh:BeginVolumeModificationsBlock()
   clh:SetPerformTerrainModificationsModifyVolumes(true)
   clh:EndVolumeModificationsBlock()
@@ -3118,10 +3136,21 @@ local function commitVol(clh, tCheckpoint, bShown)   -- (bShown: shown for twent
     wait(function() return api.undo.IsOperationComplete(wt) end)
     return false, sWhy
   end
+  M("commit")
   wt = prevCommit(pt)
   wait(function() return api.undo.IsOperationComplete(wt) end)
+  M("made")
   if tCheckpoint ~= false then api.undo.Checkpoint(tCheckpoint or {}) end   -- (false: the next message is part of the same step)
   return true
+end
+-- the ground from a to b in nine points, to the centimetre: what two games that judge a path differently stand on
+HD.groundLine = function(a, b)
+  local t, vt = {}, api.world.GetWorldAPIs().voxelterrain
+  for i = 0, 8 do
+    local ok, id, d = pcall(vt.RayCastAll, vt, Vector3:new(a:GetX() + (b:GetX() - a:GetX()) * i / 8, 500, a:GetZ() + (b:GetZ() - a:GetZ()) * i / 8), Vector3:new(0, -1, 0), 1000)
+    t[#t + 1] = ok and id and string.format("%.2f", 500 - (tonumber(tostring(d)) or 0)) or "?"
+  end
+  return table.concat(t, " ")
 end
 -- a change of path this game refuses is tried once more, half a second later: what stood in the way may only have been passing
 HD.twice = function(fn)
@@ -3175,6 +3204,10 @@ H.PATH = function(a)
   clh:SetCashPos(vEnd)
   return commitVol(clh, { sMode = "VolumeSplineMode", vStartPos = vStart, vEndPos = vEnd })
   end)
+  if not ok then
+    local okG, sG = pcall(HD.groundLine, vStart, vEnd)
+    why = tostring(why) .. " from " .. v3(vStart) .. " to " .. v3(vEnd) .. " ground " .. tostring(sG)
+  end
   return (ok and "OK" or "REFUSED") .. "|PATH|" .. tostring(why)
 end
 -- path chunk entities and volume ids differ between the games: both are found again from a position
@@ -3429,6 +3462,7 @@ HD.outPts = function(sOutline, sX)
   return table.concat(r, ",")
 end
 HD.printLater = function(sPts)
+  local sName = HD.sKey or ""   -- (the change it is about: a refusal comes back with it)
   return function()
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       -- (a commit asked while an action of another player was being applied is really made when that action ends)
@@ -3438,7 +3472,7 @@ HD.printLater = function(sPts)
       -- (in the planet hub the zoo is in the background, and the ground that would be read is the hub's)
       if MPZ.bFrozen then uncovered("a path changed just before this player left for the hub") return end
       local okV, sV = pcall(HD.volPrint, sPts)
-      if okV then out("HPRINT|" .. sPts .. "|" .. sV)
+      if okV then out("HPRINT|" .. sPts .. "|" .. sV .. "|" .. sName)
       else L("paths not described: " .. tostring(sV)) uncovered("a path this game could not describe to the others") end
     end)
   end
@@ -4749,6 +4783,12 @@ HD.undoTold = function(a)
   HD.undoCheck()
   if not a[2] then return HD.undoStep(a[1]) and "OK|" .. a[1] or "REFUSED|" .. a[1] end
   local tSay, tNames = {}, {}
+  -- (a change taken back: not when anything of another player would go with it here. Its game shares its zoo then)
+  if a[3] == "back" then
+    for _ = 1, 300 do if not HD.US.tOpen then break end coroutine.yield() end   -- (this player is painting the ground: a moment)
+    while MPZ.bFrozen do coroutine.yield() end
+    if not HD.US:Only(a[2]) then L("undo: not here, something else would go with it") return "REFUSED|" .. a[1] .. "|" .. a[2] end
+  end
   if a[2] ~= "+" then
     local ok, tBack = HD.US:Told(a[2])
     if not ok then return "REFUSED|" .. a[1] .. "|" .. a[2] end   -- (the names: the host may put the parts right alone)
@@ -4756,7 +4796,7 @@ HD.undoTold = function(a)
     -- the other guests, for the changes that were made here (one refused here was never passed on)
     for k in a[2]:gmatch("([^,]+)~%d+") do if HD.US.tMade[k] and not tSay[k] then tNames[#tNames + 1] = k end end
     local x = HD.US:Text(tNames)
-    if x then out(a[1] .. "|" .. x, nFrom) end
+    if x then out(a[1] .. "|" .. x .. (a[3] == "back" and "|back" or ""), nFrom) end
   end
   local sRes, n = "OK|" .. a[1], 0
   -- (how many answers this game gave lately)
@@ -4789,20 +4829,26 @@ end
 H.UNDO, H.REDO = HD.undoTold, HD.undoTold
 -- A change another game cannot make (a path a little too steep there, a place that is taken) is taken back in the game that made it, as its player's
 -- Ctrl+Z would, and nobody loads the zoo: the same path was laid by one game and refused by the other once in 850 changes, and the zoo was sent
--- for it (two PCs, 28/12/2026). The zoo is still sent when others built on top of it since, and when the same player's game refuses a
--- third change in five minutes: its zoo is another one.
+-- for it (two PCs, 28/12/2026). Nothing of another player ever goes with it: it is done once nothing is on its way between the games, and each game
+-- looks at its own steps before it follows (UNDO|...|back). When that cannot be, and at the third refusal of the same game in five minutes
+-- (its zoo is another one), the zoo is sent as before.
 HD.tTakeable = { PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true, HANDLES = true, BLUEPRINT = true, BARRIER = true }
-HD.tBackOf = {}
+HD.tBackOf, HD.tBpName, HD.tBpNo = {}, setmetatable({}, { __mode = "k" }), {}
 -- the answer to such a change, with the name of the change when it is refused (an error is not one: that game may have stopped halfway, the zoo is sent)
 HD.answer = function(a, res)
   res = tostring(res)
-  if a and a.sKey and HD.tTakeable[a[1]] and res:sub(1, 8) == "REFUSED|" and not res:find("|synchronising", 1, true) then HD.US:Refused(a.sKey) return res .. "\31" .. a.sKey end
-  return res
+  if not a or res:sub(1, 8) ~= "REFUSED|" or res:find("|synchronising", 1, true) then return res end
+  if a[1] == "HPRINT" and a[4] and a[4] ~= "" then return res .. "\31" .. a[4] end
+  if not a.sKey or not HD.tTakeable[a[1]] then return res end
+  HD.US:Refused(a.sKey)
+  return res .. "\31" .. a.sKey
 end
+-- did the game itself say no to it (a slope, a place taken)? Any other refusal means that the paths or the content are already not the same there
+HD.gameNo = function(s) return s:find("approx=%a+ can=%a+") ~= nil or s:find("^REFUSED|BARRIER|%a+ ") ~= nil end
 -- player k refused it. True: it is taken care of
 HD.takeBack = function(k, a, sWhy)
   local sKey, US = a.sKey, HD.US
-  if MPZ.bNoTakeBack or a[1] ~= "REFUSED" or not sKey or not HD.tTakeable[a[2]] or not US.tMade[sKey] then return false end
+  if MPZ.bNoTakeBack or a[1] ~= "REFUSED" or not sKey or not HD.tTakeable[a[2]] or not HD.gameNo(sWhy) or not US.tMade[sKey] then return false end
   if (US.tN[sKey] or 0) % 2 == 1 then return true end   -- (undone meanwhile: nothing differs any more)
   local now, t = api.time.GetTotalTimeUnscaled(), {}
   for _, v in ipairs(HD.tBackOf[k] or {}) do
@@ -4812,12 +4858,18 @@ HD.takeBack = function(k, a, sWhy)
   if #t >= 2 then return false end
   t[#t + 1] = { t = now, sKey = sKey }
   HD.tBackOf[k] = t
-  local q = MPZ.Coop.tInject
-  q[#q + 1] = { k = 0, s = "TAKEBACK|" .. sKey .. "|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 160) }
+  local s = "TAKEBACK|" .. sKey .. "|" .. tostring(sWhy):gsub("[|%c]", " "):sub(1, 260)
+  local function put(x) local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = x } end
+  HD.clear(400, function() put(s) end, function() put(s .. "|late") end)
   return true
 end
--- (what the path looks like after such a change was compared too, on its way when the change was taken back)
-HD.justBack = function(k) local t = HD.tBackOf[k] return t ~= nil and t[#t] ~= nil and api.time.GetTotalTimeUnscaled() - t[#t].t < 10 end
+-- what the paths look like after a change was compared too: it says nothing more once that very change is taken back
+HD.wasBack = function(k, sKey)
+  if not sKey then return false end
+  if (HD.US.tN[sKey] or 0) % 2 == 1 then return true end
+  for _, v in ipairs(HD.tBackOf[k] or {}) do if v.sKey == sKey then return true end end
+  return false
+end
 MPZ.Coop.ForgetBack = function() HD.tBackOf = {} end   -- (tests)
 -- n: how many steps went, what was built after it goes with it
 HD.sayBack = function(n)
@@ -4834,14 +4886,19 @@ H.TAKEBACK = function(a)
   if nFrom ~= 0 then return "REFUSED|TAKEBACK" end
   local sKey, US = tostring(a[2]), HD.US
   local function no(s) L("not taken back, " .. s) uncovered("a change the other game could not make: " .. tostring(a[3])) return "OK|TAKEBACK|no" end
-  if (HD.undoRide() or US:Ride(sKey .. "~1")) and not HD.leaveTrack() then return no("a ride is being built") end
+  if a[4] == "late" then return no("a player does not answer") end
   acquire() wait(idle)
   for _ = 1, 300 do if HD.nLater == 0 then break end coroutine.yield() end   -- (see undoTold)
+  while MPZ.bFrozen do coroutine.yield() end   -- (this player opened the hub meanwhile)
   wait(idle) strokeEnd()
   HD.undoCheck()
   if (US.tN[sKey] or 0) % 2 == 1 then return "OK|TAKEBACK|undone" end
+  -- (the answer may come before this game has closed the step; or this player is painting the ground: a moment)
+  for _ = 1, 600 do if not US.tOpen then break end coroutine.yield() end
+  if not US:Above(sKey) then return no("it is not the last thing its player did, or this player is in the middle of something") end
+  if HD.undoRide() and not HD.leaveTrack() then return no("a ride is being built") end
   local n = US:Above(sKey)
-  if not n then return no("another player built since") end
+  if not n then return no("something was built meanwhile") end
   local r, bAll = {}, true
   for _ = 1, n do
     local t, bUnknown = HD.undoStep("UNDO")
@@ -4850,16 +4907,26 @@ H.TAKEBACK = function(a)
   end
   MPZ.Coop.tFences = {}
   local x = US:Text(r)
-  if x then out("UNDO|" .. x) end
-  if US:Next() then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end
-  if not bAll or (US.tN[sKey] or 0) % 2 == 0 then return no("the game did not undo it") end
+  if x then out("UNDO|" .. x .. "|back") end
+  if not bAll or US:Next() or (US.tN[sKey] or 0) % 2 == 0 then return no("the game did not undo it") end
   HD.nTakenBack = (HD.nTakenBack or 0) + 1
+  local sA, sB = tostring(a[3]):match(" from (%S+) to (%S+) ground ")
+  if sA then
+    for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
+    local okG, sG = pcall(function() return HD.groundLine(pv(sA), pv(sB)) end)
+    L("the ground here, without that path: " .. tostring(sG))
+  end
   L("taken back: " .. sKey .. ", " .. n .. " step(s), " .. tostring(a[3]))
   if sKey:match("^(.*):") == US.sMe then HD.sayBack(n) else out("TOOKBACK|" .. sKey .. "|" .. n) end
   return "OK|TAKEBACK"
 end
 -- the host took back a change of a guest, that another guest could not make: its player is told
-H.TOOKBACK = function(a) if tostring(a[2]):match("^(.*):") == HD.US.sMe then HD.sayBack(tonumber(a[3])) end return "OK|TOOKBACK" end
+H.TOOKBACK = function(a)
+  local n = tonumber(a[3])
+  if not MPZ.sCoopPeer or not n or n < 1 or n > 60 then return "REFUSED|TOOKBACK" end   -- (only the host says so)
+  if tostring(a[2]):match("^(.*):") == HD.US.sMe then HD.sayBack(math.tointeger(n)) end
+  return "OK|TOOKBACK"
+end
 H.PING = function(a) return "PONG|" .. tostring(a[2]) end
 local function readFrame(n)
   local t = {}
@@ -4947,7 +5014,7 @@ local function forward(a, res, nFromK)
   elseif c == "BLUEPRINT" then
     -- the parts it made here, to match with the ones each other guest reports
     local new = HD.placesOf(tostring(res):match("^OK|BLUEPRINT|([^|]*)"))
-    for _, k in ipairs(tOthers) do local q = bpq(tBpMineOf, k) q[#q + 1] = new end
+    for _, k in ipairs(tOthers) do HD.bpWait(k, new, sName) end
     out(sRest(1), nFromK)
   else
     out(sRest(1), nFromK)
@@ -5027,6 +5094,7 @@ HD.atTools(function()
             -- answer to one of our own actions: count it, and learn the peer's id of a part we placed
             tStats[tReply[a[1]]] = tStats[tReply[a[1]]] + 1
             -- an undo the other game could not do (it loaded the zoo again since: its own history is empty): this game's zoo is shared
+            if a[2] == "BLUEPRINT" and a[1] == "REFUSED" then HD.bpNone(k, a.sKey) end
             if a[2] == "BLUEPRINT" and a[1] == "REFUSED" and not HD.takeBack(k, a, s) then uncovered("a blueprint the other game could not place (" .. tostring(a[3]) .. ")") end
             if a[2] == "BLUEPRINT" and a[1] == "OK" and a[4] and tBpSent then
               local sent, sLakes, sTheirs = tBpSent, a[4]:match("^(-?%d+);(.*)$")
@@ -5060,7 +5128,7 @@ HD.atTools(function()
             if a[2] == "PIPEA" or (a[1] ~= "OK" and (a[2] == "PIPEQ" or a[2] == "PIPEL")) then if MPZ.PlumbSync and MPZ.PlumbSync.Done then MPZ.PlumbSync.Done(k, a[3] == "again") end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PIPEA" or a[2] == "PIPEQ" or a[2] == "PIPEL") and a[3] ~= "synchronising" then uncovered("the water networks could not be made the same: " .. s:sub(1, 80)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") and not (a[2] == "HPRINT" and HD.justBack(k)) and not HD.takeBack(k, a, s) then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") and not (a[2] == "HPRINT" and HD.wasBack(k, a.sKey)) and not HD.takeBack(k, a, s) then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             -- (in a real game of 25/12/2026 a path the other game refused was missing there to the end, and nobody was told)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a path the other game could not make: " .. s:sub(1, 160)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end

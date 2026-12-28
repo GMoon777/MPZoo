@@ -8,7 +8,7 @@ L.execute("""
 NOW, SENT, LOSS = 0, {}, {}
 api = { time = { GetTotalTimeUnscaled = function() return NOW end } }
 MPZ = {}
-local HD = {}
+local HD = { tBpName = setmetatable({}, { __mode = 'k' }), tBpNo = {} }
 local function L(s) end
 local tStats = { nSent = 0 }
 local N = { send_to = function(k, s) SENT[#SENT + 1] = k .. ">" .. s return #s end }
@@ -21,12 +21,14 @@ local function theirId(k, id) id = tonumber(id) local t = tIds[k][id] return t o
 local tBpMineOf, tBpTheirsOf = {}, {}
 local function bpq(t, k) k = k or 1 t[k] = t[k] or {} return t[k] end
 """ + src[src.index('local tPend = {}\n'):src.index('MPZ.CoopFlush = flush\n')] + """
+MPZ.CoopFlush = flush
 uncovered = function(s) LOSS[#LOSS + 1] = s end
 function send(s) out((s:gsub("{(%d+)}", "\\1%1\\2"):gsub("<(%d+)>", "\\3%1\\4"):gsub("~~", "\\29"):gsub("//", "\\30"))) end
 function map(k, ...) for _, p in ipairs({ ... }) do tIds[k][p[1]] = p[2] end tMapped[k] = "map" flush(k) end
 function answer(k, id, mine) if mine then tIds[k][id] = mine end answered(k, { id }) end
 function late() NOW = NOW + 31 lateFlush() end
 function blueprint(k, on) tBpMineOf[k] = on and { {} } or {} flush(k) end
+function bpWaitT(...) HD.bpWait(...) end function bpNoneT(...) HD.bpNone(...) end function tQ(k) return bpq(tBpMineOf, k) end
 function take() local r = table.concat(SENT, " ; ") SENT = {} return (r:gsub("\\29", "~~"):gsub("\\30", "//")) end
 function losses() local n = #LOSS LOSS = {} return n end
 """)
@@ -46,4 +48,10 @@ g.blueprint(1, True); g.send('MOVE|{61}|x'); a = g.take(); L.execute('map(1, {61
 g.send('PLACE|62|a|<999>|settings'); check('reglage qui vise une piece inconnue : la piece part quand meme', g.take() == '1>PLACE|62|a|0|settings'); g.answer(1, 62, 962); g.losses()
 L.execute('PEERS = { 1, 2 }'); g.send('MOVE|{3}|x'); a = g.take(); L.execute('map(2, {3, 703})'); check('un invite charge encore : l\'autre n\'attend pas', a == '1>MOVE|903|x' and g.take() == '2>MOVE|703|x', a)
 g.send('PLACE|70|a|x'); g.take(); g.answer(1, 70, 970); g.send('MOVE|{70}|x'); a = g.take(); g.answer(2, 70, 770); check('chacun a son rythme', a == '1>MOVE|970|x' and g.take() == '2>MOVE|770|x' and g.losses() == 0, a)
+# a blueprint one guest refused: nothing to wait for from that guest any more, whether its answer comes before or after this game lists the parts
+L.execute('function bp(k, s) local t = { [80] = "x" } bpWaitT(k, t, s) end function no(k, s) bpNoneT(k, s) end')
+L.execute('bp(1, "g:1") bp(1, "g:2") bp(2, "g:1")'); g.send('MOVE|{80}|x'); a = g.take(); L.execute('no(1, "g:1")'); b = g.take(); L.execute('no(1, "g:2")'); c = g.take(); n1 = g.losses()
+check('deux plans, le premier refuse : l\'autre est encore attendu, puis rien ne reste bloque', a == '' and b == '' and L.eval('#tQ(1)') == 0 and L.eval('#tQ(2)') == 1 and n1 == 1, (a, b, c, n1))
+g.send('SET|z'); check('... la suite part de nouveau vers celui qui a refuse', '1>SET|z' in g.take()); L.execute('no(2, "g:1")'); g.take(); g.losses()
+L.execute('no(1, "g:9") bp(1, "g:9")'); check('... le refus arrive avant la liste des pieces : rien n\'est attendu', L.eval('#tQ(1)') == 0)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
