@@ -97,7 +97,7 @@ ADD = 'LAKE|add|v%s,0,%s~n1|0'
 p = Pair(); p.both('LAKES[1] = { x = 100, z = 0 }'); p.H.execute('LAKES[2] = { x = 12, z = 5 }'); p.G.execute('LAKES[2] = { x = 60, z = 60 }'); p.built(ADD % (10, 5)); p.built(ADD % (200, 5)); p.H.execute('ASKED = 1'); p.run()
 check('lakes: the missing one is filled, the one too many emptied', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen, p.told()))
 p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 }'); p.built(ADD % (10, 5)); p.G.execute('NOLAKE = true'); p.H.execute('ASKED = 1'); p.run()
-check('... that can\'t be filled: four tries, the ground looked at once in between, told once', len(p.told()) == 1 and sum(s.startswith('LAKE') for s in p.seen) == 4 and sum(s.startswith('HEAL|') for s in p.seen) == 1, (p.seen, p.told()))
+check('... that can\'t be filled: three tries, the ground looked at once in between, told once', len(p.told()) == 1 and sum(s.startswith('LAKE') for s in p.seen) == 3 and sum(s.startswith('HEAL|') for s in p.seen) == 1, (p.seen, p.told()))
 p = Pair(); p.H.execute('LAKES[1] = { x = 12, z = 5 } HILLS[1] = { x = 12, z = 5, r = 3, h = -3 }'); p.built(ADD % (10, 5)); p.G.execute('NEEDHOLE = -2'); p.H.execute('ASKED = 1'); p.run()
 check('... refused because the hole is not dug there: the ground first, then the lake, nobody is told', p.H.eval('MPZ.Coop.HD.lakes()') == p.G.eval('MPZ.Coop.HD.lakes()') and not p.told(), (p.seen[-3:], p.told()))
 # the water of a tank, 27/12/2026: the game fills it by itself, no message was ever sent for it

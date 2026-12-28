@@ -174,7 +174,8 @@ local function give(k, s) M.nGiven = M.nGiven + 1 HD.toPeer(k, s) end
 local function over(k, job, bOk, sWhy)
   M.tJobs[k] = nil
   local x = M.tLakeTry[k]
-  if x and x.bGround == true then x.bGround, x.n, x.tAgain = "done", 1, now() + 2 end   -- (the ground is another one now: two more tries for the lake)
+  -- (the ground is another one now: two more tries for the lake; it was the same: the one that was left)
+  if x and x.bGround == true then x.bGround, x.n, x.tAgain = "done", job.bGave and 1 or x.n, now() + 2 end
   L("guest " .. k .. ": " .. (bOk and "as the host's again" or "NOT put right") .. " after " .. job.n .. " look(s), " .. tostring(sWhy))
   if bOk then M.nDone = M.nDone + 1 return end
   M.tGaveUp[k] = now()
@@ -258,6 +259,7 @@ H.HEALA = function(a)
   local n = 0
   if bPath then n = fixPaths(k, job, r, tH, tG, tChunk, tOf) end
   if n == 0 then n = fixGround(k, job, r, tH, tG) end
+  if n > 0 then job.bGave = true end
   if n == 0 and nNew == 0 then over(k, job, nBad <= nFew, "nothing to give: " .. s) return "OK|HEALA" end
   if sNext ~= "" then job.sPts = sNext end
   job.tNext = now() + 5
@@ -285,7 +287,7 @@ M.Lakes = function(k, a)
   local x = M.tLakeTry[k]
   if not x or now() - x.t > 600 or x.sKey ~= sKey and x.nAll < 12 then x = { n = 0, t = now(), nAll = x and now() - x.t <= 600 and x.nAll or 0, tAgain = x and x.tAgain, bGround = x and x.bGround } M.tLakeTry[k] = x end
   x.sKey = sKey
-  if x.tAgain or x.n > 3 then return end
+  if x.tAgain or x.n > 3 or x.bGround == true and M.tJobs[k] then return end
   x.nAll = x.nAll + 1
   x.n, x.t = x.n + 1, now()
   L("guest " .. k .. ": lakes: " .. #tMissing .. " missing, " .. #tExtra .. " too many, " .. nLevel .. " of another level, try " .. x.n)
