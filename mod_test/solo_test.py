@@ -300,11 +300,11 @@ if 'ride' in DO:
         fix('un morceau manque : refait a sa place, lui seul', 'D~0~' + short(pieces[m]), '0/1'); fix('... trois morceaux de suite', 'D~0~' + ';'.join(short(pieces[i]) for i in free[1:4]), '0/3')
         # this player has the track editor open on it, the next piece in hand, when the repair arrives
         ed = lambda x: lua(1, "MPZ.tEd={s='%s'} return dofile('%st_editor.lua')" % (x, D), 5)[0]
-        k, _ = tell('TRACK|%s|D~0~%s' % (RK, short(pieces[m]))); g.wait('OK|TRACK', 30, k); settle(2); ed('open'); t = time.time(); e0 = ''
-        while time.time() - t < 12 and not e0.startswith('open preview=true'): settle(1); e0 = ed('state')
+        k, _ = tell('TRACK|%s|D~0~%s' % (RK, short(pieces[m]))); g.wait('OK|TRACK', 30, k); settle(2); ed('open'); t = time.time(); ed0 = ''
+        while time.time() - t < 12 and not ed0.startswith('open preview=true'): settle(1); ed0 = ed('state')
         lua(1, "MPZ.nAskPrev = 0 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function() local B = { require('Editors.Shared.BaseUIMode'), require('Editors.Shared.BaseEditMode') } for _ = 1, 900 do for _, b in ipairs(B) do pcall(function() local d = rawget(api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(b.GetModeHelperEntity()), 'tActiveData') if d and rawget(d, 'changelist') then d.bEditValuesDirty = true MPZ.nAskPrev = MPZ.nAskPrev + 1 end end) end if api.task.YieldFrame() then return end end end) return 1", 4)
         t = time.time(); k, _ = tell(f); q = g.wait('OK|RFIX', 25, k) or g.wait('REFUSED|RFIX', 1, k); t = time.time() - t; settle(2); e1 = ed('state')
-        check('... son editeur de voie ouvert, une piece en main : ferme sans attendre, la voie est reparee', e0.startswith('open preview=true') and q and q.startswith('OK') and t < 8 and e1.startswith('closed') and val(1, PR % RK) == p0, ('%.1f s' % t, e0[:60], q, e1[:60], val(1, PR % RK), p0))
+        check('... son editeur de voie ouvert, une piece en main : ferme sans attendre, la voie est reparee', ed0.startswith('open preview=true') and q and q.startswith('OK') and t < 8 and e1.startswith('closed') and val(1, PR % RK) == p0, ('%.1f s' % t, ed0[:60], q, e1[:60], val(1, PR % RK), p0))
         c = pieces[m].rsplit('!', 1); tag = c[1].split('=')[0] or 'Primary'; k, _ = tell('RIDECOL|%s|S|%s|0.9,0.1,0.1|%s' % (RK, tag, short(pieces[m]))); g.wait('OK|RIDECOL', 15, k); settle(2); k, _ = tell(f); q = g.wait('OK|RFIX', 40, k) or g.wait('REFUSED|RFIX', 1, k); settle(2); check('... une couleur', q and q.startswith('OK') and val(1, PR % RK) == p0, (q, tag))
     k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = true api.undo.Undo() return 1', 3); r = g.wait('RPRINT|', 30, k); check('annuler un manege repare : les voies sont comparees de nouveau', r is not None, [x[:80] for x in g.got[k:]]); lua(1, 'MPZ.bNoOwnUndo = nil return 1', 2)
     check('le jeu tient, le zoo n\'est pas renvoye', val(1, SYNCS) == n0, (n0, val(1, SYNCS)))
