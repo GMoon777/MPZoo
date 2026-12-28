@@ -499,8 +499,11 @@ M.Halting = function(tOnly, t)
     M.tHalt = { t = t, t0 = t, k = r }
     return n > 0
   end
-  if t - M.tHalt.t0 < 60 and unread() then M.tHalt.t = t return true end
-  if t - M.tHalt.t0 < 60 and t - (M.tDry or 0) > 0.5 then M.tHalt.t = t end
+  local h = M.tHalt
+  if t - (h.tAsk or t) > 1 then h.t0, h.t = h.t0 + t - h.tAsk, t end   -- (this player was in the hub meanwhile, where nothing is made)
+  h.tAsk = t
+  if t - M.tHalt.t0 < 120 and unread() then M.tHalt.t = t return true end
+  if t - M.tHalt.t0 < 120 and t - (M.tDry or 0) > 0.5 then M.tHalt.t = t end
   if t - M.tHalt.t > 4 then L("a guest did not say that it stopped: the zoo is saved without waiting any longer") return false end
   for k, b in global.pairs(M.tHalt.k) do if b and M.tPeers[k] then return true end end
   return false
@@ -557,8 +560,8 @@ local function hostSync(tOnly)
       if M.tPeers[k] then local okJ, errJ = pcall(MPZ.Coop.Rejoin, k) if not okJ then L("rejoin error " .. tostring(errJ)) end end
     end
   elseif MPZ.bSession and not MPZ.bNoRebase then
-    -- an object in this player's hand was begun in the session that ends: put down in the new one, it was never told to anybody
-    pcall(function() if api.undo.IsPreviewingChangeList() then global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end end)
+    -- an object in this player's hand was begun in the session that ends: put down in the new one, it was never told to anybody (nHierAt: begun a moment ago, not shown yet)
+    pcall(function() if api.undo.IsPreviewingChangeList() or MPZ.nTicks and MPZ.nTicks - (MPZ.nHierAt or -999) < 60 then global.require("Editors.Shared.BaseEditMode").SetNewMode("Select") end end)
     M.StopSession("resync") startSession()
     if MPZ.Coop and tFences then MPZ.Coop.tFences = tFences end
   end

@@ -235,6 +235,7 @@ local ed = api.world.GetWorldAPIs().editors
 local prevCreate = ed.CreateUndoOperationsHierarchy
 rawset(ed, "CreateUndoOperationsHierarchy", function(self, ...)
   local h = prevCreate(self, ...)
+  MPZ.nHierAt = MPZ.nTicks
   tHier[h] = nil local okP, eP = pcall(function() patch(h) tHier[h] = { tPending = {}, tObjs = {}, tDel = {}, tDelName = {}, tOutlines = {}, tChunks = {}, tVolDel = {}, tSplines = {}, tTerOps = {}, tIds = {}, nMade = MPZ.nCoopMade } end) if not okP then L("patch error " .. tostring(eP)) end
   return h
 end)
@@ -3743,7 +3744,7 @@ H.PARTS = function(a)
   for sItem in ((a[2] or "") .. "\30"):gmatch("(.-)\30") do
     local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
     if b[1] == "PLACE" and #b >= 13 and partName(b[3]) then t[#t + 1] = { a = b, n = 4, c = clh:CreateNewPart(b[3], tok) }
-    elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) and not HD.stale(nFrom, tonumber(b[2])) then t[#t + 1] = { a = b, n = 3, c = clh:EditExistingPart(tonumber(b[2]), 0, tok) }
+    elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) and not HD.stale(nFrom, tonumber(b[2])) then HD.tMyMove[tonumber(b[2])] = nil t[#t + 1] = { a = b, n = 3, c = clh:EditExistingPart(tonumber(b[2]), 0, tok) }
     elseif b[1] == "RIDE" then   -- (below)
     else nSkip = nSkip + 1 end
   end
@@ -3778,6 +3779,7 @@ H.MOVE = function(a)
   if not exists(tonumber(a[2])) or HD.stale(nFrom, tonumber(a[2])) then return "REFUSED|MOVE|" .. a[2] .. "|missing" end
   -- The host's last word about a part two players moved is this player's own move, and nothing touched the part since: done again, it was a
   -- second step here for one in the other games, and the next undo left the part in another place.
+  -- (moved since with a selection of another player's: forgotten in H.PARTS. It was answered SAME, and the part stayed at the other player's place.)
   local sMine = HD.tMyMove[tonumber(a[2])]
   HD.tMyMove[tonumber(a[2])] = nil
   if sMine and sMine == table.concat(a, "|", 3, math.min(12, #a)) then return "OK|MOVE|" .. a[2] .. "|SAME" end
@@ -4233,7 +4235,7 @@ H.CHUNKS = function(a)
     for sItem in (a[15] .. "\30"):gmatch("(.-)\30") do
       local b = {} for x in (sItem .. "\29"):gmatch("(.-)\29") do b[#b + 1] = x end
       if b[1] == "PLACE" and #b >= 13 and partName(b[3]) then tP[#tP + 1] = { a = b, n = 4 }
-      elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) and not HD.stale(nFrom, tonumber(b[2])) then tP[#tP + 1] = { a = b, n = 3 }
+      elseif b[1] == "MOVE" and #b >= 12 and PL:GetPartResourceName(tonumber(b[2]) or 0) and not HD.stale(nFrom, tonumber(b[2])) then HD.tMyMove[tonumber(b[2])] = nil tP[#tP + 1] = { a = b, n = 3 }
       elseif b[1] ~= "RIDE" then return "REFUSED|CHUNKS|a part of the selection is unknown here" end
       if #tP > 2000 then return "REFUSED|CHUNKS|too many parts" end
     end
