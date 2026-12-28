@@ -49,6 +49,7 @@ MPZ.tTasks[#MPZ.tTasks + 1] = MPZ.Coop.AtTools(function()
       if T.s == "del" then
         local whole = K.CreateSelectionOfWholeTrack(track)
         local x for i = 1, whole:GetLength() do if not K.IsStationElement(track, K.GetElementName(whole:GetSection(i))) then x = i if i >= (T.i or 1) then break end end end
+        if not x then S("REFUSED del: only the station") return end
         local sel = (whole:GetLength() == 1 and whole or K.NewSelection(whole, 1 - x, (T.nMany or 1) - whole:GetLength()))   -- (nMany: several pieces that follow one another)
         K.RemoveSelection(clh, sel) nCash = c:MoneyDeltaToDestroySelection(sel)
       elseif T.s == "extend" then
@@ -57,7 +58,8 @@ MPZ.tTasks[#MPZ.tTasks + 1] = MPZ.Coop.AtTools(function()
       elseif T.s == "add" then
         local V = require("Editors.Track.TrackEditValues")
         local tV = V:new() tV:Init(require("Editors.Track.TrackedRideDatabaseQuery").BuildTrackResData(K.GetRideType(track)))
-        local free = K.GetFreeEnds(track)[1]
+        local free = (K.GetFreeEnds(track) or {})[1]
+        if not free then S("REFUSED add: the track is closed") return end   -- (the game's editor offers no next piece there; asked all the same, the game stopped, 28/12/2026)
         local bRev = K.FindJoinDirection(free) == K.TrackDirection_In
         tV.Curve:SetValue(T.nCurve or 0.3)
         local a = free:GetJoinPoint(1, false)
