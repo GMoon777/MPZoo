@@ -2516,8 +2516,13 @@ for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFai
     end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
-    if sl.bNo then return tUndoPrev[k](nil) end   -- ("no", so that the tool shows it and goes on)
-    if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
+    if sl.bNo or sl.bDropped and not bSusp then return tUndoPrev[k](nil) end   -- ("no", so that the tool shows it and goes on)
+    if not sl.ptReal or sl.bRedo then
+      -- (the reasons are a list, always: the game's message reads it without a look. A piece of track put down while its preview was set aside got
+      -- "nothing": the track editor stopped there without a word, its handles on the screen and Escape without effect; the host's game, 28/12/2026)
+      if k == "GetCommitFailReasons" or sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end
+      return nil   -- suspended: "not known yet"
+    end
     return tUndoPrev[k](sl.ptReal, ...)
   end) end
 end
@@ -2744,18 +2749,81 @@ HD.giveBack = function(bFailed)
   if not bSusp then return end
   -- (it comes after the changes that waited for the piece in hand, for a few seconds at most: others may keep building)
   local bMine = tLoc and tLoc.bCommit
+  local bPress = tLoc and tLoc.bPress   -- (this player has just put the piece down, its tool waits for its preview to do it: HD.trackTool)
   local nAway = MPZ.nTicks - (HD.tSusp or 0)
   -- (what waited is done without a stop in between: the piece came back for one frame every second, 55 times in a minute, 26/12/2026. When it takes
   -- too long the piece is shown again, for five seconds at least, and the rest waits meanwhile)
   -- (The host's own change was told at once, before all that is still to be read: it is made before that here too. Made after it, a part a guest had read of
   -- and deleted was "missing", then made, and stood in the host's zoo alone.)
-  if HD.bDrain and not MPZ.bNoLazy and (MPZ.sCoopPeer or not bMine) and nAway < (bMine and 300 or HD.nDrainMost) then tStats.nLazy = (tStats.nLazy or 0) + 1 return end
-  if MPZ.bNoLazy or bMine or nAway >= 60 then
+  if HD.bDrain and not MPZ.bNoLazy and not bPress and (MPZ.sCoopPeer or not bMine) and nAway < (bMine and 300 or HD.nDrainMost) then tStats.nLazy = (tStats.nLazy or 0) + 1 return end
+  if MPZ.bNoLazy or bMine or bPress or nAway >= 60 then
     if HD.bDrain and not bMine and not MPZ.bNoHandWait and #(MPZ.Link and MPZ.Link.tAhead or {}) > 0 then HD.bDrain = nil HD.tWaitAt = api.time.GetTotalTimeUnscaled() - HD.nHandWait + 5 end
     release()
     return
   end
   tStats.nLazy = (tStats.nLazy or 0) + 1
+end
+-- The game's track editor. It asks once whether its piece can be put down, where the other tools ask until they know: a click during a change of
+-- another player was lost (and stopped the editor for good, see GetCommitFailReasons above). It waits for the answer now.
+-- Its work is done in a coroutine of its own, and an error in there is told to nobody: the editor stays on the screen, takes no click and no
+-- Escape, and nothing else can be opened. The error is written in the log, and the editor is closed.
+HD.tTrackTool = {}
+HD.trackTool = function()
+  local T, M = require("Editors.Track.TrackEditSelection"), require("Editors.Track.TrackEditMode")
+  local prev = rawget(T, "CommitPreview")
+  if type(prev) == "function" then
+    HD.tTrackTool[#HD.tTrackTool + 1] = { T, "CommitPreview", prev }
+    rawset(T, "CommitPreview", function(self, ...)
+      local pt, n = rawget(self, "previewToken"), 0
+      local sl = pt ~= nil and tAlias[pt]
+      while sl and n < 1200 and not bStop and tLoc == sl and not sl.bDropped and rawget(self, "changelist") do
+        local m = rawget(self, "tTrackEditMode")
+        if type(m) == "table" and rawget(m, "bStopRunning") or undo.CanCommitPreview(pt) ~= nil then break end
+        sl.bPress = true
+        n = n + 1
+        coroutine.yield()
+      end
+      if sl then sl.bPress = nil end
+      if n > 0 then L("track editor: the piece put down during another player's change waited " .. n .. " frame(s)") end
+      return prev(self, ...)
+    end)
+  end
+  local prevRun = rawget(M, "Run")
+  if type(prevRun) == "function" then
+    HD.tTrackTool[#HD.tTrackTool + 1] = { M, "Run", prevRun }
+    rawset(M, "Run", function(self)   -- (the game's own, which does not look at what comes back)
+      self.run = coroutine.create(self.MainRun)
+      local ok, err = coroutine.resume(self.run, self)
+      while ok and coroutine.status(self.run) ~= "dead" do
+        local a, b = coroutine.yield()
+        ok, err = coroutine.resume(self.run, a, b)
+      end
+      if not ok then L("track editor: THE GAME'S TOOL STOPPED: " .. tostring(err)) end
+      while true do coroutine.yield() end
+    end)
+  end
+end
+HD.trackWatch = function()   -- a track editor that has stopped is closed, as the game does when its ride is gone
+  local BU = require("Editors.Shared.BaseUIMode")
+  local bDead = false
+  for _, B in ipairs({ BU, require("Editors.Shared.BaseEditMode") }) do
+    local ok, b = pcall(function()
+      local m = api.world.GetWorldAPIs().ModeHelperComponent:GetCurrentMode(B.GetModeHelperEntity())
+      local co = type(m) == "table" and rawget(m, "tActiveData") and rawget(m, "run")
+      return type(co) == "thread" and coroutine.status(co) == "dead" and not rawget(m, "bStopRunning")
+    end)
+    bDead = bDead or ok and b
+  end
+  if not bDead then HD.nTrackDead = nil return end
+  HD.nTrackDead = (HD.nTrackDead or 0) + 1
+  if HD.nTrackDead % 300 ~= 20 then return end   -- (it may be closing on its own; and once more every few seconds, should it stay)
+  local ok, err = pcall(function() BU.SetNewMode("Select") end)
+  L("track editor: it has stopped, it is closed -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
+  if HD.nTrackDead == 20 and MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "L'éditeur de rails s'était arrêté : il a été fermé, vous pouvez le rouvrir.", "The track editor had stopped working: it has been closed, you can open it again.", true) end
+end
+do
+  local ok, err = pcall(HD.trackTool)
+  if not ok then L("track editor not followed: " .. tostring(err)) end
 end
 -- The piece in hand: the game shows one preview at a time, so each action of another player takes it away for a tenth of a second, and with two
 -- people building it flashed at every piece the other one put down (26/12/2026, the host too). What the others build waits therefore while this
@@ -7333,6 +7401,7 @@ HD.pump = function()
       L("local tool put down -> " .. tostring(ok) .. (ok and "" or " " .. tostring(err)))
     end
     HD.ticketWatch()
+    pcall(HD.trackWatch)
     if HD.nHandCheck then if MPZ.nTicks > HD.nHandCheck then HD.nHandCheck = nil else pcall(HD.fenceHand) end end
     if MPZ.sCoopPeer and not tMapped[1] and MPZ.nTicks % 300 == 1 or MPZ.sCoopPeer and not tMapped[1] and not bAsked then bAsked = true N.send("IDS|ASK") end
     if MPZ.nTicks % 60 == 0 then lateFlush() HD.laterTick() pcall(HD.mendTick) pcall(HD.fenceTick) if HD.noPathTick then HD.noPathTick() end end
@@ -7679,6 +7748,7 @@ MPZ.Coop.Uninstall = function()
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
+  for _, x in ipairs(HD.tTrackTool) do pcall(rawset, x[1], x[2], x[3]) end
   if HD.tRoofHook then for k, f in pairs(HD.tRoofHook) do if k ~= "t" then pcall(rawset, HD.tRoofHook.t, k, f) end end HD.tRoofHook = nil end
   for _, x in ipairs(HD.tTrainHook or {}) do pcall(rawset, x[1], x[2], x[3]) end
   for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end

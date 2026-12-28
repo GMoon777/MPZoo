@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.13-gm46 - the track editor no longer locks up (fork)
+
+- **A piece of ride track put down while another player's change was being made could lock the whole game**: the handles stayed on the screen, no click and no Escape did anything, and only a restart helped. It
+  happened to the host on 28 December. The original 0.5.13 has the same fault. The click now waits for the other player's change, and the piece is placed after it.
+- Should the game's track editor stop for any other reason, it is closed by itself within a second, with a message, and the reason is written in the log.
+- Only simulated so far: a pretend track editor locks up with gm45 and goes on with gm46. Not yet tried in the real game.
+
 ## 0.5.13-gm45 - 0.5.13 and the three-player fixes in one version (fork)
 
 - **Everything of 0.5.10 to 0.5.13 is in** (below), with the fork's fixes. Where both did the same job, one of the two stays:

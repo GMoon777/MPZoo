@@ -78,6 +78,7 @@ function session()
     return nil
   end
   STOP = function() bStop = true """ + (m.group(0).strip() if m else '') + """ if HD.peerLeft then HD.peerLeft() end end
+  GIVE = function() local co = coroutine.create(function() HD.giveBack() end) bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end end
   REFUSE = function() local co = coroutine.create(function() acquire() local wt, pt = prevPreview('peer') HD.cancel(pt) release() end) bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end end
   -- (another player's action stopped between its preview and its commit)
   HALF = function() local co = coroutine.create(function() acquire() prevPreview("peer") coroutine.yield() end) bRemote = true local ok, e = coroutine.resume(co) bRemote = false if not ok then error(e) end end
@@ -288,6 +289,45 @@ for making in (0, 5):
         L.execute('W2, P2 = undo.PreviewChangeList("next")')
         check('the co-op left in the middle of an action (%s, %s): its preview is closed, the next tool gets its own' % ('being made' if making else 'made', 'a tool in hand' if hand else 'no tool'), a is not None and lua('P2 ~= nil and OPEN == P2') and lua('EARLY') == 0 and lua('STALE') == 0, (a, lua('OPEN'), lua('EARLY'), lua('STALE')))
 modes(); g.REFUSE(); g.STOP(); check('an action refused, then the session stops: its preview is not cancelled twice', lua('OPEN') is None and lua('STALE') == 0, (lua('OPEN'), lua('STALE')))
+# 20. the game's track editor: it asks once whether its piece can be put down, and its message reads the reasons without a look. A piece put down while
+# another player's change was being made stopped it without a word: handles on the screen, no click, no Escape (the host's game, 28/12/2026)
+L.execute("""
+TOOL, TMODE, LOGS, PUTDOWN, SAID = {}, {}, {}, 0, 0
+TOOL.CommitPreview = function(self)
+  if undo.CanCommitPreview(self.previewToken) then undo.CommitPreview(self.previewToken) self.changelist, self.previewToken = nil, nil DONE = DONE + 1 return true end
+  local t = undo.GetCommitFailReasons(self.previewToken)
+  if t.bObstructed then SAID = SAID + 1 end
+  return false
+end
+TMODE.MainRun = function(self) while true do coroutine.yield() if self.bStopRunning then return end if CLICK then CLICK = nil self.tActiveData:CommitPreview() end if BREAK then error("a fault of the tool") end end end
+TMODE.Run = function(self) self.run = coroutine.create(self.MainRun) coroutine.resume(self.run, self) while coroutine.status(self.run) ~= "dead" do coroutine.yield() coroutine.resume(self.run) end while true do coroutine.yield() end end
+TOOL0, TMODE0 = TOOL.CommitPreview, TMODE.Run
+require = function(s) return s:find("TrackEditSelection") and TOOL or s:find("TrackEditMode") and TMODE or { GetModeHelperEntity = function() return 1 end, SetNewMode = function(m) PUTDOWN = PUTDOWN + 1 MODE = { m } end } end
+OPENTRACK = function()
+  local wt, pt = undo.PreviewChangeList("track")
+  local m = setmetatable({}, { __index = TMODE })
+  m.tActiveData = setmetatable({ changelist = "track", previewToken = pt, tTrackEditMode = m }, { __index = TOOL })
+  MODE, DONE, CLICK, BREAK, PUTDOWN, SAID = m, 0, nil, nil, 0, 0
+  TRUN = coroutine.create(function() m:Run() end)
+  TFRAME = function() assert(coroutine.resume(TRUN)) MPZ.nTicks = MPZ.nTicks + 1 if MODE == m then HD.trackWatch() end end
+  TALIVE = function() return coroutine.status(m.run) ~= "dead" end
+  for i = 1, 3 do TFRAME() end
+end
+""")
+for nF in (1, 5, 60):
+    modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('CLICK = true for i = 1, %d do TFRAME() end' % nF); a = (lua('TALIVE()'), lua('DONE'), lua('undo.GetCommitFailReasons(MODE.tActiveData.previewToken) ~= nil'))
+    g.HOLD(False); L.execute('for i = 1, 3 do TFRAME() end')
+    check('a piece of track put down while the preview is set aside for %d frame(s): the editor goes on, the piece is placed after it, once' % nF, a == (True, 0, True) and lua('TALIVE()') and lua('DONE') == 1 and lua('PUTDOWN') == 0, (a, lua('TALIVE()'), lua('DONE'), lua('PUTDOWN')))
+modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('CLICK = true for i = 1, 5 do TFRAME() end MPZ.nTicks = MPZ.nTicks - 5 HD.bDrain, MPZ.sCoopPeer = true, "h" HD.nDrainMost = 600'); g.GIVE()
+check('... and it does not wait for all that is still to be read: its preview is back after the change being made', lua('OPEN ~= nil'), lua('OPEN'))
+L.execute('TFRAME() TFRAME()'); check('... where the piece is placed', lua('DONE') == 1 and lua('TALIVE()'), lua('DONE')); L.execute('HD.bDrain, MPZ.sCoopPeer = nil, nil')
+modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('CLICK = true TFRAME() MODE.bStopRunning = true for i = 1, 3 do TFRAME() end')
+check('the editor is closed while its piece waits: it ends at once', not lua('TALIVE()') and lua('PUTDOWN') == 0 and lua('DONE') == 0, (lua('TALIVE()'), lua('PUTDOWN'))); g.HOLD(False)
+modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('SLOT(MODE.tActiveData.previewToken).cl = nil'); g.HOLD(False); L.execute('CLICK = true for i = 1, 5 do TFRAME() end')
+check('its preview could not be given back: the piece is refused, the editor goes on', lua('TALIVE()') and lua('DONE') == 0 and lua('PUTDOWN') == 0, (lua('TALIVE()'), lua('DONE')))
+modes(); L.execute('OPENTRACK() CLICK = true TFRAME() TFRAME()'); check('nobody else builds: placed at once, as before', lua('DONE') == 1 and lua('TALIVE()'), lua('DONE'))
+modes(); L.execute('OPENTRACK() T0 = MODE BREAK = true for i = 1, 10 do TFRAME() end'); a = lua('PUTDOWN'); L.execute('for i = 1, 30 do TFRAME() end')
+check('the editor stops for another reason: it is closed by itself within a second', a == 0 and lua('PUTDOWN') == 1 and lua('MODE ~= T0'), (a, lua('PUTDOWN')))
 bad = [i + 1 for i, l in enumerate(src[src.index('-- incoming: apply peer actions'):].split('\n')) if 'tUndoPrev.CancelPreview(' in l]
 check('no action cancels its preview behind the back of HD.cancel', not bad, bad)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
