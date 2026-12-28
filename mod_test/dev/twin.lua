@@ -25,6 +25,8 @@ T.nKept, T.tKept = 300, {}   -- (those the host keeps in storage: this player co
 local function L(s) MPZ.log("TWIN " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function guest() return MPZ.sCoopPeer ~= nil end
+local X = W.exhibits
+T.tEx = {}   -- the animals of the exhibits, as last listed: entity -> { uid =, sex = }. They have ids of the same kind, and other functions
 
 ---------------------------------------------------------------- names
 -- the name of an animal between the players: its GUID in the host's game (nil: no such animal)
@@ -43,6 +45,14 @@ local function live()   -- shared GUID -> entity, the living ones of the habitat
   for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities(W.animalsDataHelpers.AnimalListType_Habitat) or {}) do
     if A:IsAlive(e) then local g = MPZ.GuidOf(e) if g and g ~= "" then r[g] = e end end
   end
+  return r
+end
+
+-- the same, with those of the exhibits
+local function liveAll()
+  local r = live()
+  T.tEx = {}
+  for g, x in pairs(MPZ.Exhibit and MPZ.Exhibit.List() or {}) do r[g] = x.e T.tEx[x.e] = x end
   return r
 end
 
@@ -68,7 +78,11 @@ end
 -- Called by a handler (it waits for the game). -> its entity, its GUID here; nil and why
 T.Make = function(s, bNew)   -- bNew: another player's, it gets a name of this game (the host's)
   local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^([%w%-]+)~([^~]+)~([01])~([01])~([%w_]+)~([^~]+)~([^~]+)~([^~]+)~([^~]*)$")
-  if not g then return nil, "not understood" end
+  if not g then
+    local d = bNew and MPZ.Exhibit and MPZ.Exhibit.Read(s)
+    if d then return MPZ.Exhibit.New(d) end
+    return nil, "not understood"
+  end
   local h = MPZ.SetSync and MPZ.SetSync.Find(sKey)
   if not h then return nil, "no such habitat here" end
   local bHab = false
@@ -157,7 +171,8 @@ local bLib = tLib.find and tLib.state and tLib.text and tLib.word and tLib.put a
 T.Ready = function() return bLib and not MPZ.bNoGenes end
 -- 72 digits, zeros for the two dozens the game does not show; nil when it shows something else than expected
 local function shown(e)
-  local t, r = A:GetGenes(e), {}
+  local t, r = nil, {}
+  if T.tEx[e] then t = X:GetMarketAnimalGenes(T.tEx[e].uid, 4) else t = A:GetGenes(e) end
   if type(t) ~= "table" then return nil end
   for _, k in ipairs({ "tSize", "tLongevity", "tFertility", "tImmunity" }) do
     local s = ""
@@ -174,9 +189,16 @@ T.Shown = shown
 local function sameGenes(a, b) return a:sub(1, 24) == b:sub(1, 24) and a:sub(37, 60) == b:sub(37, 60) end
 -- (the number itself: the game writes it with 7 digits, and by those its animal is not found)
 local function bits(v) return string.format("%08x", (string.unpack("<I4", string.pack("<f", type(v) == "number" and v or tonumber(tostring(v)) or 0)))) end
-local function ageOf(e) return (tonumber(tostring(A:GetAge(e))) or 0) * 3600 end
+local function ageOf(e)
+  if T.tEx[e] then local d = X:GetExhibitAnimalData(e) return tonumber(tostring(d and d.AgeInSeconds)) or 0 end
+  return (tonumber(tostring(A:GetAge(e))) or 0) * 3600
+end
 -- what the library looks for. A twin was given its looks after it was made: every other try goes by those shown now
 local function described(e, nTry)
+  if T.tEx[e] then
+    local s = shown(e)
+    return s and string.format("%08x", e) .. ",ffffffff," .. bits(X:GetExhibitAnimalColourValue(e)) .. "," .. s .. ";"
+  end
   local s, t = shown(e), T.tLook[tostring(A:EntityIDToAnimalGUID(e))]
   if not t or nTry % 2 == 1 then t = { A:GetAppearancePatternValue(e), A:GetAppearanceColourValue(e) } end
   return s and string.format("%08x", e) .. "," .. bits(t[1]) .. "," .. bits(t[2]) .. "," .. s .. ";"
@@ -201,34 +223,45 @@ T.Lost = function(g)
   if T.tLost[g] or T.tDone[g] then return end
   T.tLost[g] = true
   if T.tFrom[g] then T.Void(T.tFrom[g], "its genes could not be written") return end
+  for _, x in pairs(T.tEx) do if MPZ.GuidShared(x.uid) == g then L(g:sub(1, 8) .. " keeps the genes this game gave it") return end end   -- (an animal of an exhibit: not worth a load)
   if guest() and live()[g] and MPZ.Drift and MPZ.Drift.Ask and now() - (MPZ.nGenesAsked or -1e9) > 1800 then MPZ.nGenesAsked = now() MPZ.Drift.Ask("animals: the genes of a new one could not be copied") end
 end
 -- those made here that still wait for their genes (this zoo is not handed over before, link.lua)
-T.Pending = function() local n, mine = 0, live() for g in pairs(T.tMade) do if mine[g] and not T.tDone[g] and not T.tLost[g] then n = n + 1 end end return n end
+T.Pending = function() local n, mine = 0, liveAll() for g in pairs(T.tMade) do if mine[g] and not T.tDone[g] and not T.tLost[g] then n = n + 1 end end return n end
 T.Job = function(j)
   for _, x in ipairs(T.tJobs) do if x.g == j.g and x.sKind == j.sKind then return end end
   j.n, j.t = 0, 0
   T.tJobs[#T.tJobs + 1] = j
 end
-T.Record = function(g, e) local r = T.tRec[g] return g .. "~" .. r.sGenes .. "~" .. string.format("%.1f", ageOf(e)) .. "~" .. r.sTail end
 T.ReadRecord = function(s)   -- the same without its name -> what a write needs, nil when it is not one
   local sGenes, sAge, sTail = tostring(s):match("^([0-3]+)~([%d%.]+)~(%x+)$")
   local nAge = tonumber(sAge)
   if not sGenes or #sGenes ~= 72 or #sTail ~= 24 or not nAge or nAge >= 1e7 then return nil end
   return { sGenes = sGenes, nAge = nAge, sTail = sTail:lower() }
 end
-local function record(g, e, r) return g .. "~" .. r.sGenes .. "~" .. string.format("%.1f", ageOf(e)) .. "~" .. r.sTail end
+local function record(g, e, r)
+  local sTail = r.sTail
+  if T.tEx[e] then   -- (the age it will reach goes with how well it lives: the one of now)
+    local v = X:GetExhibitAnimalData(e)
+    local n = tonumber(tostring(v and v.DeathAgeInYears))
+    if n and n > 0 and n < 2000 then sTail = sTail:sub(1, 8) .. (string.pack("<f", n * 3600):gsub(".", function(c) return string.format("%02x", c:byte()) end)) .. sTail:sub(17) end
+  end
+  return g .. "~" .. r.sGenes .. "~" .. string.format("%.1f", ageOf(e)) .. "~" .. sTail
+end
+T.Record = function(g, e) return record(g, e, T.tRec[g]) end
+-- a colony has no genes and no age the game shows: made as it is, nothing is written in it
+local function plain(e) return T.tEx[e] ~= nil and T.tEx[e].sex == 2 end
 -- one search for up to five animals; its result is used in the frame it is seen in, on the game's own thread
 T.Step = function()
   if not T.Ready() then return end
   if T.tRun then
     if tLib.state() == 1 then return end
-    local tRun, s, mine, i, sOut = T.tRun, found(), live(), 0, {}
+    local tRun, s, mine, i, sOut = T.tRun, found(), nil, 0, {}
     T.tRun = nil
     for _, nA, nB, sGenes, _, sTwelve in s:gmatch("(%x+),(%d+),(%d+),(%d*),([%d%.%-]+),(%x*);") do
       i = i + 1
       local x = tRun[i]
-      mine = live()   -- (one that failed may have taken others away with it)
+      mine = liveAll()   -- (one that failed may have taken others away with it)
       local j, e = x.j, mine[x.j.g]
       local sNow = e == x.e and shown(e) or nil
       if not sNow then again(j, "the animal is not here")
@@ -239,12 +272,12 @@ T.Step = function()
         if j.k then sOut[j.k] = (sOut[j.k] and sOut[j.k] .. ";" or "") .. record(j.g, e, T.tRec[j.g]) end
         drop(j)
       else
-        local n = tLib.put(i - 1, j.sGenes, math.floor(j.nAge + (now() - j.t0)), j.sTail, math.floor(ageOf(e)), bits(A:GetAppearancePatternValue(e)) .. bits(A:GetAppearanceColourValue(e)))
+        local n = tLib.put(i - 1, j.sGenes, math.floor(j.nAge + (now() - j.t0)), j.sTail, math.floor(ageOf(e)), T.tEx[e] and "" or bits(A:GetAppearancePatternValue(e)) .. bits(A:GetAppearanceColourValue(e)))
         local sAfter = shown(e)
         if n and n > 0 and sAfter and sameGenes(sAfter, j.sGenes) then
           T.nWritten = T.nWritten + 1
           T.tDone[j.g] = true
-          T.tLook[tostring(A:EntityIDToAnimalGUID(e))] = nil
+          if not T.tEx[e] then T.tLook[tostring(A:EntityIDToAnimalGUID(e))] = nil end
           L(j.g:sub(1, 8) .. " has the genes and the age of the other game's (" .. n .. ")")
           drop(j)
           if T.tFrom[j.g] then T.Commit(T.tFrom[j.g]) end
@@ -260,7 +293,7 @@ T.Step = function()
   local t, mine, tRun, s, tBad = now(), nil, {}, "", {}
   for _, j in ipairs(T.tJobs) do
     if #tRun < 5 and t >= j.t then
-      mine = mine or live()
+      mine = mine or liveAll()
       local e = mine[j.g]
       local ok, d = false, nil
       if e then ok, d = pcall(described, e, j.n) end
@@ -272,9 +305,9 @@ T.Step = function()
 end
 MPZ.Coop.H.GENEQ = function(a)
   if guest() or not T.Ready() then return "OK|GENEQ|0" end
-  local mine, r, k = live(), {}, MPZ.Coop.From()
+  local mine, r, k = liveAll(), {}, MPZ.Coop.From()
   for g in tostring(a[2] or ""):gmatch("[^,]+") do
-    if mine[g] and #r < 5 and (not T.tMade[g] or T.tDone[g]) then   -- (one made here that still lacks its own: asked again later)
+    if mine[g] and not plain(mine[g]) and #r < 5 and (not T.tMade[g] or T.tDone[g]) then   -- (one made here that still lacks its own: asked again later)
       if T.tRec[g] then r[#r + 1] = record(g, mine[g], T.tRec[g]) else T.Job({ g = g, sKind = "read", k = k }) end
     end
   end
@@ -298,8 +331,9 @@ end
 -- guest: asks for those the animals it made still lack
 T.AskGenes = function()
   if not guest() then return end
-  local mine, r = live(), {}
+  local mine, r = liveAll(), {}
   for g in pairs(T.tMade) do
+    if mine[g] and plain(mine[g]) then T.tDone[g] = true end
     if #r < 5 and mine[g] and not T.tDone[g] and (T.tAsked[g] or 0) < 12 then
       local bJob = false
       for _, j in ipairs(T.tJobs) do if j.g == g then bJob = true end end
@@ -313,19 +347,21 @@ end
 -- One exchange, which the host alone ends: it takes the price and says NEWC once every animal is made there with its genes, or says NEWX, takes
 -- away what it made, and nothing was paid. Without the genes of all of them nothing starts.
 local function say(s, k) if k then MPZ.Coop.N.send_to(k, s) else MPZ.Coop.N.send(s) end end
--- guest: tGuids, what the game had it place. -> false: not for this way (one is in an exhibit, or not in its habitat): its zoo is handed over
+-- guest: tGuids, what the game had it place. -> false: not for this way (one is not in its habitat or exhibit): its zoo is handed over
 T.Give = function(tGuids, nCash, nCc)
   if not guest() or not T.Ready() or T.tGive then return false end
-  local mine, r, t = live(), {}, {}
+  local mine, r, t = liveAll(), {}, {}
   for _, g in ipairs(tGuids or {}) do
     local x = MPZ.GuidShared(g)
-    local d = mine[x] and T.Describe(mine[x], x)
+    local v = mine[x] and T.tEx[mine[x]]
+    local d
+    if v then d = MPZ.Exhibit.Describe(x, v) else d = mine[x] and T.Describe(mine[x], x) end
     if not d then L("animal " .. x:sub(1, 8) .. " cannot go to the host by itself") return false end
-    if not t[x] then t[x] = true r[#r + 1] = { g = x, s = d } end
+    if not t[x] then t[x] = true r[#r + 1] = { g = x, s = d, bPlain = plain(mine[x]) } end
   end
   if #r == 0 or #r > 60 then return false end
   T.tGive = { r = r, id = string.format("%.0f", now() * 1000), t = now(), c = nCash or 0, cc = nCc or 0, sPhase = "read" }
-  for _, x in ipairs(r) do T.tRec[x.g] = nil T.Job({ g = x.g, sKind = "read" }) end
+  for _, x in ipairs(r) do if not x.bPlain then T.tRec[x.g] = nil T.Job({ g = x.g, sKind = "read" }) end end
   L(#r .. " new animal(s) for the host, their genes are read first")
   return true
 end
@@ -342,7 +378,7 @@ local function giveTick()
   local t = now() - G.t
   if G.sPhase == "read" then
     for _, x in ipairs(G.r) do
-      if not T.tRec[x.g] then
+      if not T.tRec[x.g] and not x.bPlain then
         local bJob = false
         for _, j in ipairs(T.tJobs) do if j.g == x.g then bJob = true end end
         if T.tRun then for _, y in ipairs(T.tRun) do if y.j.g == x.g then bJob = true end end end
@@ -350,14 +386,14 @@ local function giveTick()
         return
       end
     end
-    local mine, n = live(), math.ceil(#G.r / 5)
+    local mine, n = liveAll(), math.ceil(#G.r / 5)
     G.sPhase, G.t, G.nLeft, G.tIn = "make", now(), n, {}
     for i = 1, n do
       local d, q = {}, {}
       for y = i * 5 - 4, math.min(i * 5, #G.r) do
         local x = G.r[y]
         if not mine[x.g] then giveEnd(false, "one is gone") return end
-        d[#d + 1] = x.s q[#q + 1] = T.Record(x.g, mine[x.g])
+        d[#d + 1] = x.s if not x.bPlain then q[#q + 1] = T.Record(x.g, mine[x.g]) end
       end
       say(string.format("NEWA|%s|%d|%d|%.0f|%.0f|%s|%s", G.id, i, n, G.c, G.cc, table.concat(d, ";"), table.concat(q, ";")))
     end
@@ -373,8 +409,12 @@ local function void(B, sWhy)
   B.sState = "void"
   L("animals of guest " .. tostring(B.k) .. " not taken: " .. tostring(sWhy))
   local fRemove = MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"] or A.RemoveAnimal
-  local mine = live()
-  for g in pairs(B.tMade) do T.tFrom[g] = nil if mine[g] then pcall(fRemove, A, mine[g]) end end
+  local mine = liveAll()
+  for g in pairs(B.tMade) do
+    T.tFrom[g] = nil
+    local v = mine[g] and T.tEx[mine[g]]
+    if v then MPZ.Exhibit.Destroy(v.uid) elseif mine[g] then pcall(fRemove, A, mine[g]) end
+  end
   say("NEWX|" .. B.id, B.k)
 end
 local function commit(B)
@@ -404,20 +444,26 @@ MPZ.Coop.H.NEWA = function(a)
   local tGenes, tAll, r, nAn = {}, {}, {}, 0
   for s in tostring(a[8] or ""):gmatch("[^;]+") do local g, x = s:match("^([^~]+)~(.*)$") if g then tGenes[g] = x end end
   for _, e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do local g = MPZ.GuidOf(e) if g then tAll[g] = true end end
+  for g in pairs(MPZ.Exhibit and MPZ.Exhibit.List() or {}) do tAll[g] = true end
   for s in tostring(a[7] or ""):gmatch("[^;]+") do
     nAn = nAn + 1
     local g = s:match("^([^~]+)~") or "?"
     local J = tGenes[g] and T.ReadRecord(tGenes[g])
-    if nAn > 5 or not J then void(B, "one without its genes") return "OK|NEWA|void" end
+    local dEx = MPZ.Exhibit and MPZ.Exhibit.Read(s)
+    local bPlain = dEx ~= nil and dEx.sex == 2
+    if nAn > 5 or not J and not bPlain then void(B, "one without its genes") return "OK|NEWA|void" end
     if tAll[g] then void(B, "animal " .. g:sub(1, 8) .. " is in this zoo already") return "OK|NEWA|void" end
     local e, sHere = T.Make(s, true)
     if MPZ.nTwinGen ~= nGen then return "OK|NEWA|stopped" end
     if e then B.tMade[sHere], T.tFrom[sHere] = true, B end
-    if B.sState ~= "open" then if e then pcall(MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"] or A.RemoveAnimal, A, e) end return "OK|NEWA|void" end
+    if B.sState ~= "open" then if e and dEx then MPZ.Exhibit.Destroy(sHere) elseif e then pcall(MPZ.AnimalSync and MPZ.AnimalSync.tPrev and MPZ.AnimalSync.tPrev["animals:RemoveAnimal"] or A.RemoveAnimal, A, e) end return "OK|NEWA|void" end
     if not e then void(B, "animal " .. g:sub(1, 8) .. " could not be made here: " .. tostring(sHere)) return "OK|NEWA|void" end
     r[#r + 1] = g .. "~" .. sHere
-    J.g, J.sKind, J.t0 = sHere, "write", now()
-    T.Job(J)
+    if bPlain then T.tDone[sHere] = true
+    else
+      J.g, J.sKind, J.t0 = sHere, "write", now()
+      T.Job(J)
+    end
   end
   B.nGot, B.t = B.nGot + 1, now()
   say("NEWB|" .. id .. "|" .. table.concat(r, ";"), k)

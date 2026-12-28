@@ -6,11 +6,12 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
         if a[0] == 'PARTS': return self.send('OK|PARTS|' + ','.join('%s:%d' % (x, 9100000 + int(x)) for x in re.findall('PLACE\x1d(\\d+)', f)))   # (with a number of its own for each, as a guest)
+        if a[0] == 'SEEN': return self.send('OK|' + f.split('\x1f')[0])
         if a[0] in ('UNDO', 'REDO', 'CHUNKS', 'BARRIER', 'PATH', 'LPRINT', 'HPRINT', 'IDS'): self.send('OK|' + a[0])
     def wait(self, prefix, sec=30, since=0):
         t = time.time()
@@ -181,6 +182,32 @@ if 'give' in DO:
         k = give(4, 'left'); b = g.wait('NEWB|4', 20, k); g.send('NEWX|4'); r = g.wait('NEW', 15, len(g.got) - 1); settle(4); n = len(val(1, LIVE).split(',')); end = [x for x in g.got[k:] if x.startswith(('NEWX|4', 'NEWC|4'))]
         check('... l\'invite renonce en route : tout est repris, ou tout est fait', len(end) >= 1 and n == (len(l) if end[0].startswith('NEWX') else len(l) + len(DS)), (end, n, len(l)))
     g.send('HANDOFF|PLACED')
+if 'exgive' in DO:
+    # a guest brings animals of an exhibit from the hub: made here with their genes, their colour, their age and how long they live; paid once
+    import struct
+    WX = "local W=api.world.GetWorldAPIs() local X=W.exhibits "
+    def fx(b): return "(function() %s %s end)()" % (WX, b)
+    def raw(*v): return struct.pack('<%df' % len(v), *v).hex()
+    sp = val(1, fx("for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do local r = {} for _, v in pairs(X:GetAnimalDatabaseEntries() or {}) do if not X:IsColonySpecies(v.sSpecies) and X:ExhibitTypeSupportsSpecies(X:GetExhibitType(x), v.sSpecies) then r[#r + 1] = v.sSpecies end end table.sort(r) X:SetExhibitInteriorSpecies(x, r[1]) return r[1] .. ' ' .. tostring(MPZ.SetSync.Key(x)) end")); g.pump(6)
+    sp, key = sp.split(' ', 1) if ' ' in str(sp) else ('?', '?'); print('   vivarium', key, sp)
+    lua(1, WX + "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do local m = W.ModeHelperComponent:GetCurrentMode(require('Editors.Shared.BaseEditMode').GetModeHelperEntity()) m:RequestUndoOperation(function(clh) return require('Components.UI.ExhibitInfoPopUp')._AddRequiredRestingPoints(clh, x, '%s', W, 4) end) end return 1" % sp, 5); g.pump(6)
+    lua(1, WX + "for _, x in pairs(W.facilities:GetAllExhibitEntityIDs()) do return tostring(X:AddAnimalToExhibit(x,'%s',true)) end" % sp, 5); g.pump(3)
+    LX = fx("local r = {} for q, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = q end table.sort(r) return table.concat(r, ',')")
+    SEE = "local a = MPZ.Exhibit.List()['%s'] if not a then return 'nil' end local d = X:GetExhibitAnimalData(a.e) return MPZ.Twin.Shown(a.e) .. string.format(' %%.4f %%.1f %%.1f %%s %%s', X:GetExhibitAnimalColourValue(a.e), d.AgeInSeconds, d.DeathAgeInYears * 3600, d.GenderString, tostring(X:GetExhibitAnimalName(a.e)))"
+    def see(q): return val(1, fx(SEE % q)).split(' ')
+    l0 = [x for x in (val(1, LX) or '').split(',') if x]; check('un animal du vivarium de l\'hote', len(l0) == 1, l0)
+    lua(1, "MPZ.Twin.tEx = MPZ.Exhibit.List() local r = {} for q, a in pairs(MPZ.Twin.tEx) do r[a.e] = a end MPZ.Twin.tEx = r return 1", 3); k = len(g.got); g.send('GENEQ|' + l0[0]); r = g.wait('GENEA|', 60, k); r = told(r) if r else ''; a = r.split('|')[-1].split('~') if '~' in r else []; v = see(l0[0])
+    check('ses genes, sa couleur et sa duree de vie sont lus pour un invite', len(a) == 4 and a[1][:24] == v[0][:24] and a[1][36:60] == v[0][36:60] and abs(struct.unpack('<3f', bytes.fromhex(a[3]))[2] - float(v[1])) < 1e-3 and abs(struct.unpack('<3f', bytes.fromhex(a[3]))[1] - float(v[3])) < 60, (a, v)); print('   ', a, v)
+    GN = ''.join(str(j * 5 % 4) for j in range(72)); T12 = raw(0.25, 40000.0, 0.875); MONEY = "string.format('%d %d', math.floor(api.world.GetWorldAPIs().money:GetCash()), math.floor(api.world.GetWorldAPIs().money:GetConservationCredits()))"
+    def givex(num, n, tail=T12): g.send('NEWA|%d|1|1|-1000|-3|%s|%s' % (num, ';'.join('ex%d-%d~%s~%s~%d~0~Nom %d' % (num, i, key, sp, i % 2, i) for i in range(n)), ';'.join('ex%d-%d~%s~7200~%s' % (num, i, GN, tail) for i in range(n))))
+    c0 = val(1, MONEY); g.send('HANDOFF|PLACING'); settle(1); k = len(g.got); t = time.time(); givex(21, 2); b = g.wait('NEWB|21', 30, k); r = g.wait('NEWC|21', 90, k) if b else None
+    check('deux animaux de vivarium ramenes par un invite : faits ici', r is not None, [x for x in g.got[k:] if x.startswith('NEW')]); print('   en %.0f s' % (time.time() - t), val(1, 'MPZ.Twin.State()'), c0, '->', val(1, MONEY))
+    if r:
+        new = [x.split('~')[1] for x in told(b).split('|')[2].split(';')]; v = [see(q) for q in new]; print('   ', v)
+        check('... genes, couleur, age et duree de vie de l\'original', all(x[0][:24] == GN[:24] and x[0][36:60] == GN[36:60] and x[1] == '0.8750' and abs(float(x[2]) - 7200) < 60 and abs(float(x[3]) - 40000) < 120 for x in v) and v[0][4] == 'Male' and v[1][4] == 'Female', v)
+        settle(8); w = [see(q) for q in new]; check('... ils vivent : huit secondes plus tard rien n\'a change, sauf l\'age', all(x[:2] == y[:2] and float(y[2]) > float(x[2]) for x, y in zip(v, w)) and alive(1), (v, w))
+        g.send('HANDOFF|PLACING'); settle(1); k = len(g.got); l = val(1, LX); givex(22, 5); r = g.wait('NEWX|22', 60, k); settle(4); check('... plus de place pour tous : rien ne reste', r is not None and val(1, LX) == l, (l, val(1, LX)))
+    g.send('HANDOFF|PLACED')
 if 'mend' in DO:
     # the parts told one by one: what a guest that lacks them would get, built here a second time higher up, must look like the original
     f0 = fps(); k = len(g.got); t = time.time(); g.send('MENDQ|'); r = g.wait('MENDL|', 20, k); dt = time.time() - t; b = told(r or '|||').split('|'); names = b[2].split(';'); LIST = [x.split(',') for x in b[3].split(';') if x]
@@ -234,19 +261,19 @@ if 'own' in DO:
     while h == 'nil' and r: r = ctrl('Undo'); time.sleep(1); h = val(1, 'tostring(MPZ.OwnUndo.nWarned)')
     n1 = val(1, N); r2 = ctrl('Undo'); check('plus rien a moi : prevenu, puis appuyer encore n\'enleve que la derniere action de l\'autre', h != 'nil' and int(val(1, N)) == int(n1) - 1 and val(1, HAS % d) == 'nil' and val(1, HAS % c) == ALOE, (h, n1, val(1, N), r, r2)); print('  ', val(1, 'MPZ.OwnUndo.State()'), r, r2); check('le zoo n\'est pas renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (val(1, SYNCS), errors()))
 if 'cash' in DO:
-    # in a zoo where money counts and a demolition gives back three quarters of the price (most careers): Ctrl+Z gives back what the action cost
+    # in a zoo where money counts and a demolition gives back three quarters of the price (most careers): the game's Ctrl+Z gives back the whole price, one of this player's own that another player built over gives back what a demolition does
     MON = 'string.format("%.2f", api.world.GetWorldAPIs().money:GetCash())'; F = 'FAC_Guest_Toilet'
     val(1, "(function() local m = api.world.GetWorldAPIs().money m:SetUnlimitedCash(false) m:SetRefundMultiplier(0.75) MPZ.SoloC = nil return 1 end)()")
     def undo(own): k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = %s api.undo.Undo() return 1' % ('nil' if own else 'true'), 3); settle(4)
     def other(n): k, _ = tell('PARTS|' + '\x1d'.join(['PLACE', str(980000 + n), 'Plant_Candelabra_Aloe_Medium_01', str(24 + 2 * n), '2.25', '-430', '0', '0', '1', '0', '1', '0', '1'])); g.wait('OK|PARTS', 15, k); settle(1)
     def cash(): return float(val(1, MON))
     def run(name, fn):
-        a0 = cash(); time.sleep(4); a1 = cash(); fn(); a2 = cash(); undo(False); a3 = cash(); fn(); a4 = cash(); other(run.n); run.n += 1; b1 = cash(); undo(True); b2 = cash(); print('   %s : derive en 4 s %.2f ; action %.2f, annulee par le jeu %.2f ; action %.2f, reprise a part %.2f' % (name, a1 - a0, a2 - a1, a3 - a2, a4 - a3, b2 - b1)); return (a3 - a2) - (b2 - b1)
+        a0 = cash(); time.sleep(4); a1 = cash(); fn(); a2 = cash(); undo(False); a3 = cash(); fn(); a4 = cash(); other(run.n); run.n += 1; b1 = cash(); undo(True); b2 = cash(); print('   %s : derive en 4 s %.2f ; action %.2f, annulee par le jeu %.2f ; action %.2f, reprise a part %.2f' % (name, a1 - a0, a2 - a1, a3 - a2, a4 - a3, b2 - b1)); return a3 - a2, b2 - b1
     run.n = 0
     d1 = run('pose', lambda: (act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-380" % F), settle(2)))
     act(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',x=20,y=2.25,z=-440"); settle(2); q = val(1, 'MPZ.nLanPart')
     d2 = run('demolition', lambda: (act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % q), settle(2)))
-    check('Ctrl+Z a part rend le meme argent que celui du jeu', abs(d1) < 3 and abs(d2) < 3, (d1, d2))
+    check('Ctrl+Z a part d\'un batiment rend l\'argent d\'une demolition', d1[0] > 1e5 and d1[1] > 0.7 * d1[0], (d1, d2))
     lua(1, 'MPZ.bNoOwnUndo = nil return 1', 2); val(1, "(function() local m = api.world.GetWorldAPIs().money m:SetUnlimitedCash(true) return 1 end)()")
 if 'ride' in DO:
     # a track that came out otherwise in the other game: it is told whole, and only what differs is changed (trackmsg.lua, M.Fix)
@@ -257,7 +284,7 @@ if 'ride' in DO:
         while time.time() - t < 90 and (val(1, 'MPZ.sRide') or 'running') == 'running': g.pump(1)
         if val(1, 'MPZ.sRide').startswith('DONE'): break
     check('un manege en boucle est pose', val(1, 'MPZ.sRide').startswith('DONE'), val(1, 'MPZ.sRide')); p = g.wait('RPRINT|', 30, k); settle(3); p = [x for x in g.got[k:] if x.startswith('RPRINT|')]; p = told(p[-1]) if p else ''; RK = p.split('|')[1] if p else ''; print('  ', p)
-    k = len(g.got); g.send('REFUSED|RPRINT|the track is not the same here|' + RK); f = g.wait('RFIX|', 20, k); f = told(f) if f else ''; b = f.split('|'); check('l\'autre joueur a une autre voie : l\'hote la dit en entier', len(b) == 5 and b[3] == p.split('|')[2] and not [x for x in g.got[k:] if x.startswith('RESYNC')], (f[:200], p)); pieces = b[2].split(';') if len(b) == 5 else []; print('   %d morceaux, %d octets' % (len(pieces), len(f)))
+    k = len(g.got); g.send('REFUSED|RPRINT|the track is not the same here|' + RK); f = g.wait('RFIX|', 20, k); f = told(f) if f else ''; b = f.split('|'); check('l\'autre joueur a une autre voie : l\'hote la dit en entier', len(b) == 6 and b[3] == p.split('|')[2] and not [x for x in g.got[k:] if x.startswith('RESYNC')], (f[:200], p)); pieces = b[2].split(';') if len(b) == 6 else []; print('   %d morceaux, %d octets' % (len(pieces), len(f)))
     g.send('OK|RFIX'); free = [i for i, x in enumerate(pieces) if x[0] != 'T']; p0 = val(1, PR % RK); short = lambda x: x.rsplit('!', 2)[0] + '!!'
     def fix(name, op, n):
         k, _ = tell('TRACK|%s|%s' % (RK, op)); r = g.wait('OK|TRACK', 30, k) or g.wait('REFUSED|TRACK', 1, k); settle(3); p1 = val(1, PR % RK); e1 = val(1, ENDS % RK)

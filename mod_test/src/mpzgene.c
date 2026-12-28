@@ -8,6 +8,8 @@
 //   the record     float pattern, float colour, 4 bytes, then the 72 genes (one byte each, 0 to 3 for A to D: size, longevity, a dozen without
 //                  a name, fertility, immunity, another dozen), and at +204 from the first gene the age in seconds, as a float
 //   the animal     the 72 genes, at +122 the number of its entity, at +174 its age in seconds, as a float, which goes on while it lives
+// An animal of an exhibit has the record only, the same (real game, 28/12/2026, 3 animals): its colour is all the game shows of its looks, and what
+// it has left to live, in seconds, stands right after its age.
 // The game keeps old copies of both, and all living animals move to another place when one is made or removed. mpz_gene_put reads each place again, and
 // writes only if a record and the animal that is as old as the game says right now are still there.
 #include <emmintrin.h>
@@ -20,7 +22,7 @@
 #define LIVE 174
 #define GBLOCK (1 << 20)
 #define EDGE 256
-typedef struct { unsigned id, pat, col; unsigned char g[GENES]; int nA, nB; unsigned char *a[HITS], *b[HITS]; unsigned char ga[HITS][GENES], gb[HITS][GENES]; float age[HITS], live[HITS]; } job;
+typedef struct { int ex; unsigned key, id, pat, col; unsigned pats[HITS]; float left[HITS]; unsigned char g[GENES]; int nA, nB; unsigned char *a[HITS], *b[HITS]; unsigned char ga[HITS][GENES], gb[HITS][GENES]; float age[HITS], live[HITS]; } job;
 static job g_job[JOBS]; static int g_jobs;
 static volatile LONG g_geneState;          // 0 nothing asked, 1 looking, 2 done
 static double g_geneMb; static DWORD g_geneMs;
@@ -37,6 +39,14 @@ static void geneLook(const unsigned char* p, unsigned char* real) {   // p: a va
     unsigned v = *(const unsigned*)p; int j;
     for (j = 0; j < g_jobs; j++) {
         job* J = &g_job[j];
+        if (J->ex) {   // (only the record; q: its first gene)
+            int d = J->col ? 8 : 0; const unsigned char* q = p + d;
+            if (v == J->key && J->nA < HITS && *(const unsigned*)(q - 8) == J->col && geneSame(q, J->g) && upTo3(q)) {
+                float age = *(const float*)(q + AGE), left = *(const float*)(q + AGE + 4);
+                if (age >= 0 && age < 1e7f && left > -1e7f && left < 1e8f) { memcpy(J->ga[J->nA], q, GENES); J->age[J->nA] = age; J->left[J->nA] = left; J->pats[J->nA] = *(const unsigned*)(q - 12); J->a[J->nA++] = real + d; }
+            }
+            continue;
+        }
         if (v == J->pat && *(const unsigned*)(p + 4) == J->col && geneSame(p + 12, J->g) && upTo3(p + 12) && J->nA < HITS) {
             float age = *(const float*)(p + 12 + AGE);
             if (age >= 0 && age < 1e7f) { memcpy(J->ga[J->nA], p + 12, GENES); J->age[J->nA] = age; J->a[J->nA++] = real + 12; }
@@ -47,7 +57,7 @@ static void geneLook(const unsigned char* p, unsigned char* real) {   // p: a va
 static DWORD WINAPI geneScan(LPVOID unused) {
     MEMORY_BASIC_INFORMATION mi; unsigned char *at = NULL; DWORD t0 = GetTickCount(); int j, nk = 0; __m128i key[2 * JOBS]; double bytes = 0;
     unsigned char* w = (unsigned char*)(((size_t)g_geneBuf + 15) & ~(size_t)15);
-    for (j = 0; j < g_jobs; j++) { key[nk++] = _mm_set1_epi32((int)g_job[j].pat); key[nk++] = _mm_set1_epi32((int)g_job[j].id); }
+    for (j = 0; j < g_jobs; j++) { key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].pat)); key[nk++] = _mm_set1_epi32((int)(g_job[j].ex ? g_job[j].key : g_job[j].id)); }
     while (VirtualQuery(at, &mi, sizeof mi)) {
         unsigned char *b = (unsigned char*)mi.BaseAddress, *e = b + mi.RegionSize, *p;
         if (mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE && (mi.Protect & 0xFF) == PAGE_READWRITE && !(mi.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)))
@@ -76,7 +86,7 @@ static int hexval(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c
 static int genes(const char* s, unsigned char* g) { int i; for (i = 0; i < GENES; i++) { if (s[i] < '0' || s[i] > '3') return 0; g[i] = (unsigned char)(s[i] - '0'); } return 1; }
 
 // mpz_gene_find("entity,pattern,colour,72 genes;...") -> 1 looking, 0 not now or not understood. Numbers in hexadecimal, 8 digits (the floats by their
-// bits); genes as digits 0 to 3 (those without a name are not compared). At most JOBS animals at a time.
+// bits); genes as digits 0 to 3 (those without a name are not compared). At most JOBS animals at a time. Pattern ffffffff: an animal of an exhibit.
 __declspec(dllexport) int mpz_gene_find(void* L) {
     size_t n = 0, i; const char* s = str(arg(L, 1), &n); int m = 0, k; HANDLE h;
     const size_t one = 27 + GENES + 1;
@@ -86,7 +96,9 @@ __declspec(dllexport) int mpz_gene_find(void* L) {
         unsigned v[3] = { 0, 0, 0 };
         for (k = 0; k < 27; k++) { int x = hexval(s[i + k]); if (k % 9 == 8) { if (s[i + k] != ',') return ret_int(L, 0); } else if (x < 0) return ret_int(L, 0); else v[k / 9] = v[k / 9] << 4 | (unsigned)x; }
         if (!v[0] || !genes(s + i + 27, g_job[m].g) || s[i + one - 1] != ';') return ret_int(L, 0);
-        g_job[m].id = v[0]; g_job[m].pat = v[1]; g_job[m].col = v[2];
+        g_job[m].id = v[0]; g_job[m].pat = v[1]; g_job[m].col = v[2]; g_job[m].ex = v[1] == 0xFFFFFFFF;
+        g_job[m].key = v[2]; if (!v[2]) memcpy(&g_job[m].key, g_job[m].g, 4);   // (a colour of 0 is everywhere: its first genes are looked for then)
+        if (g_job[m].ex && !g_job[m].key) return ret_int(L, 0);
     }
     g_jobs = m; InterlockedExchange(&g_geneState, 1);
     h = CreateThread(NULL, 0, geneScan, NULL, 0, NULL);
@@ -97,7 +109,8 @@ __declspec(dllexport) int mpz_gene_find(void* L) {
 // mpz_gene_state() -> 0, 1 looking, 2 done
 __declspec(dllexport) int mpz_gene_state(void* L) { return ret_int(L, InterlockedCompareExchange(&g_geneState, 0, 0)); }
 // mpz_gene_text() -> length of "entity,records,animals,72 genes of the record,age,72 genes of the animal;...megabytes,milliseconds", read with
-// mpz_gene_word(i), 8 bytes at a time. Of several records (the game keeps old copies) the one with the greatest age speaks,
+// mpz_gene_word(i), 8 bytes at a time. For an animal of an exhibit, as many animals as records, and 12 bytes instead of the 72 last genes: its
+// pattern, the age it will reach in seconds, its colour (three floats as they stand in memory). Of several records (the game keeps old copies) the one with the greatest age speaks,
 // and so for the animals.
 __declspec(dllexport) int mpz_gene_text(void* L) {
     char* o = g_geneTxt; int j, i; g_geneTxt[0] = 0;
@@ -106,10 +119,11 @@ __declspec(dllexport) int mpz_gene_text(void* L) {
             job* J = &g_job[j]; int a = 0, b = 0;
             for (i = 1; i < J->nA; i++) if (J->age[i] > J->age[a]) a = i;
             for (i = 1; i < J->nB; i++) if (J->live[i] > J->live[b]) b = i;
-            o += sprintf(o, "%08x,%d,%d,", J->id, J->nA, J->nB);
+            o += sprintf(o, "%08x,%d,%d,", J->id, J->nA, J->ex ? J->nA : J->nB);
             if (J->nA) for (i = 0; i < GENES; i++) *o++ = (char)('0' + J->ga[a][i]);
             o += sprintf(o, ",%.1f,", J->nA ? J->age[a] : -1.0f);
             if (J->nB) for (i = 0; i < GENES; i++) { unsigned char c = J->gb[b][i]; o += sprintf(o, "%02x", c); }
+            if (J->ex && J->nA) { float all = J->age[a] + J->left[a]; unsigned char c[12]; memcpy(c, &J->pats[a], 4); memcpy(c + 4, &all, 4); memcpy(c + 8, &J->col, 4); for (i = 0; i < 12; i++) o += sprintf(o, "%02x", c[i]); }
             *o++ = ';';
         }
         sprintf(o, "%.0f,%lu", g_geneMb, (unsigned long)g_geneMs);
@@ -131,6 +145,20 @@ __declspec(dllexport) int mpz_gene_put(void* L) {
     J = &g_job[j];
     if (t && nt == 24) for (i = 0; i < 12; i++) { int p = hexval(t[2 * i]), q = hexval(t[2 * i + 1]); if (p < 0 || q < 0) return ret_int(L, 0); tail[i] = (unsigned char)(p << 4 | q); }
     if (k && nk == 16) for (i = 0; i < 16; i++) { int p = hexval(k[i]); if (p < 0) return ret_int(L, 0); look2[i / 8] = look2[i / 8] << 4 | (unsigned)p; }
+    if (J->ex) {   // tail: the 12 bytes mpz_gene_text gives for it. The record as old as the game says must still be there; its old copies are left alone
+        float all = 0, f = (float)age, left; unsigned col = 0;
+        if (nt != 24 || age < 0) return ret_int(L, 0);
+        memcpy(&all, tail + 4, 4); memcpy(&col, tail + 8, 4); left = all - f;
+        if (!(all > 0 && all < 1e8f)) return ret_int(L, 0);
+        for (i = 0; i < J->nA; i++) {
+            float o = -1;
+            if (!peek(J->a[i] - 12, x, 12 + AGE + 8) || *(unsigned*)(x + 4) != J->col || !geneSame(x + 12, J->g)) continue;
+            memcpy(&o, x + 12 + AGE, 4);
+            if (!(o > (float)cur - 5 && o < (float)cur + 5)) continue;
+            if (poke(J->a[i], g, GENES)) { poke(J->a[i] + AGE, &f, 4); poke(J->a[i] + AGE + 4, &left, 4); poke(J->a[i] - 12, tail, 4); poke(J->a[i] - 8, &col, 4); a++; }
+        }
+        return ret_int(L, 101 * a);
+    }
     if (!J->nA || !J->nB) return ret_int(L, 0);
     for (i = 0; i < J->nA; i++) {
         inA[i] = peek(J->a[i] - 12, x, 12 + AGE + 4) && *(unsigned*)x == J->pat && *(unsigned*)(x + 4) == J->col && geneSame(x + 12, J->g);

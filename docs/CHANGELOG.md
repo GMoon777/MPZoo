@@ -9,8 +9,8 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
   guest. Their games now make the new animal themselves: same species, sex, place, name, colours, genes and age. When a game cannot make it,
   the zoo is sent as before; so it is for an animal the host keeps in storage for more than five minutes. (idea and search of the genes by
   GMoon777)
-- **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat. The price is
-  taken once every one of them is there with its genes. Exhibit animals a guest brings still come with its whole zoo.
+- **Animals a guest brings from the hub reach the host, then the others, the same way**, once they are all in their habitat or their exhibit.
+  The price is taken once every one of them is there with its genes.
 - **An object that is not the same in two zoos is put right alone.** One bench that got lost on the way, or that one game refused, made the guest
   load the host's zoo again. Now the guest compares what stands in each square of its zoo with the host's, and only what differs is
   made, moved or taken away. The zoo is sent as before when that does not help: a missing shop or other facility, more than 300 objects,
@@ -18,11 +18,11 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
 - **So is the track of a transport ride**: when it is not the same in another player's game, that game is told the whole track and changes only
   the pieces that differ. The zoo is sent as before for a station, or a way in or out, that is missing.
 - **Ctrl+Z takes back what you did yourself, not what another player built since.** Objects you placed, moved, painted or removed are put back
-  alone, unless another player changed the same ones. When it cannot be done alone (ground, water, paths, rides, shops), MPZoo tells you first,
+  alone, unless another player changed the same ones; money then comes back as for a demolition. When it cannot be done alone (ground, water, paths, rides, shops), MPZoo tells you first,
   and nothing happens: press again to undo the last action, even if it is another player's. (idea of GMoon777)
 - **Ctrl+Z of the host on something built before a guest joined** no longer sends the zoo again when only objects are concerned.
-- **Births, deaths and sales in the host's exhibits come without a load too.** The game has no way to set the age, the colours and the genes of
-  such an animal: in the guests' zoos they are right after the next load only.
+- **Births, deaths and sales in the host's exhibits come without a load too**, with the same genes, colours, age and
+  lifespan.
 - **Fixed: the whole zoo could be sent again, every two and a half minutes, after somebody was hired.** When the staff differs, the guest's
   game now asks for the host's list and puts its own right: who is missing is hired, who is one too many leaves, at no cost. The zoo is only
   sent when that did not help. (GMoon777)

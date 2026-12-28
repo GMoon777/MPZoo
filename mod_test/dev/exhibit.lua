@@ -3,7 +3,8 @@
 --   EXQ                                          a guest asks, when driftsync.lua saw the same difference twice
 --   EXA|id~exhibit~species~sex~contraceptive~name;...|p|id,...   those of the host (p: one could not be named, so none is taken away here) | its dead ones
 -- The game gives an animal made here an id of its own: it goes by the host's in every message (MPZ.GuidShared, MPZ.GuidHere: twin.lua).
--- No function of the game sets its age, its colours or its genes: those come with the next load, if there is one.
+-- No function of the game sets its age, its colours or its genes: the library writes them (twin.lua). A colony has none that the game shows.
+-- Those a guest brought from the hub are made at the host's the same way (twin.lua, NEWA).
 if MPZ.Exhibit and MPZ.Exhibit.Uninstall then pcall(MPZ.Exhibit.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local X = W.exhibits
@@ -70,8 +71,8 @@ local function dress(uid, d)   -- (by the game's own functions: nothing is sent)
   if d.sName ~= "" and #d.sName <= 200 then pcall(t["exhibits:SetExhibitAnimalNameUsingUID"] or X.SetExhibitAnimalNameUsingUID, X, uid, d.sName) end
   pcall(t["exhibits:SetExhibitAnimalUsingContraceptiveUsingUID"] or X.SetExhibitAnimalUsingContraceptiveUsingUID, X, uid, d.con)
 end
--- Called by a handler (it waits for the game). -> how many
-local function make(tDo)
+-- Called by a handler (it waits for the game). -> how many. bNew: another player's, they keep the names of this game (the host's)
+local function make(tDo, bNew)
   local tNew, n = {}, 0
   for _, d in ipairs(tDo) do
     local ok, e, sWhy = pcall(add, d)
@@ -88,17 +89,27 @@ local function make(tDo)
       local uid = tIs[x.e] and X:ExhibitAnimalEntityIDToUID(x.e) or nil
       if uid ~= nil and tostring(uid) ~= "" then
         table.remove(tNew, i)
-        MPZ.Twin.Name(tostring(uid), x.d.g)
+        if bNew then x.d.sNew = tostring(uid) MPZ.Twin.tMade[x.d.sNew] = true
+        else MPZ.Twin.Name(tostring(uid), x.d.g) MPZ.Twin.tMade[x.d.g] = true end
         M.tTry[x.d.g] = nil
         dress(uid, x.d)
         n = n + 1
-        L(x.d.g:sub(1, 12) .. " (" .. x.d.sp .. ") of the host's made here, no load")
+        L(x.d.g:sub(1, 12) .. " (" .. x.d.sp .. ") of " .. (bNew and "a guest's" or "the host's") .. " made here, no load")
       end
     end
   end
   M.nMade = M.nMade + n
   return n
 end
+-- one a guest brought (twin.lua): its text, whether it is one, made here -> its entity, its name; nil and why
+M.Describe, M.Read = describe, read
+M.New = function(d)
+  if make({ d }, true) == 0 then return nil, "the exhibit did not take it" end
+  local x = M.List()[MPZ.GuidShared(d.sNew)]
+  if not x then return nil, "it is gone" end
+  return x.e, d.sNew
+end
+M.Destroy = function(uid) return pcall(X.TryDestroyExhibitAnimalEntity, X, uid) end
 -- how many of the host's could not be made here, five times running: its zoo is asked for then, as before
 M.Failed = function() local n = 0 for _, k in pairs(M.tTry) do if k >= M.nTries then n = n + 1 end end return n end
 MPZ.Coop.H.EXQ = function()
@@ -128,6 +139,7 @@ MPZ.Coop.H.EXA = function(a)
     for g, x in pairs(tExtra) do if not tDead[g] and x.sp == d.sp and x.sex == d.sex and MPZ.SetSync and MPZ.SetSync.Key(x.x) == d.sKey then best = g break end end
     if best and not bPart then
       MPZ.Twin.Name(tostring(tExtra[best].uid), d.g)
+      MPZ.Twin.tMade[d.g] = true   -- (it gets the host's genes too)
       dress(tExtra[best].uid, d)
       M.nPaired = M.nPaired + 1
       L(best:sub(1, 12) .. " here is the host's " .. d.g:sub(1, 12) .. " (" .. d.sp .. ")")

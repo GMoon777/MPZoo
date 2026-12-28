@@ -54,7 +54,7 @@ M.Record = function(sKey, tNow, tDel)
   tNow, tDel = parts(tNow), parts(tDel)
   local x = { bAll = #tNow + #tDel <= M.nMost, t = {} }
   for _, p in ipairs(tNow) do
-    local i = { sKind = p.sKind, id = p.id, s = p.s, by = o.tBy[p.id] }
+    local i = { sKind = p.sKind, id = p.id, s = PL:GetPartResourceName(p.id) or p.s, by = o.tBy[p.id] }   -- (the game's own name: FAC_Guest_Toilet is placed, fac_guest_toilet stands there)
     if p.sKind == "MOVE" then
       local w = M.tOld[p.id] and M.tOld[p.id][false]
       if w then i.sOld = w.s for _, q in ipairs(p.tSets or {}) do if not w.tKeys[q.sKey] then x.bAll = false end end   -- (a setting nobody read before)
