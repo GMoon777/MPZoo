@@ -70,7 +70,7 @@ namespace MPZoo
                 return;
             }
             // Checks of the problem report without a window:
-            //   MPZoo.exe --report <zip> [--game folder] [--data mod's data folder] [--text "what happened"] [--report-to service] --result <file>
+            //   MPZoo.exe --report <zip> [--game folder] [--data mod's data folder] [--text "what happened"] [--report-to service on this PC] --result <file>
             if (opt("--report") != null)
             {
                 string res;
@@ -79,11 +79,11 @@ namespace MPZoo
                     string gd = opt("--game") ?? Settings.Load().GameDir, data = opt("--data") ?? Reporter.DataDir(gd), what = opt("--text") ?? "";
                     Reporter.Collect(gd, data, what, opt("--report"));
                     res = "ok";
-                    if (opt("--report-to") != null)
+                    if (Array.IndexOf(args, "--report-to") > 0)
                     {
-                        var to = Reporter.Service(opt("--report-to"));
+                        var to = Reporter.LocalService(opt("--report-to"));
                         if (to == "") res = "refused address";
-                        else { var a = Reporter.Upload(to, opt("--report"), Reporter.Title(what), Reporter.Body(gd, data, what)); res = "sent|" + a.Issue + "|" + a.File; }
+                        else { var a = Reporter.Send(to, opt("--report"), Reporter.Title(data, what), Reporter.Body(gd, data, what)); res = "sent|" + a.Issue + "|" + a.File; }
                     }
                 }
                 catch (Exception e) { res = "error: " + e.Message; Environment.ExitCode = 1; }
@@ -360,7 +360,7 @@ namespace MPZoo
                 string error = null;
                 try { u = Updater.Check(); }
                 catch (Exception e) { error = Updater.Describe(e); }
-                try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => { checking = false; SetUpdate(u, error); if (u != null && !Core.GameRunning()) RunUpdate(false); })); } catch { }
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)(() => { checking = false; SetUpdate(u, error); if (u != null && !Core.GameRunning()) UpdateFound(); })); } catch { }
             }) { IsBackground = true, Name = "Update check" }.Start();
         }
 
@@ -395,15 +395,21 @@ namespace MPZoo
             btnUpdate.Visible = updateState == "pending";
         }
 
+        /// <summary>An update found by the automatic check: it would close the window of a report being written or sent, so it waits for it.</summary>
+        void UpdateFound() { updateWaits = reportOpen; if (!updateWaits) AutoUpdate(); }
+        void WaitingUpdate() { if (updateWaits && !reportOpen && !thanksOpen) { updateWaits = false; AutoUpdate(); } }
+        void AutoUpdate() { if (UpdateRun != null) UpdateRun(); else RunUpdate(false); }
+        bool updateWaits, updateOpen;
+        Action UpdateRun = null;            // (the tests: instead of the update window)
+
         /// <summary>The update window: it downloads and installs, then the new MPZoo.exe takes over.
         /// <paramref name="asked"/>: the player clicked "Update" (else: found by the automatic check).</summary>
         void RunUpdate(bool asked)
         {
             if (pendingUpdate == null || !live) return;
-            using (var dlg = new UpdateDialog(pendingUpdate, asked || set.AutoUpdate != "ask"))
-            {
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            }
+            updateOpen = true;
+            try { using (var dlg = new UpdateDialog(pendingUpdate, asked || set.AutoUpdate != "ask")) if (dlg.ShowDialog(this) != DialogResult.OK) return; }
+            finally { updateOpen = false; }
             try { Updater.Restart(); }
             catch (Exception e) { Error(T("MPZoo est à jour mais n'a pas pu redémarrer : relancez-le. ", "MPZoo is updated but could not restart: start it again. ") + e.Message); }
             Close();
@@ -442,9 +448,10 @@ namespace MPZoo
             if (!run && launchedAt != DateTime.MinValue && (DateTime.Now - launchedAt).TotalSeconds > 60) { launchedAt = DateTime.MinValue; btnLaunch.Enabled = Core.IsGameDir(set.GameDir); }
             if (run) launchedAt = DateTime.MinValue;
             if (live && !run && nextCheck != DateTime.MaxValue && DateTime.Now >= nextCheck && set.AutoUpdate != "0") CheckUpdate();
+            if (!run) WaitingUpdate();
             foreach (var e in watcher.Poll()) AddEvent(e.Item1, e.Item2, e.Item3);
             // the button of the game's panel: every player's log is there
-            if (live && !reportOpen && !thanksOpen && Reporter.Ready(Reporter.DataDir(set.GameDir)))
+            if (live && !reportOpen && !thanksOpen && !updateOpen && Reporter.Ready(Reporter.DataDir(set.GameDir)))
             {
                 bool unwanted = DateTime.Now < reportUnwanted;
                 reportUnwanted = DateTime.MinValue;
