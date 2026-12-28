@@ -43,10 +43,16 @@ if 'start' in DO:
     bad = [l for l in log.splitlines() if re.search(r'attempt to|stack traceback|record error|not hooked|LUA ERROR', l)]
     check('aucune erreur du mod au demarrage', not bad, bad[:3]); check('version annoncee', VERSION in val(1, 'MPZ.sVersion'), val(1, 'MPZ.sVersion'))
 
-def blueprint(path, x, z, fx, fz):
-    lua(1, "MPZ.Solo.a = MPZ.Solo.snap() return 1", 4); k = len(g.got)
-    lua(1, "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=%s,fz=%s} return dofile('%st_bp2.lua')" % (path, x, z, fx, fz, D), 4)
-    m = g.wait('BLUEPRINT|', 60, k); r = val(1, "tostring(MPZ.sBp)")
+def blueprint(path, x0, z0, fx, fz):
+    full = '/run/Blueprints/Habitats/%s.blueprint' % path; m = None
+    for dx, dz in ((0, 0), (0, -80), (-80, 0), (-80, -80), (0, 80), (80, 0)):   # (the place may be taken in the zoo that was saved)
+        x, z = x0 + dx, z0 + dz
+        lua(1, "MPZ.Solo.a = MPZ.Solo.snap() MPZ.sBp = '' return 1", 4); k = len(g.got)
+        lua(1, "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=%s,fz=%s} return dofile('%st_bp2.lua')" % (full, x, z, fx, fz, D), 4)
+        t = time.time(); r = ''
+        while time.time() - t < 60 and not r.startswith(('PLACED', 'REFUSED', 'ERROR')): g.pump(1); r = val(1, "tostring(MPZ.sBp)")
+        if 'bObstructed' not in r: break
+    m = g.wait('BLUEPRINT|', 5, k) if r.startswith('PLACED') else None
     if not m: check('plan %s pose par l\'outil' % path, False, r); return
     settle(4); n = int(val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6) or 0)
     a = told(m).split('|'); check('plan %s, tourne %s %s : pose, et son mouvement est dit' % (path, fx, fz), n > 0 and len(a) == 14 and len(a[13].split(',')) == 10, (n, a[2:]))
@@ -70,7 +76,7 @@ if 'blueprint' in DO:
         for fx, fz in ((0.6, 0.8), (1, 0), (0, -1)): blueprint(path, x, z, fx, fz)
 
 if 'delete' in DO:
-    k = len(g.got); act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); has = "tostring(api.world.GetWorldAPIs().placement:GetPartResourceName(%s))" % a
+    k = len(g.got); act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); has = "tostring((api.world.GetWorldAPIs().placement:GetPartResourceName(%s)))" % a
     nm = val(1, has); k = len(g.got); act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % a); d = g.wait('DELETE|', 20, k); settle(2); check('une piece demolie par l\'hote', m and d and val(1, has) == 'nil', (m, d))
     k, mine = tell('DELETE|%s~%s' % (a, nm)); r = g.wait('OK|DELETE', 15, k) or g.wait('REFUSED|DELETE', 1, k); check('... demolie au meme moment par l\'autre joueur : rien de refuse', r and told(r).startswith('OK|DELETE|already gone'), r)
     k = len(g.got); g.send('UNDO|%s~1' % mine); r = g.wait('OK|UNDO', 15, k) or g.wait('REFUSED|UNDO', 1, k); settle(3); check('... son Ctrl+Z la fait revenir ici aussi', r and val(1, has).lower() == nm.lower(), (r, val(1, has)))
@@ -80,9 +86,14 @@ if 'delete' in DO:
 if 'copy' in DO:
     P = []
     for z in (-380, -404): act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=%d" % z); settle(2); P.append(val(1, 'MPZ.nLanPart'))
-    lua(1, "MPZ.Solo.a = MPZ.Solo.snap() return 1", 4); k = len(g.got)
-    lua(1, "MPZ.tPartTest={ids={%s},sMany='clone',bComposite=true,fn=function(o,i,W) local p=o:GetPosition() o:SetTransform(require('TransformQ').FromOrPos(o:GetQuaternion(),require('Vector3'):new(p:GetX()+25,p:GetY(),p:GetZ())),{}) end} return dofile('%st_part.lua')" % (','.join(P), D), 4)
-    m = g.wait('PARTS|', 25, k); settle(2); n = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6)
+    lua(1, "MPZ.Solo.a = MPZ.Solo.snap() return 1", 4)
+    for dx, dz in ((0, -48), (0, 48), (-25, 0), (25, 0), (-50, -50), (-50, 50)):   # (the place may be taken, or water)
+        k = len(g.got)
+        lua(1, "MPZ.sPartTest=nil MPZ.tPartTest={ids={%s},sMany='clone',bComposite=true,fn=function(o,i,W) local p=o:GetPosition() o:SetTransform(require('TransformQ').FromOrPos(o:GetQuaternion(),require('Vector3'):new(p:GetX()+%d,p:GetY(),p:GetZ()+%d)),{}) end} return dofile('%st_part.lua')" % (','.join(P), dx, dz, D), 4)
+        t = time.time(); r = ''
+        while time.time() - t < 25 and r in ('', 'nil', 'running'): g.pump(1); r = val(1, 'tostring(MPZ.sPartTest)')
+        if 'refused' not in r: break
+    m = g.wait('PARTS|', 10, k) if r == 'done' else None; settle(1); n = val(1, "(function() local _, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n end)()", 6)
     check('deux batiments copies ensemble : le jeu tient, les deux copies sont dites avec leur nom', m and told(m).lower().count('fac_guest_toilet') == 2 and alive(1), (val(1, 'MPZ.sPartTest'), n, str(m)[:160]))
     undo()
     for p in P: act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % p); settle(2)

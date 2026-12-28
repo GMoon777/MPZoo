@@ -55,6 +55,7 @@ function U:Join(k, kHere)
   for _, st in ipairs({ self.tOpen or false, table.unpack(self.tSteps) }) do
     if st and st.t[kHere] then st.t[k] = true self.tMade[k] = true return true end
   end
+  self.tMade[k] = true   -- (that step is gone: an undo of k is refused, so that the zoo is shared)
   return false
 end
 -- a message of that name came, whether or not it changed anything in this game

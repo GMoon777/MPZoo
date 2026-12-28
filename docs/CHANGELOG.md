@@ -20,6 +20,13 @@ them to MPZoo ([pull request 6](https://github.com/dkdknight/MPZoo/pull/6)). Tha
 - **Fixed: "Exit to desktop" during a session** left the connections open while the game was closing, and could end on a black screen.
   Everything is stopped first. (GMoon777)
 - **Fixed: a setting could reach the wrong object** when two of them stand at the same place (a shop and its stock). (GMoon777)
+- **Fixed: a ready-made building could face another way in another player's game**, or have two of its identical parts taken one for the
+  other: moving one of them moved the other one there. (GMoon777)
+- **Fixed: a fence with a panel that has lost a post** could stop the session without a word, and the zoo was then sent again and again.
+  (GMoon777)
+- **Fixed: two players who demolish the same thing at the same moment**: the rest of their selection goes all the same, nothing is refused,
+  and undone by either of them it comes back for everybody. (idea of GMoon777)
+- **Fixed: a game could stop when several objects were copied at once.** (GMoon777)
 - The button that fills an aquarium and the unlimited conservation credits are shared too. (GMoon777)
 - **Report a problem sends the report by itself**: a GitHub issue is opened for you, with the logs, no GitHub account needed. It is public,
   and nothing is sent before you agree to it. When the service cannot be reached, the report is finished by hand as before.

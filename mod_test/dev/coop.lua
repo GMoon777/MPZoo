@@ -1246,7 +1246,11 @@ HD.placesOf = function(s)
   local t = {}
   for sItem in tostring(s or ""):gmatch("[^,]+") do
     local b = {} for x in (sItem .. "~"):gmatch("(.-)~") do b[#b + 1] = x end
-    if tonumber(b[1]) and b[2] then t[tonumber(b[1])] = { s = b[2], x = tonumber(b[3]), y = tonumber(b[4]), z = tonumber(b[5]) } end
+    if tonumber(b[1]) and b[2] then 
+      local x, y, z = tonumber(b[3]), tonumber(b[4]), tonumber(b[5])
+      local bAll = x and y and z and math.abs(x) < 1e6 and math.abs(y) < 1e6 and math.abs(z) < 1e6
+      t[tonumber(b[1])] = bAll and { s = b[2], x = x, y = y, z = z } or { s = b[2] }
+    end
   end
   return t
 end
@@ -1255,16 +1259,19 @@ HD.pairPlaces = function(mine, theirs)
   local g, r, nSkip = {}, {}, 0
   local function add(t, w) for id, p in pairs(t) do local x = g[p.s] if not x then x = { m = {}, t = {} } g[p.s] = x end x[w][#x[w] + 1] = { id = id, p = p } end end
   add(mine, "m") add(theirs, "t")
+  local function byId(a, b) return a.id < b.id end
   for _, x in pairs(g) do
+    table.sort(x.m, byId) table.sort(x.t, byId)
     -- the nearest ones first, over the whole kind: the ground can put a part a little higher or lower in another game
     local d = {}
     for i, a in ipairs(x.m) do for j, b in ipairs(x.t) do
       if a.p.x and b.p.x then
         local n = (a.p.x - b.p.x) ^ 2 + (a.p.y - b.p.y) ^ 2 * 0.1 + (a.p.z - b.p.z) ^ 2
-        if n < 4 then d[#d + 1] = { n = n, i = i, j = j } end
+        if n < 4 then d[#d + 1] = { n = math.floor(n * 1000), o = math.abs(i - j), i = i, j = j } end
       end
     end if #d > 200000 then break end end
-    table.sort(d, function(a, b) return a.n < b.n end)
+    -- (at the very same place, turned another way: only the order of their numbers tells them apart)
+    table.sort(d, function(a, b) if a.n ~= b.n then return a.n < b.n end if a.o ~= b.o then return a.o < b.o end return a.i < b.i end)
     local uM, uT = {}, {}
     for _, c in ipairs(d) do if not uM[c.i] and not uT[c.j] then uM[c.i], uT[c.j] = true, true r[#r + 1] = { x.m[c.i].id, x.t[c.j].id } end end
     local lM, lT = {}, {}
@@ -1291,6 +1298,7 @@ local function matchBlueprints(k)
     end
     -- (far: paired by their order only, the building stands elsewhere or another way round in that game)
     L("blueprint ids matched=" .. #r .. " unmatched=" .. nSkip .. " more than half a metre apart=" .. nFar .. " (peer " .. k .. ")")
+    if nFar * 10 > #r then HD.uncovered("a blueprint that stands elsewhere, or another way round, in the other game (" .. nFar .. " parts of " .. #r .. ")") end
     if #r > 0 then N.send_to(k, "IDMAP|" .. table.concat(r, ",")) end
     if MPZ.CoopFlush then MPZ.CoopFlush(k) end
   end
@@ -1713,32 +1721,6 @@ local function acquire()
   until not bBusy
 end
 -- called when the handler is over: gives the local tool its preview back
--- Water this player placed while another player's water was going in: the game has one lake preview, and what was made from it is worth nothing
--- once it was used for the other lake. It was dropped, though the others had it. It is worked out again from the same point.
--- The tools of this player are kept off that preview (bLakeRemote) until HD.lakeEnd. false: no water can be put there any more.
-HD.lakeAgain = function(sl)
-  local a = {} for x in (sl.sLakeAgain .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
-  sl.sLakeAgain = nil
-  bLakeRemote = true
-  local ok, cl = pcall(function()
-    local p, np = HD.decList(a[3])
-    tGtPrev.ResetPreviewLakeAddition(gt)
-    tGtPrev.PreviewLakeAddition(gt, table.unpack(p, 1, np))
-    local n = 0
-    while not tGtPrev.IsPreviewLakeAdditionDone(gt) and n < 600 do coroutine.yield() n = n + 1 end
-    if not tGtPrev.IsPreviewLakeAdditionDone(gt) or not tGtPrev.IsPreviewLakeAdditionCommitableInTheory(gt) then return nil end
-    return tGtPrev.CreateLakeAddOperationFromLakePreview(gt, a[4] == "1")
-  end)
-  if ok and cl ~= nil then sl.cl = cl L("local tool: its water is worked out again") return true end
-  L("local tool: its water can't be put there any more " .. tostring(cl))
-  HD.lakeEnd()
-  return false
-end
-HD.lakeEnd = function()
-  pcall(tGtPrev.ResetPreviewLakeAddition, gt)
-  bLakeRemote = false
-  if tLakeLater then local t = tLakeLater tLakeLater = nil pcall(tGtPrev.PreviewLakeAddition, table.unpack(t, 1, t.n)) end
-end
 local function release()
   if not bSusp then return end
   local nTurn = 0
@@ -1754,15 +1736,6 @@ local function release()
     sl.bDropped = true
     L("local tool: its preview is not given back (opened before this session): the tool makes a new one when it moves")
   end
-  local bLake, bLakeOk = false, false
-  if sl and not sl.ptReal and not sl.bDropped and sl.sLakeAgain then
-    bLake = HD.lakeAgain(sl)
-    if not bLake then
-      sl.bDropped = true
-      if tLoc == sl then tLoc = nil end
-      HD.uncovered("water placed here and told, that another player's change left no room for")
-    end
-  end
   if sl and not sl.ptReal and not sl.bDropped then
     L("local tool: its preview is given back")
     sl.bRedo = nil
@@ -1776,20 +1749,8 @@ local function release()
       L("local tool: preview back after " .. n .. " frame(s)")
       if sl.bCommit then
         L("commit asked during a suspension: done now")
-        if bLake then
-          n = 0
-          while not tUndoPrev.IsOperationComplete(wt) and n < 600 do coroutine.yield() n = n + 1 end
-          local b = tUndoPrev.CanCommitPreview(pt)
-          while b == nil and n < 900 do coroutine.yield() n = n + 1 b = tUndoPrev.CanCommitPreview(pt) end
-          bLakeOk = b and true or false
-        end
-        local wtC
-        if bLake and not bLakeOk then sl.bDropped, sl.ptReal = true, nil wtC = HD.cancel(pt) sl.wtDone = wtC else wtC = prevCommit(pt, sl.sName) end
+        prevCommit(pt, sl.sName)
         if tLoc == sl then tLoc = nil end
-        if bLake then
-          while wtC and not tUndoPrev.IsOperationComplete(wtC) and n < 1500 do coroutine.yield() n = n + 1 end
-          if not bLakeOk then HD.uncovered("water placed here and told, that the ground does not take any more") end
-        end
       end
     elseif pt ~= nil then
       -- (the tool let go of it meanwhile. Not cancelled before it is made, see acquire)
@@ -1798,7 +1759,6 @@ local function release()
       local wtD = HD.cancel(pt)
       while wtD and not tUndoPrev.IsOperationComplete(wtD) and n < 1200 do coroutine.yield() n = n + 1 end
     else L("could not restore the local preview") end
-    if bLake then HD.lakeEnd() end
   end
   -- (the tool let go of its preview while it was being given back, and asked for another: that one is still to be made)
   nTurn = nTurn + 1
@@ -2680,14 +2640,14 @@ end
 -- them, which then stood in one zoo only). The step that took it here holds both names from then on: undone by either of them, it comes back.
 HD.tGoneBy = {}   -- part demolished here -> the name of the change that did it
 H.DELETE = function(a)
-  local t, ids, bGone = {}, {}, false
+  local t, ids, bGone, tBy = {}, {}, false, {}
   for s in a[2]:gmatch("[^,]+") do
     local sId, sName = s:match("^([^~]+)~?(.*)$")
     local id = tonumber(sId)
     if not exists(id) then
       local sBy = id and HD.tGoneBy[id]
       if not sBy then return "REFUSED|DELETE|" .. sId .. "|missing " .. sId end
-      if a.sKey then HD.US:Join(a.sKey, sBy) end
+      tBy[sBy] = true
       bGone = true
       goto nextPart
     end
@@ -2695,6 +2655,7 @@ H.DELETE = function(a)
     ids[#ids + 1] = id
     ::nextPart::
   end
+  if a.sKey then for sBy in pairs(tBy) do HD.US:Join(a.sKey, sBy) end end
   if bGone then L("demolished by two players at once: " .. #ids .. " of these parts were still here") end
   if #ids == 0 then return "OK|DELETE|already gone" end
   local clh = newHier()
@@ -2719,7 +2680,8 @@ HD.bpAt = function(a, D, b)
   local P, F, U = by(b.p), by(b.F), by(b.U)
   for i = 1, 3 do P[i] = P[i] + t[i] end
   local n = (P[1] - a[3]) ^ 2 + (P[2] - a[4]) ^ 2 + (P[3] - a[5]) ^ 2
-  if not (n < 4) then L("blueprint: that movement would put it " .. math.floor(n ^ 0.5) .. " m away, not used") return a end
+  -- (the origin is the middle of the box the game found: two boxes of a large building can be some metres apart)
+  if not (n < 225) then L("blueprint: that movement would put it " .. math.floor(n ^ 0.5) .. " m away, not used") return a end
   local r = {} for i, x in ipairs(a) do r[i] = x end
   for i = 1, 3 do r[2 + i], r[5 + i], r[8 + i] = f9(P[i]), f9(F[i]), f9(U[i]) end
   return r
@@ -2735,6 +2697,7 @@ end
 -- BLUEPRINT|file|px|...|scale|with the ground or not|how it was moved from where the file has it  (game-provided blueprint files only)
 H.BLUEPRINT = function(a)
   if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
+  local xG, zG = tonumber(a[3]) or 0, tonumber(a[5]) or 0   -- (where the other game looks at the ground)
   local tBefore = snapshot()
   local nLakes0 = lakeCount()
   local clh = newHier()
@@ -2806,7 +2769,7 @@ H.BLUEPRINT = function(a)
   api.undo.Checkpoint({ sMode = "editors.blueprint.blueprintplacementmode" })
   local r = {} for id, sName in pairs(snapshot()) do if not tBefore[id] then r[id] = sName end end
   for _ = 1, 30 do coroutine.yield() end   -- (the ground is read once it is rebuilt)
-  return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(tonumber(a[3]) or 0, tonumber(a[5]) or 0)
+  return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(xG, zG)
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
@@ -3665,10 +3628,7 @@ H.LAKE = function(a)
     local p, np = decList(a[3])
     -- a lake the local water tool was showing is not given back to it: it was worked out from the preview taken here (the
     -- tool makes it again when it moves)
-    -- But one this player has just clicked for, and the others were told of, is worked out again (release)
-    if tLoc and tLoc.cl and tLake[tLoc.cl] and tLake[tLoc.cl]:sub(1, 9) == "LAKE|add|" then
-      if tLoc.bCommit and not tLoc.bDropped then tLoc.sLakeAgain = tLake[tLoc.cl] else tLoc.bDropped = true end
-    end
+    if tLoc and tLoc.cl and tLake[tLoc.cl] and tLake[tLoc.cl]:sub(1, 8) == "LAKE|add" then tLoc.bDropped = true end
     bLakeRemote = true
     local ptL
     local okL, r = pcall(function()
@@ -3816,7 +3776,7 @@ if type(hb.GetAllConnectedBoundaryObjects) == "function" then
     L("a fence with a panel that has lost a post: selected without the game's own function")
     return t
   end)
-  MPZ.Coop.FenceSel = function(o) return HD.joinedTo(o), prev(hb, o) end   -- (tests: ours and the game's)
+  if MPZ and MPZ.Coop then MPZ.Coop.FenceSel = function(o) return HD.joinedTo(o), prev(hb, o) end end   -- (tests: ours and the game's)
 end
 HD.postIn = function(o)
   if o == nil then return false end
@@ -4635,7 +4595,8 @@ HD.atTools(function()
             end
             if a[1] == "OK" and a[2] == "BLUEPRINT" then
               local q = bpq(tBpTheirsOf, k) q[#q + 1] = HD.placesOf(a[3])
-              matchBlueprints(k)
+              local okM, errM = pcall(matchBlueprints, k)
+              if not okM then L("blueprint ids error " .. tostring(errM)) end
             end
           elseif bLink and k ~= 0 and MPZ.Link.bHostSyncing and a[1] ~= "ANIM" and a[1] ~= "APOS" and (not MPZ.Link.tWait or MPZ.Link.tWait[k]) then
             -- the zoo file is on its way to this guest: an action it made before stopping would exist here only. (A guest that

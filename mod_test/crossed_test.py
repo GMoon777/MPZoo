@@ -138,4 +138,14 @@ check('outil : la fonction du jeu tant que chaque panneau a ses deux poteaux', F
 F.execute('CALLED = 0'); check('... jamais avec un panneau sans poteau (le jeu s\'arretait)', F.eval('sel(X)') == 2 and F.eval('CALLED') == 0)
 F.execute('D.bGone = true'); check('... ni avec un poteau qui n\'existe plus', F.eval('sel(A)') == 6 and F.eval('CALLED') == 0, F.eval('sel(A)'))
 check('coop.lua n\'appelle plus lui-meme cette fonction du jeu', C.count('GetAllConnectedBoundaryObjects(') == 0 and 'pcall(hb.GetAllConnectedBoundaryObjects' not in C)
+# found by the review of 28/12/2026
+import random
+bad = 0
+for _ in range(200):
+    n = random.randint(2, 8); at = [random.randint(1, 3) for _ in range(n)]
+    A = ['%d~wall~%d~0~0' % (10 + i, at[i] * 5) for i in range(n)]; B = ['%d~wall~%d.0004~0~0' % (90 + i, at[i] * 5) for i in range(n)]; random.shuffle(A); random.shuffle(B)
+    r = dict(tuple(map(int, x.split(':'))) for x in pair(','.join(A), ','.join(B)).split('/')[0].replace(' ', ',').split(',') if ':' in x)
+    bad += r != {10 + i: 90 + i for i in range(n)}
+check('des pieces au meme endroit, tournees autrement : l\'ordre de leurs numeros decide', bad == 0, bad)
+r = pair('5~wall~1~2~3', '8~wall~1'); check('une reponse incomplete ou absurde n\'arrete rien', '5:8' in r and '5:8' in pair('5~wall~1~2~3', '8~wall~nan~inf~1e99'), r)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

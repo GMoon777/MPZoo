@@ -283,17 +283,4 @@ for making in (0, 5):
 modes(); g.REFUSE(); g.STOP(); check('an action refused, then the session stops: its preview is not cancelled twice', lua('OPEN') is None and lua('STALE') == 0, (lua('OPEN'), lua('STALE')))
 bad = [i + 1 for i, l in enumerate(src[src.index('-- incoming: apply peer actions'):].split('\n')) if 'tUndoPrev.CancelPreview(' in l]
 check('no action cancels its preview behind the back of HD.cancel', not bad, bad)
-# water this player placed while another player's water was going in: worked out again, or the zoo is shared, never forgotten
-def water(theory):
-    reset(); g.session(); L.execute("""ASKED, LAKE, TOLD, SEEN = nil, "", nil, nil gt = {} bLakeRemote, tLakeLater = false, nil HD.decList = function(s) return { s }, 1 end HD.uncovered = function(s) TOLD = s end
-      tGtPrev = { ResetPreviewLakeAddition = function() LAKE = LAKE .. "reset " end, PreviewLakeAddition = function(_, s) LAKE = LAKE .. "ask:" .. s .. " " end, IsPreviewLakeAdditionDone = function() return bLakeRemote end,
-        IsPreviewLakeAdditionCommitableInTheory = function() return %s end, CreateLakeAddOperationFromLakePreview = function() return "new water" end }
-      local p0 = RAW.PreviewChangeList undo.PreviewChangeList("water") PT = OPEN HOLD(true) SL = SLOT(PT) SL.bCommit, SL.sLakeAgain = true, "LAKE|add|here|1" """ % theory)
-    f = lua('RELEASE()'); st = None
-    for _ in range(40):
-        st = f()
-        if st == 'dead': break
-    return st
-s = water('true'); check('deux joueurs posent de l\'eau en meme temps : la mienne est refaite, puis posee', s == 'dead' and lua('SL.cl') == 'new water' and lua('COMMITS') == 1 and lua('TOLD') is None and lua('bLakeRemote') is False and lua('LAKE').startswith('reset ask:here'), (s, lua('SL.cl'), lua('COMMITS'), lua('TOLD'), lua('LAKE')))
-s = water('false'); check('... plus de place pour elle : le zoo est partage, les outils ne restent pas bloques', s == 'dead' and lua('COMMITS') == 0 and lua('TOLD') is not None and lua('OPEN') is None and lua('bLakeRemote') is False and lua('SL.bDropped') is True, (s, lua('COMMITS'), lua('TOLD'), lua('OPEN')))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

@@ -325,7 +325,23 @@ M.StopWaiting = function(sWhy)
   if M.tWait and global.next(M.tWait) == nil then syncOver("no guest left to wait for") end
   return n
 end
+-- Each time the zoo is sent again while people play is written down with its reason, and how many that makes per hour of play:
+-- the aim of the mod is none. A player who arrives is not counted, the others wait for it all the same.
+M.Reload = function(sWhy)
+  local t = now()
+  local r = M.tReload or { n = 0, nJoin = 0, t0 = t, tWhy = {} }
+  M.tReload = r
+  if not sWhy then r.nJoin = r.nJoin + 1 L("RELOAD for a player who arrives (" .. r.nJoin .. ")") return end
+  r.n = r.n + 1
+  local sKind = tostring(sWhy):gsub("%d+", "#"):sub(1, 80)
+  r.tWhy[sKind] = (r.tWhy[sKind] or 0) + 1
+  local nMin = (t - r.t0) / 60
+  L(string.format("RELOAD %d after %.0f min of play (%.1f per hour), %d for this reason: %s", r.n, nMin, r.n * 60 / global.math.max(nMin, 1), r.tWhy[sKind], tostring(sWhy)))
+end
+local function whyOf(s) return (tostring(s or "no reason given"):gsub("[|%c]", " "):sub(1, 160)) end
 local function hostSync()
+  pcall(M.Reload, M.sWhySync)
+  M.sWhySync = nil
   -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
   local tTo, nMask = {}, 0
   for _, k in global.ipairs(M.Guests()) do if k ~= M.nSyncExclude then tTo[#tTo + 1] = k nMask = nMask | (1 << k) end end
@@ -360,9 +376,9 @@ local function hostSync()
 end
 -- host: answers a HELLO or a RESYNC|ASK
 M.HostSyncSoon = function() if M.sRole == "host" then M.bWantSync = true end end
-M.Resync = function()
-  if M.sRole == "host" then M.bWantSync = true return "queued"
-  elseif M.sRole == "guest" then return "asked " .. tostring(send("RESYNC|ASK")) end
+M.Resync = function(sWhy)
+  if M.sRole == "host" then M.sWhySync = whyOf(sWhy) M.bWantSync = true return "queued"
+  elseif M.sRole == "guest" then return "asked " .. tostring(send("RESYNC|ASK|" .. whyOf(sWhy))) end
   return "no link"
 end
 
@@ -460,7 +476,7 @@ local function onFrame(s, k)
   elseif c == "RESYNC" then
     L("recv " .. s)
     if a[2] == "BEGIN" and M.sRole == "guest" then M.sHostMode = (a[3] or ""):match("^%a+$") guestBegin()
-    elseif a[2] == "ASK" and M.sRole == "host" then M.bWantSync = true
+    elseif a[2] == "ASK" and M.sRole == "host" then M.sWhySync = "guest " .. k .. ": " .. whyOf(a[3]) M.bWantSync = true
     elseif a[2] == "DONE" and M.sRole == "host" then syncAnswered(k)
     elseif a[2] == "FAILED" and M.sRole == "host" then M.sLastError = a[3] syncAnswered(k)
     elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3]
@@ -564,11 +580,13 @@ M.WatchArrivalWait = function()
   if M.sRole == "host" then
     announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
     M.nBroughtBy = 0 M.bOwed = true
+    M.sWhySync = "animals brought from the hub"
     M.bWantSync = true
   elseif M.sHostMode == "ScenarioCareer" then
     -- a career's story is the host's: its zoo is never replaced by a guest's (cash and medals would be lost or given twice)
     announce("En carrière, seul l'hôte peut faire venir des animaux du hub : ceux-ci ne seront pas gardés.", "In a career, only the host can bring animals from the hub: these will not be kept.")
   else
+    M.sWhyShare = "animals brought from the hub"
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
   end
 end
@@ -625,7 +643,7 @@ M.OnHandoff = function(a, k)
         if not M.bOwed then M.tPlacing = { [k] = now() } end   -- it still waits: its turn does not run out meanwhile
         sendTo(k, "HANDOFF|WAIT") return
       end
-      M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now()
+      M.sState = "handoff" M.nHandoffFrom = k M.tHandoffStart = now() M.sWhyHand = whyOf(a[3])
       if M.tPlacing then M.tPlacing[k] = nil end
       M.bHostSyncing = true
       M.PauseForSync()
@@ -686,6 +704,7 @@ M.ShareZoo = function(sWhy, nDelay)
     return
   end
   L("this zoo will be shared: " .. tostring(sWhy))
+  M.sWhyShare = whyOf(sWhy)
   if nDelay and not M.tShareAt and MPZ.Lobby and MPZ.Lobby.Announce then
     pcall(MPZ.Lobby.Announce, "Cette construction sera partagée avec les autres joueurs quand vous aurez terminé (chargement d'environ 25 s pour tous).",
       "This construction will be shared with the other players once you are done (about 25 s of loading for everybody).", true)
@@ -889,14 +908,14 @@ M.Tick = function()
   if M.tShareAt and M.sRole == "guest" and M.bUp and not M.sBringing and t - (M.tSaidPlacing or 0) > 120 then M.tSaidPlacing = t send("HANDOFF|PLACING") end
   if M.tShareAt and t >= M.tShareAt and MPZ.bSession and bStable and not M.tArrivalWait and not (M.sRole == "guest" and M.sBringing) then
     M.tShareAt, M.tLastShare = nil, t
-    if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end
+    if M.sRole == "host" then M.nBroughtBy = 0 M.bOwed = true M.sWhySync = M.sWhyShare M.bWantSync = true elseif M.sHostMode ~= "ScenarioCareer" then M.bHandoffPending = true end
   end
   if M.bHandoffPending and MPZ.bSession and MPZ.Coop and #MPZ.Coop.tInject == 0 and not MPZ.Coop.bBusy and not M.bHold then
     M.bHandoffPending = false
     M.sHandoff = "asked" M.tHandoffAsked = t
-    send("HANDOFF|ASK")
+    send("HANDOFF|ASK|" .. whyOf(M.sWhyShare))
   end
-  if M.sHandoff == "asked" and M.tHandoffRetry and t >= M.tHandoffRetry then M.tHandoffRetry = nil send("HANDOFF|ASK") end
+  if M.sHandoff == "asked" and M.tHandoffRetry and t >= M.tHandoffRetry then M.tHandoffRetry = nil send("HANDOFF|ASK|" .. whyOf(M.sWhyShare)) end
   if M.sState == "handoff" and M.tHandoffStart and t - M.tHandoffStart > M.nWaitMax then M.HandoffAbort("the guest took too long") end
   if M.sState == "hostloading" then
     if bStable then
@@ -910,6 +929,7 @@ M.Tick = function()
       -- that zoo ran with births, deaths and diseases switched off (driftsync.lua): this game's options are applied again
       pcall(function() api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface("Interfaces.IScenarioManager"):ApplyScenarioSettings(false, true) end)
       M.nBroughtBy = src M.bOwed = #M.Guests() > 1   -- the others must get this zoo before any other one is taken
+      M.sWhySync = "guest " .. tostring(src) .. " shares its zoo: " .. whyOf(M.sWhyHand)
       M.nSyncExclude = src M.bWantSync = true M.nSyncs = M.nSyncs + 1
     elseif t - M.tLoadStart > 300 then M.HandoffAbort("the zoo did not load in 5 minutes") M.sState = "idle" M.bHostSyncing = false end
   elseif M.sState == "loading" then
