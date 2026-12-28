@@ -16,6 +16,7 @@ MPZ.Twin = T
 MPZ.nTwinGen = (MPZ.nTwinGen or 0) + 1
 local nGen = MPZ.nTwinGen
 T.nTries = 6
+T.nKept, T.tKept = 300, {}   -- (those the host keeps in storage: this player could not place them)
 local function L(s) MPZ.log("TWIN " .. tostring(s)) end
 local function now() return api.time.GetTotalTimeUnscaled() end
 local function guest() return MPZ.sCoopPeer ~= nil end
@@ -106,7 +107,7 @@ T.Ask = function(tHost, mine)
   local r, nNot = {}, 0
   for g in pairs(tHost) do
     if not mine[g] then
-      if (T.tTry[g] or 0) >= T.nTries then nNot = nNot + 1
+      if (T.tTry[g] or 0) >= T.nTries or T.tKept[g] and now() - T.tKept[g] > T.nKept then nNot = nNot + 1
       elseif #r < 5 then T.tTry[g] = (T.tTry[g] or 0) + 1 r[#r + 1] = g end
     end
   end
@@ -132,11 +133,11 @@ MPZ.Coop.H.TWINA = function(a)
     if g and not live()[g] then
       local e, sWhy = T.Make(s)
       if MPZ.nTwinGen ~= nGen then return "OK|TWINA|stopped" end
-      if e then n = n + 1 T.tTry[g] = nil end
+      if e then n = n + 1 T.tTry[g], T.tKept[g] = nil, nil end
       L("animal " .. g:sub(1, 8) .. " of the host's " .. (e and "made here, no load" or "could not be made here: " .. tostring(sWhy)))
     end
   end
-  for g in tostring(a[3] or ""):gmatch("[^,]+") do T.tTry[g] = math.max(0, (T.tTry[g] or 1) - 1) end   -- (in storage or in a crate there: made once it is out)
+  for g in tostring(a[3] or ""):gmatch("[^,]+") do T.tTry[g] = math.max(0, (T.tTry[g] or 1) - 1) T.tKept[g] = T.tKept[g] or now() end   -- (in storage or in a crate there: made once it is out)
   if MPZ.Drift then MPZ.Drift.tMine = nil if MPZ.Drift.tBad then MPZ.Drift.tBad.animals = 0 end end
   return "OK|TWINA|" .. n
 end
@@ -265,7 +266,7 @@ end
 T.AskGenes = function()
   local mine, r = live(), {}
   for g in pairs(T.tHere) do
-    if #r < 5 and mine[g] and not T.tDone[g] and (T.tAsked[g] or 0) < 3 then
+    if #r < 5 and mine[g] and not T.tDone[g] and (T.tAsked[g] or 0) < 12 then
       local bJob = false
       for _, j in ipairs(T.tJobs) do if j.g == g then bJob = true end end
       if not bJob then T.tAsked[g] = (T.tAsked[g] or 0) + 1 r[#r + 1] = g end

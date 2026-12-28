@@ -17,6 +17,8 @@ if MPZ.SetSync and MPZ.SetSync.Uninstall then pcall(MPZ.SetSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
 local guidOf = MPZ.GuidOf or function(e) return A:EntityIDToAnimalGUID(e) end   -- (the name of an animal between the players: twin.lua)
+local shared = MPZ.GuidShared or function(g) return g end   -- (the name of an animal of an exhibit too)
+local here = MPZ.GuidHere or function(g) return g end
 local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0, tOff = {}, tRate = {} }
 MPZ.SetSync = M
 local bApply = false
@@ -271,7 +273,7 @@ for sApi, t in pairs(tCalls) do
             if sKind ~= "-" then
               local x = (...)
               i0 = 2
-              if sKind == "a" then sTarget = guidOf(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = M.RideKey(x) elseif sKind == "h" then sTarget = M.RideKey(api.track.GetTrackEntity(x)) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
+              if sKind == "a" then sTarget = guidOf(x) elseif sKind == "l" then sTarget = loanName(x) elseif sKind == "u" then sTarget = W.exhibits:ExhibitAnimalEntityIDToUID(x) if sTarget ~= nil then sTarget = shared(sTarget) end elseif sKind == "z" then sTarget = zoneKey(x) elseif sKind == "s" then sTarget = stationKey(x) elseif sKind == "r" then sTarget = M.RideKey(x) elseif sKind == "h" then sTarget = M.RideKey(api.track.GetTrackEntity(x)) elseif sKind == "t" then sTarget = nTokenOf and stationKey(nTokenOf) elseif sKind == "j" then sTarget = jobTarget(x, (select(2, ...))) else sTarget = toPeer(x) end
               if sTarget == nil or sTarget == "" then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": no shared name for " .. tostring(x)) return nil end
             end
             if sFn == "SetExhibitInteriorSpecies" then n = 2 end   -- a third one is a token of this game
@@ -279,6 +281,7 @@ for sApi, t in pairs(tCalls) do
               local v = (select(i, ...))
               if sKind == "c" and i == 2 then v = tostring(guidOf(v)) end
               if sKind == "x" and i == 3 then v = W.exhibits:ExhibitAnimalEntityIDToUID(v) end
+              if v ~= nil and (sKind == "x" and i == 3 or sFn == "TeleportExhibitAnimal" and i == 2 or sFn:match("UsingUID$") and i == 1) then v = shared(v) end
               local s = enc(v)
               if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sName .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
               a[#a + 1] = s
@@ -369,7 +372,9 @@ MPZ.Coop.H.SET = function(a)
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
   if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" or sKind == "x" then   -- an animal that is no longer here must not reach the game
-    local sUid, bHere = t[sKind == "x" and 3 or sFn == "TeleportExhibitAnimal" and 2 or 1], false
+    local iU = sKind == "x" and 3 or sFn == "TeleportExhibitAnimal" and 2 or 1
+    if t[iU] ~= nil then t[iU] = here(t[iU]) end   -- (this game's own name for it)
+    local sUid, bHere = t[iU], false
     for _, x in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do
       for _, g in pairs(W.exhibits:GetAnimalsInExhibit(x) or {}) do if (type(g) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(g.nEntityID)) or tostring(g)) == tostring(sUid) then bHere = true end end   -- (the game lists tables { nEntityID, ... })
     end
@@ -378,7 +383,7 @@ MPZ.Coop.H.SET = function(a)
     if not bHere and sFn == "TeleportExhibitAnimal" and sUid ~= nil then
       local okD, bIs = pcall(function() return W.exhibits:AnimalDataExists(sUid) and W.exhibits:IsAnimalUIDAlive(sUid) end)
       bHere = okD and bIs == true
-      local e = not bHere and animalByGuid(tostring(sUid))
+      local e = not bHere and animalByGuid(tostring(shared(sUid)))
       if e then
         local okA, bA = pcall(function()
           if not W.animals:IsAlive(e) then return false end

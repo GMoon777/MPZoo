@@ -9,6 +9,8 @@ if MPZ.AnimalSync and MPZ.AnimalSync.Uninstall then pcall(MPZ.AnimalSync.Uninsta
 local W = api.world.GetWorldAPIs()
 local A = W.animals
 local guidOf = MPZ.GuidOf or function(e) return A:EntityIDToAnimalGUID(e) end   -- (the name of an animal between the players: twin.lua)
+local shared = MPZ.GuidShared or function(g) return g end   -- (the name of an animal of an exhibit too)
+local here = MPZ.GuidHere or function(g) return g end
 local Vector3 = require("Vector3")
 local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0 }
 MPZ.AnimalSync = M
@@ -73,6 +75,7 @@ for sApi, t in pairs(tCalls) do
       if sKind == "e" or sKind == "et" then g = guidOf(x) end
       if sKind == "m" and sApi == "animals" and x ~= nil then g = (MPZ.GuidShared or tostring)(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
+      if sApi == "exhibits" and g ~= nil then g = shared(g) end
       if sKind == "c" then g = "-" end
       if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
@@ -107,6 +110,7 @@ end
 -- storage, from its own id (AnimalMovementEditMode.HandleMixedMove); the carrying then goes on as for any other animal.
 -- Runs in the coroutine of the message.
 M.FromExhibit = function(sGuid)
+  sGuid = here(sGuid)
   local X, F = W.exhibits, W.facilities
   local okD, bIs = pcall(function() return X:AnimalDataExists(sGuid) and X:IsAnimalUIDAlive(sGuid) end)
   if not okD or bIs ~= true then return nil end
@@ -147,6 +151,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     end
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
+  if sApi == "exhibits" then x = here(x) sGuid = here(sGuid) end   -- (this game's own name for it)
   if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
   if sKind == "m" or sKind == "c" then
     M.nMem = (M.nMem or 0) + 1

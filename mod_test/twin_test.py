@@ -14,6 +14,8 @@ function V:GetX() return self.x end function V:GetY() return self.y end function
 package.preload["Vector3"] = function() return { new = function(_, x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end } end
 package.preload["Quaternion"] = function() return { Identity = 1 } end
 package.preload["TransformQ"] = function() return { FromOrPos = function(q, v) return v end } end
+EX, EXDEAD = {}, {}
+EXADD = function(sp, sex, sName, nWait, uid) nSeq = nSeq + 1 EX[nOff + nSeq] = { sp = sp, sex = sex, sName = sName, con = false, nWait = nWait or 0, uid = uid or ('uid-' .. (nOff + nSeq)) } return nOff + nSeq end
 local function an(e) return AN[e] or error("THE GAME STOPS: no animal " .. tostring(e)) end
 ADD = function(t) nSeq = nSeq + 1 local e = nOff + nSeq t.g = t.g or ("guid-" .. e) AN[e] = t return e end
 local A = { EntityIDToAnimalGUID = function(_, e) return an(e).g end, IsAlive = function(_, e) return not an(e).bDead end, IsAnimalBoxed = function(_, e) return an(e).bBox or false end, IsEscaped = function() return false end,
@@ -31,12 +33,19 @@ W = { animals = A, habitat = { GetHabitats = function() return { nOff + 900 } en
   facilities = { CreateAnimalInHabitatAtTransform = function(_, h, nG, nAdult, sSpecies, v) MADE = (MADE or 0) + 1 if BROKEN then return nil end
     if math.type(nG) ~= "integer" or math.type(nAdult) ~= "integer" or h ~= nOff + 900 then error("THE GAME STOPS") end
     return { nEntityID = ADD({ sSpecies = sSpecies, nG = nG, bAdult = nAdult == 1, h = h, x = v.x, y = v.y, z = v.z, col = 0.111, pat = 0.222, sName = "new", sGenes = ("1"):rep(72), nAge = 5 }), completionToken = { 0 } } end,
-    GetAllExhibitEntityIDs = function() return {} end },
-  exhibits = { SetDisableMating = function() end, SetDisableExhibitAnimalDeath = function() end, SetDisableExhibitAnimalAgeDeath = function() end }, placement = { GetPartResourceName = function() end } }
+    GetAllExhibitEntityIDs = function() return { nOff + 800 } end },
+  exhibits = { GetAnimalsInExhibit = function(_, x) if x ~= nOff + 800 then error("THE GAME STOPS") end local r = {} for e, a in pairs(EX) do if not a.bStore then r[#r + 1] = { nEntityID = e, sSpecies = a.sp, nGender = a.sex, bUsingContraceptive = a.con } end end return r end,
+    ExhibitAnimalEntityIDToUID = function(_, e) local a = EX[e] or error("THE GAME STOPS") if a.nWait > 0 then a.nWait = a.nWait - 1 return "" end return a.uid end, GetExhibitAnimalName = function(_, e) return EX[e].sName end,
+    GetSpeciesCountsInExhibit = function() return {} end, GetAnimalDatabaseEntries = function() return { { sSpecies = "Frog" }, { sSpecies = "Ants" } } end, GetExhibitTerrainType = function() return 1 end, ExhibitTerrainTypeSupportsSpecies = function() return true end,
+    GetVacantRestingPointCount = function() local n = NREST or 10 for _, a in pairs(EX) do if a.sex ~= 2 then n = n - 1 end end return n end, GetDeadAnimalIDsForUI = function() return EXDEAD end,
+    AddAnimalToExhibit = function(_, x, sp, bMale) return EXADD(sp, bMale and 0 or 1, "new", 2) end, AddColonyAnimalToExhibit = function(_, x, sp) return EXADD(sp, 2, "", 1) end,
+    SetExhibitAnimalNameUsingUID = function(_, u, s) for _, a in pairs(EX) do if a.uid == u then a.sName = s end end end, SetExhibitAnimalUsingContraceptiveUsingUID = function(_, u, b) for _, a in pairs(EX) do if a.uid == u then a.con = b end end end,
+    KillAnimal = function(_, e) EXDEAD[#EXDEAD + 1] = EX[e].uid EX[e] = nil end, TryDestroyExhibitAnimalEntity = function(_, u) for e, a in pairs(EX) do if a.uid == u then EX[e] = nil end end return true end,
+    SetDisableMating = function() end, SetDisableExhibitAnimalDeath = function() end, SetDisableExhibitAnimalAgeDeath = function() end }, placement = { GetPartResourceName = function() end } }
 api = { world = { GetWorldAPIs = function() return W end }, time = { GetTotalTimeUnscaled = function() return NOW end }, entity = { HaveRequestsCompleted = function(t) t[1] = t[1] + 1 return t[1] > 3 end },
   task = { Spawn = function(f) TASKS[#TASKS + 1] = coroutine.create(f) end, YieldFrame = function() coroutine.yield() return false end } }
 LIB = { n = 0 }
-MPZ = { log = function(s) LOG[#LOG + 1] = s end, tTasks = {}, SetSync = { Key = function(h) return h == nOff + 900 and "1.00,2.00,3.00#10.1" end, Find = function(s) return s == "1.00,2.00,3.00#10.1" and nOff + 900 or nil end, tPrev = {} },
+MPZ = { log = function(s) LOG[#LOG + 1] = s end, tTasks = {}, SetSync = { Key = function(h) return h == nOff + 900 and "1.00,2.00,3.00#10.1" or h == nOff + 800 and "8.00,2.00,3.00#5.1" or nil end, Find = function(s) return s == "1.00,2.00,3.00#10.1" and nOff + 900 or s == "8.00,2.00,3.00#5.1" and nOff + 800 or nil end, tPrev = {} },
   Coop = { H = {}, tStats = {}, From = function() return 1 end, N = { send = function(s) OUT[#OUT + 1] = s end, send_to = function(k, s) OUT[#OUT + 1] = s end } },
   N = { gene_find = function(s) if LIB.busy then return 0 end LIB.s, LIB.t, LIB.at = s, 3, {} for id in s:gmatch("(%x+),%x+,%x+,%d+;") do LIB.at[#LIB.at + 1] = tonumber(id, 16) end LIB.n = LIB.n + 1 return 1 end,
     gene_state = function() if LIB.t > 0 then LIB.t = LIB.t - 1 return 1 end return 2 end,
@@ -51,7 +60,7 @@ GIVE = function(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1]
 def game(off, guest):
     L = lupa.LuaRuntime(unpack_returned_tuples=True); L.eval('function(s, n) assert(load(s, "mock"))(n) end')(MOCK, off)
     if guest: L.execute('MPZ.sCoopPeer = "host"')
-    for f in ('twin.lua', 'driftsync.lua'): L.eval('function(s, f) return assert(load(s, f))() end')(read(f), f)
+    for f in ('twin.lua', 'exhibit.lua', 'driftsync.lua'): L.eval('function(s, f) return assert(load(s, f))() end')(read(f), f)
     return L
 H, G = game(1000, False), game(5000, True); WIRE = []
 def pump():
@@ -99,5 +108,27 @@ check('un message absurde ne fabrique rien et n\'arrete rien', G.eval('MADE') ==
 r = G.eval('GIVE')('GENEA|old-1~%s~5~%s' % ('0' * 72, '00' * 12)); run(3); check('les genes d\'un animal qui n\'est pas un jumeau ne sont jamais touches', r == 'OK|GENEA|0' and G.eval('(function() for e, x in pairs(AN) do if x.g == "old-1" then return x.sGenes end end end)()') == GENES, r)
 G2 = game(7000, True); G2.execute('LIB.blind = true MPZ.Link = { sRole = "guest", Resync = function() ASK = 1 end }'); G2.eval('GIVE')('TWINA|a-1~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~0.5~0.5~n|'); G2.eval('GIVE')('GENEA|a-1~%s~5~%s' % ('0' * 72, '00' * 12)); G2.execute('TICK(1500)')
 check('la bibliotheque ne le trouve pas : quatre essais, puis il garde les genes du jeu', G2.eval('LIB.n') == 4 and G2.eval('#MPZ.Twin.tJobs') == 0 and not G2.eval('ASK'), (G2.eval('LIB.n'), G2.eval('#MPZ.Twin.tJobs')))
+# ---- the exhibits
+def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())
+def exs(t=20):
+    for L in (H, G): L.execute('NOW = NOW + %d MPZ.Exhibit.Summary(function(s) return s end)' % t)
+    G.execute('OUT[#OUT + 1] = "EXQ"'); pump()
+def sm(L): return L.eval('MPZ.Exhibit.Summary(function(s) return s end)')
+a0 = G.eval('#ASK')
+for L in (H, G): L.execute('EXADD("Frog", 0, "Kermit", 0, "u-1") EXADD("Frog", 1, "Rainette", 0, "u-2")')
+check('vivariums : pareils au depart', sm(H) == sm(G) and exn(H) == exn(G), (exn(H), exn(G)))
+H.execute('EXADD("Frog", 1, "Petite", 0, "u-3") for _, a in pairs(EX) do if a.uid == "u-3" then a.con = true end end EXADD("Ants", 2, "", 0, "u-4")'); exs()
+check('une naissance et une colonie chez l\'hote : faites chez l\'invite, meme nom, meme sexe', exn(H) == exn(G) and sm(H) == sm(G) and len(exn(G)) == 4, (exn(H), exn(G)))
+H.execute('for e, a in pairs(EX) do if a.uid == "u-3" then W.exhibits:KillAnimal(e) end end for e, a in pairs(EX) do if a.uid == "u-1" then EX[e] = nil end end'); exs()
+check('une mort et une vente chez l\'hote : ils partent chez l\'invite, le mort est dans sa liste des morts', exn(H) == exn(G) and G.eval('#EXDEAD') == 1, (exn(H), exn(G), G.eval('#EXDEAD')))
+H.execute('EXADD("Frog", 0, "Un", 0, "h-9")'); G.execute('EXADD("Frog", 0, "Autre", 0, "g-9")'); n = G.eval('MPZ.Exhibit.nMade'); exs()
+check('le meme animal fait par chaque jeu : il prend le nom de l\'hote, rien n\'est refait', exn(H) == exn(G) and G.eval('MPZ.Exhibit.nMade') == n, (exn(H), exn(G)))
+G.execute('EXADD("Frog", 0, "Tout neuf", 0, "g-10") MPZ.Exhibit.Summary(tostring)'); exs(5); b = any('Tout' in x for x in str(G.eval('(function() local s = "" for _, a in pairs(EX) do s = s .. a.sName end return s end)()')).split('\n'))
+check('un animal que l\'invite vient de poser n\'est pas enleve aussitot', b); exs(); check('... enleve si l\'hote ne l\'a toujours pas', exn(H) == exn(G), (exn(H), exn(G)))
+r = G.eval('GIVE')('EXA||p|'); check('une liste incomplete n\'enleve rien', len(exn(G)) == len(exn(H)), (r, exn(G)))
+G.execute('NREST = 0'); H.execute('EXADD("Frog", 0, "Trop", 0, "h-11")')
+for _ in range(6): exs()
+check('plus de place dans le vivarium de l\'invite : cinq essais, puis le zoo sera demande', G.eval('MPZ.Exhibit.Failed()') == 1 and G.eval('#ASK') == a0, (G.eval('MPZ.Exhibit.Failed()'), G.eval('#ASK')))
+bad = [G.eval('GIVE')(m) for m in ('EXA|x||', 'EXA|a~8.00,2.00,3.00#5.1~Dragon~0~0~n||', 'EXA|a~1.00,2.00,3.00#10.1~Frog~0~0~n||')]; check('un message absurde n\'arrete rien', all(x.startswith('OK|EXA|0') for x in bad), bad)
 G.execute('MPZ.Twin.Uninstall()'); check('la session finie, plus aucun de ces messages n\'est ecoute', G.eval('MPZ.Coop.H.TWINA') is None)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

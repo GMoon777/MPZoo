@@ -57,6 +57,7 @@ end
 -- the animals of the exhibits (a birth or a death there is the host's alone: the guest's game is told not to decide any)
 -- WRITTEN WITHOUT THE GAME (22/12/2026)
 local function exhibits()
+  if MPZ.Exhibit and not MPZ.bNoTwin then return MPZ.Exhibit.Summary(hash) end   -- (one by one, exhibit.lua puts them right)
   -- counted by species (the game's own count for each exhibit): an animal added during the game may not carry the same id in
   -- every game, and the exhibits have no order
   local t, n = {}, 0
@@ -144,6 +145,11 @@ MPZ.Coop.H.DRIFT = function(a)
         local now = api.time.GetTotalTimeUnscaled()
         if M.tBad[k] == 2 then MPZ.Coop.N.send("DRIFTQ") M.nListAsked = now end
         bList = M.nListAsked ~= nil and now - M.nListAsked < 90
+      end
+      -- the animals of the exhibits: made and taken away one by one (exhibit.lua). The zoo is asked for only when one could not be made
+      if k == "exhibits" and MPZ.Exhibit and not MPZ.bNoTwin then
+        if M.tBad[k] % 3 == 2 then MPZ.Coop.N.send("EXQ") end
+        bList = M.tBad[k] < 30 and MPZ.Exhibit.Failed() == 0
       end
       -- the staff: named, hired and sent away as in the host's list (staffsync.lua). The zoo is asked for only when that did not help
       if k == "staff" then
@@ -324,6 +330,10 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       if MPZ.nDriftGen ~= nGen then return end
       if ok and r then
         if M.tMine and M.tMine.parts ~= r.parts then M.nChg = (M.nChg or 0) + 1 end
+        if M.tMine and not MPZ.sCoopPeer and MPZ.Twin and not MPZ.bNoTwin and not (MPZ.Link and MPZ.Link.bHostSyncing) then   -- a birth, a death: the guests know at once
+          if M.tMine.animals ~= r.animals and r.animals ~= "?" then MPZ.Coop.N.send(MPZ.Coop.H.DRIFTQ()) end
+          if M.tMine.exhibits ~= r.exhibits and r.exhibits ~= "?" and MPZ.Exhibit then MPZ.Coop.N.send(MPZ.Coop.H.EXQ()) end
+        end
         M.tMine = r
       elseif not ok then M.sErr = tostring(r) end
       tNext = api.time.GetTotalTimeUnscaled() + 5
