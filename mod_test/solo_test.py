@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -233,6 +233,21 @@ if 'own' in DO:
     r = ctrl('Undo'); time.sleep(1.5); N = "(function() local n = 0 for id = 1, 30000 do if api.world.GetWorldAPIs().placement:GetPartResourceName(id) == '%s' then n = n + 1 end end return n end)()" % ALOE; h = val(1, 'tostring(MPZ.OwnUndo.nWarned)')
     while h == 'nil' and r: r = ctrl('Undo'); time.sleep(1); h = val(1, 'tostring(MPZ.OwnUndo.nWarned)')
     n1 = val(1, N); r2 = ctrl('Undo'); check('plus rien a moi : prevenu, puis appuyer encore n\'enleve que la derniere action de l\'autre', h != 'nil' and int(val(1, N)) == int(n1) - 1 and val(1, HAS % d) == 'nil' and val(1, HAS % c) == ALOE, (h, n1, val(1, N), r, r2)); print('  ', val(1, 'MPZ.OwnUndo.State()'), r, r2); check('le zoo n\'est pas renvoye, aucune erreur', val(1, SYNCS) == n0 and errors() == e0, (val(1, SYNCS), errors()))
+if 'cash' in DO:
+    # in a zoo where money counts and a demolition gives back three quarters of the price (most careers): Ctrl+Z gives back what the action cost
+    MON = 'string.format("%.2f", api.world.GetWorldAPIs().money:GetCash())'; F = 'FAC_Guest_Toilet'
+    val(1, "(function() local m = api.world.GetWorldAPIs().money m:SetUnlimitedCash(false) m:SetRefundMultiplier(0.75) MPZ.SoloC = nil return 1 end)()")
+    def undo(own): k = len(g.got); lua(1, 'MPZ.bNoOwnUndo = %s api.undo.Undo() return 1' % ('nil' if own else 'true'), 3); settle(4)
+    def other(n): k, _ = tell('PARTS|' + '\x1d'.join(['PLACE', str(980000 + n), 'Plant_Candelabra_Aloe_Medium_01', str(24 + 2 * n), '2.25', '-430', '0', '0', '1', '0', '1', '0', '1'])); g.wait('OK|PARTS', 15, k); settle(1)
+    def cash(): return float(val(1, MON))
+    def run(name, fn):
+        a0 = cash(); time.sleep(4); a1 = cash(); fn(); a2 = cash(); undo(False); a3 = cash(); fn(); a4 = cash(); other(run.n); run.n += 1; b1 = cash(); undo(True); b2 = cash(); print('   %s : derive en 4 s %.2f ; action %.2f, annulee par le jeu %.2f ; action %.2f, reprise a part %.2f' % (name, a1 - a0, a2 - a1, a3 - a2, a4 - a3, b2 - b1)); return (a3 - a2) - (b2 - b1)
+    run.n = 0
+    d1 = run('pose', lambda: (act(1, "sOp='PLACE',sName='%s',x=20,y=2.25,z=-380" % F), settle(2)))
+    act(1, "sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',x=20,y=2.25,z=-440"); settle(2); q = val(1, 'MPZ.nLanPart')
+    d2 = run('demolition', lambda: (act(1, "sOp='DELETE'", 'MPZ.nLanPart=%s' % q), settle(2)))
+    check('Ctrl+Z a part rend le meme argent que celui du jeu', abs(d1) < 3 and abs(d2) < 3, (d1, d2))
+    lua(1, 'MPZ.bNoOwnUndo = nil return 1', 2); val(1, "(function() local m = api.world.GetWorldAPIs().money m:SetUnlimitedCash(true) return 1 end)()")
 if 'ride' in DO:
     # a track that came out otherwise in the other game: it is told whole, and only what differs is changed (trackmsg.lua, M.Fix)
     PR = "(function() local e = MPZ.SetSync.RideAt('%s') return MPZ.TrackMsg.Print(api.track.GetTrackHolder(e)) end)()"; ENDS = "(function() local t = api.track.GetFreeEnds(api.track.GetTrackHolder(MPZ.SetSync.RideAt('%s'))) local n = 0 for _ in pairs(type(t) == 'table' and t or {}) do n = n + 1 end return n end)()"
