@@ -106,6 +106,21 @@ for sApi, t in pairs(tCalls) do
             local s = #r .. " offered: " .. table.concat(r, ", ")
             if s ~= M.sOffered then M.sOffered = s L(s) end
           end)
+          -- (the game's tool takes the first wall on the line of sight, and the ground under the cursor only where there is no wall: a habitat clicked
+          -- across another one's wall would be the other one. Seen in its code only; the log tells whether that is what happens, 28/12/2026)
+          pcall(function()
+            local m = W.ModeHelperComponent:GetCurrentMode(require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
+            if type(m) ~= "table" or type(m.SpatialRayCast) ~= "function" or type(m.PhysicsRayCast) ~= "function" then return end
+            local t = {}
+            t.RayStart, t.RayDir = require("Helpers.RaycastUtils").GetCursorRaycast(m.inputManagerAPI, m.cameraModeManager, false)
+            if not t.RayStart then return end
+            local w, p = m:SpatialRayCast(t), m:PhysicsRayCast(t)
+            local eWall = w and W.habitatboundary:GetHabitatEntityFromBoundarySpatialEntity(w)
+            local eGround = p and W.habitat:GetHabitatContainingPoint(p, true)
+            local function name(e) return e and tostring(api.ui2.GetEntityName(e)) or "none" end
+            local s = "clicked: wall of " .. name(eWall) .. ", ground of " .. name(eGround) .. (eWall and eGround and eWall ~= eGround and " (NOT THE SAME)" or "")
+            if s ~= M.sClicked then M.sClicked = s L(s) end
+          end)
         else s = enc(v) end
         if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
         a[i] = s
