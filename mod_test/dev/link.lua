@@ -576,6 +576,13 @@ M.WatchArrivalWait = function()
   if not bDone and t - w.t0 > 300 then bDone, sWhy = true, "5 minutes went by" end
   if not bDone then return end
   M.tArrivalWait = nil
+  -- all in their habitat or their exhibit: made one by one in the other games, nobody loads the zoo (twin.lua, exhibit.lua)
+  if sWhy == "the new animals are in their habitat" and MPZ.Twin and MPZ.Exhibit and not MPZ.bNoTwin and M.sHostMode ~= "ScenarioCareer" then
+    if M.sRole == "host" then L("new animals: the other players' games make them") return end
+    local okG, bGiven = pcall(MPZ.Twin.Give, w.tGuids, M.nHubSpent, M.nHubSpentCc)
+    if okG and bGiven then return end
+    if not okG then L("new animals not told: " .. tostring(bGiven)) MPZ.Twin.tGive = nil end
+  end
   L("new animals: the zoo goes to the others (" .. sWhy .. ")")
   if M.sRole == "host" then
     announce("L'hôte a fait venir des animaux du hub : tout le monde reçoit son zoo à jour.", "The host brought animals from the hub: everybody gets its zoo up to date.")
@@ -589,6 +596,14 @@ M.WatchArrivalWait = function()
     M.sWhyShare = "animals brought from the hub"
     M.bHandoffPending = true   -- once the others' actions of meanwhile are applied (Tick)
   end
+end
+-- the host has the animals this guest brought / could not make them (bPaid: it took what they cost off the money already)
+M.GiveDone = function() M.nHubSpent, M.nHubSpentCc = nil, nil send("HANDOFF|PLACED") end
+M.GiveFailed = function(bPaid)
+  if bPaid then M.nHubSpent, M.nHubSpentCc = nil, nil end
+  send("HANDOFF|PLACING")
+  M.sWhyShare = "animals brought from the hub"
+  M.bHandoffPending = true
 end
 -- A guest brought animals back: its zoo, now up to date and holding them, becomes the shared one. The host pauses everyone,
 -- takes the guest's zoo, then sends it to the other guests; the buyer keeps its zoo (same ids: its session starts again).
@@ -635,6 +650,7 @@ M.OnHandoff = function(a, k)
       local kNow = M.Bringing()
       if kNow == nil or kNow == k then M.tPlacing = { [k] = now() }
       else sendTo(k, "HANDOFF|DENY|" .. M.BringerName(kNow)) end   -- both clicked at the same moment
+    elseif c == "PLACED" then if M.tPlacing then M.tPlacing[k] = nil end
     elseif c == "ASK" then
       -- another player's animals are on their way to everybody, or this one's: that zoo first. A zoo handed over now would erase them
       local kNow = M.Bringing()

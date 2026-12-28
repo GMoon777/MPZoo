@@ -121,7 +121,7 @@ local function ask(sWhy)
   L("the zoos differ (" .. sWhy .. "), asking the host for its zoo")
   -- (not while this guest's animals from the hub wait to be shared: the host's zoo would erase them)
   local K = MPZ.Link
-  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync("the zoos differ: " .. sWhy) end
+  if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not (MPZ.Twin and MPZ.Twin.tGive) then K.Resync("the zoos differ: " .. sWhy) end
 end
 MPZ.Coop.H.DRIFT = function(a)
   M.nRecv = M.nRecv + 1
@@ -170,7 +170,7 @@ MPZ.Coop.H.DRIFT = function(a)
         M.nAsked = M.nAsked + 1
         L("the exhibits differ (" .. M.sLast .. "), asking the host for its zoo")
         local K = MPZ.Link
-        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt then K.Resync("the exhibits differ: " .. tostring(M.sLast)) end
+        if K and K.sRole == "guest" and not K.tArrivalWait and not K.bHandoffPending and not K.sHandoff and not K.tShareAt and not (MPZ.Twin and MPZ.Twin.tGive) then K.Resync("the exhibits differ: " .. tostring(M.sLast)) end
       end
     elseif M.bAuto then ask(M.sLast) end
   end
@@ -190,7 +190,7 @@ MPZ.Coop.H.DRIFTQ = function()
   return "DRIFTA|" .. table.concat(r, ",") .. "|" .. table.concat(d, ",")
 end
 -- this player's new animals (hub) are not in the host's zoo yet: neither removed here, nor a reason to ask for the host's zoo
-local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt) and true or false end
+local function sharing() local K = MPZ.Link return K and K.sRole == "guest" and (K.tArrivalWait or K.bHandoffPending or K.sHandoff or K.tShareAt or MPZ.Twin and MPZ.Twin.tGive) and true or false end
 M.Sharing = sharing
 MPZ.Coop.H.DRIFTA = function(a)
   M.nListAsked = nil

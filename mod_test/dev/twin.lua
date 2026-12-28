@@ -8,10 +8,13 @@
 --   TWINA|guid~habitat~gender~adult~species~x,y,z~colour~pattern~name;...|guid,...   those the host's game has in a habitat | those not in one yet
 --   GENEQ|guid,...                          a guest asks for the genes of the twins it made
 --   GENEA|guid~72 genes~age in seconds~12 more;...
+-- A guest that brought animals from the hub has the host make them the same way, instead of handing its whole zoo over:
+--   NEWA|number|cash|credits|guid~habitat~...;...   what it spent there, its animals (its own GUIDs)
+--   NEWB|number|guid~guid at the host's;...|how many could not be made      it calls them by the host's from then on; one that failed: its zoo is handed over
 if MPZ.Twin and MPZ.Twin.Uninstall then pcall(MPZ.Twin.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
-local T = { tName = {}, tHere = {}, tTry = {}, tWait = {}, tLook = {}, tJobs = {}, tRec = {}, tDone = {}, tAsked = {}, nMade = 0, nWritten = 0, nRead = 0 }
+local T = { tName = {}, tHere = {}, tTry = {}, tWait = {}, tLook = {}, tJobs = {}, tRec = {}, tDone = {}, tAsked = {}, tMade = {}, tFrom = {}, tBills = {}, nMade = 0, nWritten = 0, nRead = 0 }
 MPZ.Twin = T
 MPZ.nTwinGen = (MPZ.nTwinGen or 0) + 1
 local nGen = MPZ.nTwinGen
@@ -61,7 +64,7 @@ T.Describe = function(e, g)
   return s
 end
 -- Called by a handler (it waits for the game). -> its entity, its GUID here; nil and why
-T.Make = function(s)
+T.Make = function(s, bNew)   -- bNew: another player's, it gets a name of this game (the host's)
   local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^([%w%-]+)~([^~]+)~(%d+)~([01])~([%w_]+)~([^~]+)~([^~]+)~([^~]+)~([^~]*)$")
   if not g then return nil, "not understood" end
   local h = MPZ.SetSync and MPZ.SetSync.Find(sKey)
@@ -93,7 +96,8 @@ T.Make = function(s)
   local sHere = tostring(A:EntityIDToAnimalGUID(e))
   -- (the game's record keeps the look it chose itself, the library finds the animal by that one)
   pcall(function() T.tLook[sHere] = { A:GetAppearancePatternValue(e), A:GetAppearanceColourValue(e) } end)
-  T.Name(sHere, g)
+  if bNew then g = sHere else T.Name(sHere, g) end
+  T.tMade[g] = true
   local fName = MPZ.SetSync.tPrev and MPZ.SetSync.tPrev["animals:SetName"] or A.SetName
   if sName ~= "" then pcall(fName, A, e, sName) end
   local okC, errC = pcall(function() A:SetAppearanceColourValue(e, tonumber(sCol)) A:SetAppearancePatternValue(e, tonumber(sPat)) end)
@@ -140,6 +144,71 @@ MPZ.Coop.H.TWINA = function(a)
   for g in tostring(a[3] or ""):gmatch("[^,]+") do T.tTry[g] = math.max(0, (T.tTry[g] or 1) - 1) T.tKept[g] = T.tKept[g] or now() end   -- (in storage or in a crate there: made once it is out)
   if MPZ.Drift then MPZ.Drift.tMine = nil if MPZ.Drift.tBad then MPZ.Drift.tBad.animals = 0 end end
   return "OK|TWINA|" .. n
+end
+
+---------------------------------------------------------------- those a guest brought
+-- guest: tGuids, what the game had it place. -> false: not for this way (one is in an exhibit, or not in its habitat): its zoo is handed over
+T.Give = function(tGuids, nCash, nCc)
+  local mine, r, want = live(), {}, {}
+  for _, g in ipairs(tGuids or {}) do
+    local s = MPZ.GuidShared(g)
+    local d = mine[s] and T.Describe(mine[s], s)
+    if not d then L("animal " .. s:sub(1, 8) .. " cannot go to the host by itself") return false end
+    r[#r + 1] = d want[s] = true
+  end
+  if #r == 0 or #r > 60 then return false end
+  T.tGive = { want = want, id = string.format("%.0f", now() * 1000), t = now(), n = 0 }
+  for i = 1, #r, 5 do
+    T.tGive.n = T.tGive.n + 1
+    MPZ.Coop.N.send(string.format("NEWA|%s-%d|%.0f|%.0f|%s", T.tGive.id, T.tGive.n, i == 1 and (nCash or 0) or 0, i == 1 and (nCc or 0) or 0, table.concat(r, ";", i, math.min(i + 4, #r))))
+  end
+  L(#r .. " new animal(s) told to the host, its zoo stays as it is")
+  return true
+end
+-- the host did not make them (or never answered): the zoo of this player goes to everybody, as before
+local function giveUp(sWhy)
+  local bPaid = T.tGive and T.tGive.bPaid
+  T.tGive = nil
+  L("the host did not make the new animals (" .. sWhy .. "): this zoo is handed over")
+  if MPZ.Link and MPZ.Link.GiveFailed then MPZ.Link.GiveFailed(bPaid) end
+end
+MPZ.Coop.H.NEWA = function(a)
+  if guest() then return "REFUSED|NEWA|guest" end
+  local k, id, r, nBad = MPZ.Coop.From(), tostring(a[2]), {}, 0
+  local sBill = k .. "/" .. id
+  if T.tBills[sBill] then return T.tBills[sBill] end
+  T.tBills[sBill] = "OK|NEWA"
+  local c, cc = tonumber(a[3]) or 0, tonumber(a[4]) or 0
+  -- (below 0: spent; above: it sold animals there)
+  if c == c and math.abs(c) < 1e9 and c ~= 0 then pcall(function() W.money:SetCash(W.money:GetCash() + c) end) end
+  if cc == cc and math.abs(cc) < 1e7 and cc ~= 0 then pcall(function() W.money:SetConservationCredits(W.money:GetConservationCredits() + cc) end) end
+  L(string.format("guest %s brought animals: %.0f cash, %.0f credits", tostring(k), c, cc))
+  for s in tostring(a[5] or ""):gmatch("[^;]+") do
+    local g = s:match("^([^~]+)~")
+    local e, sHere = T.Make(s, true)
+    if MPZ.nTwinGen ~= nGen then return "OK|NEWA|stopped" end
+    if e then r[#r + 1] = g .. "~" .. sHere T.tFrom[sHere] = k
+    else nBad = nBad + 1 L("animal " .. tostring(g):sub(1, 8) .. " of guest " .. tostring(k) .. " could not be made here: " .. tostring(sHere)) end
+  end
+  local sOut = "NEWB|" .. id .. "|" .. table.concat(r, ";") .. "|" .. nBad
+  T.tBills[sBill] = sOut
+  return sOut
+end
+MPZ.Coop.H.NEWB = function(a)
+  local G = T.tGive
+  if not guest() or not G or tostring(a[2]):match("^(.-)%-%d+$") ~= G.id then return "OK|NEWB|late" end
+  G.bPaid, G.t = true, now()
+  for x, y in tostring(a[3] or ""):gmatch("([^~;]+)~([^~;]+)") do
+    if G.want[x] then T.Name(x, y) G.want[x] = nil L("animal " .. x:sub(1, 8) .. " is " .. y:sub(1, 8) .. " at the host's") end
+  end
+  if (tonumber(a[4]) or 0) > 0 then giveUp(a[4] .. " not made") return "OK|NEWB|given up" end
+  if next(G.want) == nil then
+    T.tGive = nil
+    L("the host has all the new animals, nobody loaded the zoo")
+    if MPZ.Link and MPZ.Link.GiveDone then MPZ.Link.GiveDone() end
+  end
+  if MPZ.Drift then MPZ.Drift.tMine = nil end
+  return "OK|NEWB"
 end
 
 ---------------------------------------------------------------- genes and age
@@ -238,10 +307,10 @@ T.Step = function()
   if #tRun > 0 then if tLib.find(s) == 1 then T.tRun = tRun else for _, x in ipairs(tRun) do again(x.j, "no search now") end end end
 end
 MPZ.Coop.H.GENEQ = function(a)
-  if guest() or not T.Ready() then return "OK|GENEQ|0" end
+  if not T.Ready() then return "OK|GENEQ|0" end
   local mine, r, k = live(), {}, MPZ.Coop.From()
   for g in tostring(a[2] or ""):gmatch("[^,]+") do
-    if mine[g] and #r < 5 then
+    if mine[g] and #r < 5 and (not T.tMade[g] or T.tDone[g]) then   -- (one made here that still lacks its own: asked again later)
       if T.tRec[g] then r[#r + 1] = record(g, mine[g], T.tRec[g]) else T.Job({ g = g, sKind = "read", k = k }) end
     end
   end
@@ -249,30 +318,31 @@ MPZ.Coop.H.GENEQ = function(a)
   return "OK|GENEQ|0"
 end
 MPZ.Coop.H.GENEA = function(a)
-  if not guest() or not T.Ready() then return "OK|GENEA|0" end
+  if not T.Ready() then return "OK|GENEA|0" end
+  local k = MPZ.Coop.From()
   local n = 0
   for s in tostring(a[2] or ""):gmatch("[^;]+") do
     local g, sGenes, sAge, sTail = s:match("^([^~]+)~([0-3]+)~([%d%.]+)~(%x+)$")
     local nAge = tonumber(sAge)
     -- (only a twin made here is ever changed)
-    if g and T.tHere[g] and #sGenes == 72 and #sTail == 24 and nAge and nAge < 1e7 and not T.tDone[g] then
+    if g and T.tMade[g] and (guest() or T.tFrom[g] == k) and #sGenes == 72 and #sTail == 24 and nAge and nAge < 1e7 and not T.tDone[g] then
       T.Job({ g = g, sKind = "write", sGenes = sGenes, nAge = nAge, t0 = now(), sTail = sTail:lower() })
       n = n + 1
     end
   end
   return "OK|GENEA|" .. n
 end
--- guest: asks for those its twins still lack
+-- asks for those the animals made here still lack: a guest its host, the host the guest that brought them
 T.AskGenes = function()
-  local mine, r = live(), {}
-  for g in pairs(T.tHere) do
-    if #r < 5 and mine[g] and not T.tDone[g] and (T.tAsked[g] or 0) < 12 then
+  local mine, r, kTo = live(), {}, nil
+  for g in pairs(T.tMade) do
+    if #r < 5 and mine[g] and (guest() or T.tFrom[g] and (not kTo or kTo == T.tFrom[g])) and not T.tDone[g] and (T.tAsked[g] or 0) < 12 then
       local bJob = false
       for _, j in ipairs(T.tJobs) do if j.g == g then bJob = true end end
-      if not bJob then T.tAsked[g] = (T.tAsked[g] or 0) + 1 r[#r + 1] = g end
+      if not bJob then T.tAsked[g] = (T.tAsked[g] or 0) + 1 r[#r + 1] = g kTo = T.tFrom[g] end
     end
   end
-  if #r > 0 then MPZ.Coop.N.send("GENEQ|" .. table.concat(r, ",")) end
+  if #r > 0 then if guest() then MPZ.Coop.N.send("GENEQ|" .. table.concat(r, ",")) else MPZ.Coop.N.send_to(kTo, "GENEQ|" .. table.concat(r, ",")) end end
 end
 T.State = function() return string.format("twins=%d made=%d read=%d written=%d jobs=%d search=%s", T.Count(), T.nMade, T.nRead, T.nWritten, #T.tJobs, tostring(T.sSearch)) end
 MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -281,13 +351,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
     if not MPZ.bFrozen and not (MPZ.Link and MPZ.Link.bHold) then
       local ok, err = pcall(T.Step)
       if not ok and err ~= T.sErr then T.sErr = err T.tRun = nil L("error " .. tostring(err)) end
-      if guest() and now() >= tAsk then tAsk = now() + 10 pcall(T.AskGenes) end
+      if now() >= tAsk then tAsk = now() + 10 if next(T.tMade) then pcall(T.AskGenes) end end
+      if T.tGive and now() - T.tGive.t > 60 then giveUp("no answer") end
     end
     if api.task.YieldFrame() then return end
   end
 end)
 T.Uninstall = function()
   MPZ.nTwinGen = MPZ.nTwinGen + 1
-  if MPZ.Coop and MPZ.Coop.H then for _, k in ipairs({ "TWINQ", "TWINA", "GENEQ", "GENEA" }) do MPZ.Coop.H[k] = nil end end
+  if MPZ.Coop and MPZ.Coop.H then for _, k in ipairs({ "TWINQ", "TWINA", "GENEQ", "GENEA", "NEWA", "NEWB" }) do MPZ.Coop.H[k] = nil end end
 end
 return "twin ready, genes " .. (bLib and "yes" or "no")

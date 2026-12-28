@@ -108,6 +108,26 @@ check('un message absurde ne fabrique rien et n\'arrete rien', G.eval('MADE') ==
 r = G.eval('GIVE')('GENEA|old-1~%s~5~%s' % ('0' * 72, '00' * 12)); run(3); check('les genes d\'un animal qui n\'est pas un jumeau ne sont jamais touches', r == 'OK|GENEA|0' and G.eval('(function() for e, x in pairs(AN) do if x.g == "old-1" then return x.sGenes end end end)()') == GENES, r)
 G2 = game(7000, True); G2.execute('LIB.blind = true MPZ.Link = { sRole = "guest", Resync = function() ASK = 1 end }'); G2.eval('GIVE')('TWINA|a-1~1.00,2.00,3.00#10.1~1~1~Lion~1,2,3~0.5~0.5~n|'); G2.eval('GIVE')('GENEA|a-1~%s~5~%s' % ('0' * 72, '00' * 12)); G2.execute('TICK(1500)')
 check('la bibliotheque ne le trouve pas : quatre essais, puis il garde les genes du jeu', G2.eval('LIB.n') == 4 and G2.eval('#MPZ.Twin.tJobs') == 0 and not G2.eval('ASK'), (G2.eval('LIB.n'), G2.eval('#MPZ.Twin.tJobs')))
+# ---- animals a guest brought from the hub
+ALL = "(function() local r = {} for _, e in ipairs(W.animalsDataHelpers:GetAllAnimalEntities(1)) do local x = AN[e] if not x.bDead then r[#r + 1] = MPZ.GuidOf(e) .. x.sName .. x.sSpecies .. x.col end end table.sort(r) return table.concat(r, ' ') end)()"
+for L in (H, G): L.execute('CASH, CC = 1000, 50 W.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH = v end, GetConservationCredits = function() return CC end, SetConservationCredits = function(_, v) CC = v end } AN = {}')
+G.execute('DONE, FAILED = 0, nil MPZ.Link.GiveDone = function() DONE = DONE + 1 end MPZ.Link.GiveFailed = function(b) FAILED = tostring(b) end')
+def bring(names, fail=False):
+    G.execute('BR = {}')
+    for i, n in enumerate(names): G.execute('ADD({ g = "%s", sSpecies = "Boar", nG = 0, bAdult = true, h = 5900, x = %d, y = 0, z = 3, col = 0.3, pat = 0.6, sName = "%s", sGenes = "%s", nAge = 7200, sTail = "0102030405060708090a0b0c" }) BR[#BR + 1] = "%s"' % (n, 2 + i, n, GENES, n))
+    r = G.eval('MPZ.Twin.Give(BR, -300, -7)'); return r
+bring(['b%d' % i for i in range(1, 8)]); a = G.eval('MPZ.Drift.Sharing()'); lists(); pump()
+check('sept animaux ramenes du hub par un invite : l\'hote les fabrique, meme nom partout', a and H.eval(ALL) == G.eval(ALL) and len(H.eval(ALL).split()) == 7, (H.eval(ALL), G.eval(ALL)))
+check('... payes une seule fois, et la zone de partage est rendue', (H.eval('CASH'), H.eval('CC')) == (700, 43) and G.eval('DONE') == 1 and not G.eval('MPZ.Drift.Sharing()') and G.eval('FAILED') is None, (H.eval('CASH'), H.eval('CC'), G.eval('DONE')))
+H.execute('for e, x in pairs(AN) do GQ = MPZ.GuidOf(e) end'); r = H.eval('GIVE')('GENEQ|' + H.eval('GQ')); check('... un animal qui attend encore ses genes ne les donne pas a un autre invite', str(r).startswith('OK|GENEQ|0'), r)
+run(80); s = str(H.eval('(function() local s = "" for _, x in pairs(AN) do s = s .. x.sGenes .. ":" .. math.floor(x.nAge / 60) .. " " end return s end)()')).split()
+check('... puis leurs genes et leur age', len(s) == 7 and all(x.startswith(GENES + ':12') for x in s), s[:2])
+n = H.eval('MADE'); w = [x for x in WIRE if x.startswith('NEWA|')][-2]; H.eval('GIVE')(w); check('le meme message recu deux fois ne fait rien de plus', H.eval('MADE') == n and H.eval('CASH') == 700, (n, H.eval('MADE'), H.eval('CASH')))
+lists(); check('les listes sont pareilles, personne ne charge le zoo', named(G) == named(H) and G.eval('#ASK') >= 0 and G.eval('MADE') == 0, (named(H), named(G)))
+H.execute('BROKEN = true'); bring(['c1']); pump(); check('l\'hote ne peut pas le faire : le zoo de l\'invite est partage comme avant, sans payer deux fois', G.eval('FAILED') == 'true' and H.eval('CASH') == 400, (G.eval('FAILED'), H.eval('CASH')))
+H.execute('BROKEN = nil'); G.execute('FAILED = nil'); bring(['d1']); G.execute('OUT = {} TICK(700)'); check('l\'hote ne repond pas pendant une minute : pareil, et rien n\'est paye', G.eval('FAILED') == 'nil' and H.eval('CASH') == 400, (G.eval('FAILED'), H.eval('CASH')))
+check('un animal qui n\'est pas dans un habitat : pas par ce chemin', G.eval('MPZ.Twin.Give({ "unknown" }, 0, 0)') is False)
+G.execute('OUT = {}')
 # ---- the exhibits
 def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())
 def exs(t=20):
