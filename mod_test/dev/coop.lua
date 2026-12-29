@@ -5108,7 +5108,7 @@ end
 -- game fills a tank that is closed again by itself, but with new water (10 degrees in place of 20, measured in the real game, 29/12/2026)
 HD.lakeAlike = function(s1, s2) return tostring(s1):gsub("^v[^~]*", "") == tostring(s2):gsub("^v[^~]*", "") end
 HD.lakeProps = function(sAt) local ok, s = pcall(HD.lakeAsMsg, sAt) return ok and s and s:match("^LAKE|add|([^|]*)") or nil end
-HD.lakeAgain = function(a)
+HD.waterBack = function(a)
   local sAt, sWant = tostring(a[3]), tostring(a[4])
   local n = 0
   while not HD.lakeNear(sAt) and n < 90 do coroutine.yield() n = n + 1 end
@@ -5132,7 +5132,7 @@ HD.lakeAgain = function(a)
 end
 H.LAKE = function(a)
   if not tGtPrev.PreviewLakeAddition then return "REFUSED|LAKE|no water tool" end
-  if a[2] == "again" then acquire() return HD.lakeAgain(a) end
+  if a[2] == "again" then acquire() return HD.waterBack(a) end
   acquire() wait(idle0) strokeEnd()
   local cl
   if a[2] == "add" then

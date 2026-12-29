@@ -87,7 +87,7 @@ HD.lakeNear = function() return WATER and 7 end HD.lakesAsk = function() end HEA
 HD.lakeAsMsg = function() return WATER and "LAKE|add|v" .. WATER.x .. ",0," .. WATER.z .. "~n" .. HEAT .. "|0|fix" end
 HD.whyNot = function() return "tReasons= bGeneric= true bDisruptsLakePlacement= true" end
 local function idle0() return true end
-H.LAKE = function(a) if a[2] == "again" then return HD.lakeAgain(a) elseif a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z, h = a[3]:match("v(.-),0,(.-)~n(.*)") if STUBBORN then return "REFUSED|LAKE|no water can be put there" end WATER = N(tonumber(x), 0, tonumber(z)) HEAT = tonumber(h) else if not WATER then return "REFUSED|LAKE|none" end LASTW = { WATER, HEAT } WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
+H.LAKE = function(a) if a[2] == "again" then return HD.waterBack(a) elseif a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z, h = a[3]:match("v(.-),0,(.-)~n(.*)") if STUBBORN then return "REFUSED|LAKE|no water can be put there" end WATER = N(tonumber(x), 0, tonumber(z)) HEAT = tonumber(h) else if not WATER then return "REFUSED|LAKE|none" end LASTW = { WATER, HEAT } WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
 do local c = commitNow commitNow = function(b, s) c(b, s) if BACKAT and #b.aQ > 0 then WATER, BACKAT, HEAT = N(BACKAT.x - 1, 0, BACKAT.z), nil, 10 end end end
 HD.lastAway = function() if not LASTW then return false end WATER, HEAT, LASTW, BACKAT = LASTW[1], LASTW[2], nil, nil return true end
 function drain() BACKAT, WATER = N(OLD.x, 0, OLD.z), nil end
