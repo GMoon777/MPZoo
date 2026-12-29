@@ -83,17 +83,18 @@ WATER, REFILL, STUBBORN = nil, false, false
 function wet(b) if STUBBORN then return true end for _, q in ipairs(WATER and type(b) == "table" and b.aQ or {}) do for _, v in ipairs({ q.d.vBasePosStart, q.d.vBasePosEnd }) do if (v.x - WATER.x) ^ 2 + (v.z - WATER.z) ^ 2 < 400 then return true end end end return false end
 gt.FindLakesWithSphereCheck = function(_, v, n) return WATER and (v.x - WATER.x) ^ 2 + (v.z - WATER.z) ^ 2 < 400 and { 7 } or {} end
 gt.GetLakeFillPoint = function() return WATER end
-HD.lakeNear = function() return WATER and 7 end HD.lakesAsk = function() end
-HD.lakeAsMsg = function() return WATER and "LAKE|add|" .. WATER.x .. "," .. WATER.z .. "|0|fix" end
+HD.lakeNear = function() return WATER and 7 end HD.lakesAsk = function() end HEAT = 20
+HD.lakeAsMsg = function() return WATER and "LAKE|add|v" .. WATER.x .. ",0," .. WATER.z .. "~n" .. HEAT .. "|0|fix" end
 HD.whyNot = function() return "tReasons= bGeneric= true bDisruptsLakePlacement= true" end
 local function idle0() return true end
-H.LAKE = function(a) if a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z = a[3]:match("(.-),(.*)") WATER = N(tonumber(x), 0, tonumber(z)) else if not WATER then return "REFUSED|LAKE|none" end WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
-do local c = commitNow commitNow = function(b, s) c(b, s) if BACKAT and #b.aQ > 0 then WATER, BACKAT = BACKAT, nil end end end
+H.LAKE = function(a) if a[2] == "again" then return HD.lakeAgain(a) elseif a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z, h = a[3]:match("v(.-),0,(.-)~n(.*)") if NOFILL and NOFILL == x then return "REFUSED|LAKE|no water can be put there" end WATER = N(tonumber(x), 0, tonumber(z)) HEAT = tonumber(h) else if not WATER then return "REFUSED|LAKE|none" end WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
+do local c = commitNow commitNow = function(b, s) c(b, s) if BACKAT and #b.aQ > 0 then WATER, BACKAT, HEAT = N(BACKAT.x - 1, 0, BACKAT.z), nil, 10 end end end
+function drain() BACKAT, WATER = N(OLD.x, 0, OLD.z), nil end
 function flood(x, z, b) WATER, OLD, REFILL = N(x, 0, z), N(x, 0, z), b end
 PEERS = {}
 local function peers() return PEERS end
 local out HD.step = function() end HD.toPeer = function(k, s) SENT[#SENT + 1] = { k, s } end
-''' + cut('local function enc(v)', 'local function encList') + cut('local function v3(v)', '\n') + '\nlocal function pkgFor() end\n' + cut('local function decList(s)', '\n') + '\nHD.decList = decList\n' + cut('HD.fenceData = ', '\n-- ') + '\n' + cut('local function pv(s)', '\nend\n') + '\nend\n' + 'local hb = api.world.GetWorldAPIs().habitatboundary\n' + "MPZ.Coop.tBoundaryMap = {}\n" + cut('MPZ.Coop.tFences = {}', '-- PNAME|part|G or P|name') + r'''
+''' + cut('local function enc(v)', 'local function encList') + cut('local function v3(v)', '\n') + '\nlocal function pkgFor() end\n' + cut('local function decList(s)', '\n') + '\nHD.decList = decList\n' + cut('HD.fenceData = ', '\n-- ') + '\n' + cut('local function pv(s)', '\nend\n') + '\nend\n' + 'local hb = api.world.GetWorldAPIs().habitatboundary\n' + "MPZ.Coop.tBoundaryMap = {}\n" + 'local function prevCheckpoint() end\n' + cut('HD.lakeAlike = ', '\nH.LAKE = function(a)') + '\n' + cut('MPZ.Coop.tFences = {}', '-- PNAME|part|G or P|name') + r'''
 HD.freeHabitat = function(n) return n end
 HD.fenceKind = function() end
 local fnAfterCommit, sUncovered
@@ -239,7 +240,7 @@ if __name__ == '__main__':
                     wrong.append((me, kind, seed, r1, r2, r3, sorted((set(u[0].split('\n')) ^ want) - {''})[:4], [list(g.BAD.values())[:2] + list(g.ERR.values())[:2] for _, g in G]))
     check('%d changes of ten kinds, by the host and by a guest, taken back, made again and taken back under a fence of somebody else: the same in all three zoos' % tried, not wrong, (len(wrong), wrong[:4]))
     # the wall of a tank with water in it
-    def tank(bRefill, bStubborn, who):
+    def tank(bRefill, bStubborn, who, drain=False):
         G = [game(i, 3) for i in range(3)]
         for _, g in G:
             for x1, z1, x2, z2 in ((20, 20, 24, 20), (24, 20, 24, 24), (24, 24, 20, 24), (20, 24, 20, 20)): g.put(x1, z1, x2, z2, 'Glass')
@@ -255,11 +256,14 @@ if __name__ == '__main__':
                 for i, to, q in WAY: G[to][1].NOW += 10; G[to][1].recv(i if to == 0 else 1, q)
                 if not WAY: return
         w0 = [g.state() for _, g in G]; G[who][1].own('postaway', lambda: 0.3); run_all(); w1 = [g.state() for _, g in G]
+        for g, _ in G if drain else (): g.execute('drain()')
         for _, g in G: g.put(200, 200, 204, 200, 'Wood')
         G[who][0].execute('STUBBORN = %s' % str(bStubborn).lower()); r = G[who][1].undoOwn(); run_all()
-        return r, w0, w1, [g.state() for _, g in G], [g.WATER is not None for _, g in G], [list(g.ERR.values()) + list(g.BAD.values()) for _, g in G]
+        return r, w0, w1, [g.state() for _, g in G], [g.WATER is not None and g.HEAT == 20 for _, g in G], [list(g.ERR.values()) + list(g.BAD.values()) for _, g in G]
     got = [tank(b, False, w) for b in (True, False) for w in (0, 1)]
     check('the wall of a tank put back while the water stands: made, and every zoo has its water after it', all(r == 'done' and w1[0] != w0[0] and all(set(w0[0].split('\n')) <= set(x.split('\n')) for x in u) and len(set(u)) == 1 and w == [True] * 3 and not any(e) for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
+    got = [tank(True, False, w, True) for w in (0, 1)]
+    check('... the water ran out when the wall went: the same, not the new cold water the game fills in', all(r == 'done' and w == [True] * 3 and not any(e) and len(set(u)) == 1 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     got = [tank(True, True, w) for w in (0, 1)]
     check('... refused all the same: nothing is lost, the water neither', all('does not allow' in r and all(set(a.split('\n')) <= set(x.split('\n')) for a, x in zip(w1, u)) and w == [True] * 3 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     nDiff = nBad = nBack = nNo = 0; ex = ''
