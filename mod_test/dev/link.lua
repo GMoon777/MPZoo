@@ -360,8 +360,11 @@ M.Reload = function(sWhy)
   local nMin = (t - r.t0) / 60
   L(string.format("RELOAD %d after %.0f min of play (%.1f per hour), %d for this reason: %s", r.n, nMin, r.n * 60 / global.math.max(nMin, 1), r.tWhy[sKind], tostring(sWhy)))
 end
-local function whyOf(s) return (tostring(s or "no reason given"):gsub("[|%c]", " "):sub(1, 160)) end
+local function whyOf(s) return (tostring(s or "no reason given"):gsub("[|%c]", " "):gsub("%a:[\\/].-([^\\/]+%.lua)", "%1"):sub(1, 160)) end   -- (read in the others' logs: no folder of this PC)
+-- a blueprint of the player's own is being saved by the game (ownbp.lua): it is told first, then the zoo is saved
+local function blueprintSaved() local n = 0 while MPZ.OwnBp and MPZ.OwnBp.bSaving and n < 1500 do n = n + 1 global.coroutine.yield() end end
 local function hostSync()
+  blueprintSaved()
   pcall(M.Reload, M.sWhySync)
   local sWhy = whyOf(M.sWhySync or "a player joins, or the host asked")
   M.sWhySync = nil
@@ -708,6 +711,7 @@ local function handoffSend()
     if MPZ.SimSync and MPZ.SimSync.nWeather and h.sSelectedWeather == "shuffle" then api.world.GetWorldAPIs().weather:ClearWeatherOverride() MPZ.SimSync.nWeather = nil end
   end)
   N.mkdir(MPZ.sGame .. "MPZoo")
+  blueprintSaved()
   local okS = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)
   local nSize = N.fsize(sFileOs())
   MPZ.bNoSimApply = false

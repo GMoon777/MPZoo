@@ -203,6 +203,7 @@ M.Keeps = function(id, e)
   return sWhy
 end
 -- what an information board teaches, told once more after the board (setsync.lua sees these two calls and tells the others)
+M.IsBoard = function(id) local ok, b = pcall(function() return W.education:IsEducationSource(PU:PlacementIDToEntityID(id)) end) return ok and b == true end
 M.Board = function(id)
   pcall(function()
     local e = PU:PlacementIDToEntityID(id)
@@ -253,7 +254,7 @@ MPZ.Coop.H.MENDL = function(a)
     return x
   end
   -- what this player changed and the host could not be told: it is now, with the host's number
-  local tSay, tMemo, tGone = {}, { tMemo = {} }, {}
+  local tSay, tMemo, tGone, tBoard = {}, { tMemo = {} }, {}, {}
   M.bBlind = next(M.tWant) ~= nil or #M.tWantGone > 0 or next(M.tForced) ~= nil
   local tWant, tWantGone = M.tWant, M.tWantGone
   M.tWant, M.tWantGone = {}, {}
@@ -268,7 +269,7 @@ MPZ.Coop.H.MENDL = function(a)
         if not n then tMemo[id] = true end
         local ok, s, sWhy = pcall(M.Describe, id, n ~= nil, tMemo)
         tHere[id] = nil   -- (whatever comes of it, this player's part stays)
-        if ok and s then tSay[#tSay + 1] = s tGiven[n or 0] = true
+        if ok and s then tSay[#tSay + 1] = s tGiven[n or 0] = true if not n then tBoard[#tBoard + 1] = id end
         else L("not told: " .. tostring(ok and sWhy or s)) c.uncovered("a part that could not be told to the host") return "OK|MENDL|shared" end
       elseif w.n >= nSeq then M.tWant[id] = w M.bAgain = true end   -- (changed since the question)
     end
@@ -311,7 +312,7 @@ MPZ.Coop.H.MENDL = function(a)
   end
   table.sort(tDel) table.sort(tMove)
   for i = 1, #tMap, 1000 do MPZ.Coop.N.send("IDMAP|" .. table.concat(tMap, ",", i, math.min(#tMap, i + 999))) end
-  if #tSay > 0 then c.tell(1, "PARTS|" .. table.concat(tSay, "\30"), true) end
+  if #tSay > 0 then c.tell(1, "PARTS|" .. table.concat(tSay, "\30"), true) for _, id in ipairs(tBoard) do M.Board(id) end end
   if #tGone > 0 then c.tell(1, "DELETE|" .. table.concat(tGone, ","), true) end
   if #tSay + #tGone > 0 then L("told to the host, now that it has a number for it: " .. #tSay .. " changed, " .. #tGone .. " taken away") end
   L(#mine .. " parts here, " .. #theirs .. " at the host's: " .. #tDel .. " to take away, " .. #tMove .. " moved, " .. #tMake .. " to make")

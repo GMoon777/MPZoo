@@ -120,6 +120,8 @@ s = Pair(); boards(s); z = zoo(s, 60); a = s.h.globals().ADD('board', 5, 2, 5); 
 check('un panneau d\'information qui manque : fait, puis ce qu\'il enseigne est redit', s.same() and list(s.h.eval('TAUGHT').values()) == ['Boar@1', 2], (list(s.h.eval('TAUGHT').values()), s.log[-3:]))
 s = Pair(); boards(s); z = zoo(s, 60); a = s.h.globals().ADD('board', 5, 2, 5); s.h.execute('P[%d].bPic = true' % a); s.mend()
 check('... avec une image du joueur : dit impossible, comme avant', s.g.eval('MPZ.Mend.Failed()') and any('MENDX|a picture' in x for x in s.log), s.log[-3:])
+s = Pair(); boards(s); z = zoo(s, 60); b = s.g.globals().ADD('board', 5, 2, 5); s.g.execute('P[%d].sp = "Lion" NOW = NOW + 30 MPZ.Mend.Want(%d, "board")' % (b, b)); s.pump()
+check('... un panneau de l\'invite que l\'hote n\'a pas : fait, et ce qu\'il enseigne est dit', s.same() and len(list(s.g.eval('TAUGHT').values())) == 2, (list(s.g.eval('TAUGHT').values()), s.log[-4:]))
 # what cannot be described
 s = Pair(); z = zoo(s, 60); s.h.globals().ADD('FAC_Shop', 0, 0, 0); s.mend(); check('une boutique qui manque : dit impossible, le zoo sera demande', s.g.eval('MPZ.Mend.Failed()') and not s.same(), s.log[-3:]); s.g.execute('MPZ.Mend.Same()'); check('... oublie des que les zoos sont pareils', not s.g.eval('MPZ.Mend.Failed()'))
 s = Pair(); z = zoo(s, 60); s.g.execute('REFUSE = true P[%d] = nil' % z[0][1])

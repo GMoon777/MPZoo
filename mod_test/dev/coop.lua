@@ -2437,7 +2437,9 @@ rawset(undo, "CommitPreview", function(pt, ...)
           if n == ed.FlattenTerrain_Unlocked then sFlat = api.gamevolatileconfig.GetShouldFlattenTerrain() and "1" or "0"
           elseif n == ed.FlattenTerrain_LockedNeverFlatten then sFlat = "0" end
         end)
-        pcall(function() local p = rec.tBlueprint.obj:GetPosition() tBpSent = { x = p:GetX(), z = p:GetZ(), nLakes = lakeCount() } end)
+        local tHere
+        pcall(function() local p = rec.tBlueprint.obj:GetPosition() tHere = { x = p:GetX(), z = p:GetZ(), nLakes = lakeCount() } end)
+        tBpSent = tHere or tBpSent
         -- (the frame of a blueprint does not say which way it faces: two games gave the same file another front, a quarter or half a turn
         -- off. How it was moved from where the file has it is the same everywhere.)
         local okM, sMove, sNo = pcall(HD.rideMove, rec.tBlueprint.obj)
@@ -2458,6 +2460,7 @@ rawset(undo, "CommitPreview", function(pt, ...)
             HD.sKey = sKey
             if not sFile then uncovered("a blueprint of this player: " .. tostring(sNot)) return end
             out("BLUEPRINT|" .. sFile .. "|" .. sPlace:gsub("|[^|]*$", "|1") .. "|" .. sFlat .. "|0,0,0,0,0,1,0,1,0,1")
+            tBpSent = tHere or tBpSent   -- (another one may have been placed since)
           end
           for _, k in ipairs(peers()) do HD.bpWait(k, HD.atPlaces(new), sBpName) matchBlueprints(k) end
         end

@@ -42,7 +42,7 @@ M.Before = function(id, bGone, rec)
     x = {} M.tOld[id] = x
   end
   local ok, s, _, p = pcall(MPZ.Mend.Describe, id, not bGone, rec and rec.tOwnMemo or { tMemo = {} })
-  if ok and s and not (bGone and MPZ.PartSet and MPZ.PartSet.Linked and MPZ.PartSet.Linked(id, s)) then
+  if ok and s and not (bGone and MPZ.Mend.IsBoard and MPZ.Mend.IsBoard(id)) and not (bGone and MPZ.PartSet and MPZ.PartSet.Linked and MPZ.PartSet.Linked(id, s)) then
     x[bGone] = { s = s, tKeys = {} }
     for _, q in ipairs(p and p.tSets or {}) do x[bGone].tKeys[q.sKey] = true end
   else x[bGone] = false end

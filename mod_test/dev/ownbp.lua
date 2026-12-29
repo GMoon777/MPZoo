@@ -35,7 +35,7 @@ M.Hook = function(fnClear)
     return prevNew(self, ...)
   end)
 end
-M.Uninstall = function() if type(prevNew) == "function" then rawset(B, "CreateNew", prevNew) end end
+M.Uninstall = function() M.bEnd = true if type(prevNew) == "function" then rawset(B, "CreateNew", prevNew) end end
 
 local function list(f) local r = {} for _, e in pairs(f() or {}) do r[e] = true end return r end
 local function places()
@@ -46,6 +46,20 @@ M.Before = function(sPath)
   local t = places()
   t.nPaths = sPath and 0 or M.nPaths
   return t
+end
+
+-- a habitat it made, with what came with it: what stood there before is in the other zoos already (the game's own function takes all that stands
+-- in a habitat: BlueprintSaveHelper.AddHabitatToSaveSelection). -> why not, or nil
+local function habitat(sel, e, tNew, tG)
+  local HB = W.habitatboundary
+  local tParts, tGroups, tChunks = W.habitat:GetHabitatContentsForBlueprint(e)
+  if tChunks and #tChunks > 0 then return "there are paths in its habitat" end   -- (its own, or older ones: the game does not say)
+  sel:AddEntityID(e)
+  local nRoof = HB:GetRoof(e)
+  if nRoof ~= nil then sel:AddEntityID(nRoof) end
+  for p in pairs(HB:GetBoundaryObjectsForHabitat(W.habitat:GetHabitatIDFromEntityID(e)).tAttachableProps) do sel:AddEntityID(p:EntityID()) end
+  for _, id in ipairs(tParts or {}) do if tNew[id] then W.scenery:AddSceneryToBlueprintSelection(id, sel) end end
+  for _, g in ipairs(tGroups or {}) do if tG[g] then W.scenery:AddGroupToBlueprintSelection(g, sel, true) end end
 end
 
 local function idle() return not (MPZ.Link and MPZ.Link.sRole) or MPZ.Link.sState == "idle" end
@@ -64,13 +78,14 @@ local function read(tNew, tB, fnGroup)
     elseif not tG[g] then tG[g] = true W.scenery:AddGroupToBlueprintSelection(g, sel) n = n + 1 end
   end
   local tA = places()
-  for e in pairs(tA.h) do if not tB.h[e] then require("Helpers.BlueprintSaveHelper").AddHabitatToSaveSelection(sel, e) n = n + 1 end end
+  for e in pairs(tA.h) do if not tB.h[e] then local sNo = habitat(sel, e, tNew, tG) if sNo then return nil, sNo end n = n + 1 end end
   for e in pairs(tA.r) do if not tB.r[e] then sel:AddEntityID(e) n = n + 1 end end
   if n == 0 then return nil, "nothing new was found" end
   ws:RequestSaveBlueprintToFile(sVfs .. "bpout.bin", sel, true)
   local nF, bDone, bOk, sErr = 0, false, nil, nil
   repeat
-    if api.task.YieldFrame() then return nil, "" end
+    if api.task.YieldFrame() or M.bEnd then return nil, "the session is over" end   -- (nothing is asked of a zoo the player has left)
+    if MPZ.bFrozen or not idle() then return nil, "the zoo is being shared" end
     nF = nF + 1
     bDone, bOk, sErr = ws:HasSaveToFileCompleted()
   until bDone or nF > 1200
@@ -83,8 +98,10 @@ local function read(tNew, tB, fnGroup)
 end
 -- after it was made (waits: from a task). The name the file goes by, or nil and why
 M.Tell = function(tNew, tB, fnGroup, fnOut)
+  M.bSaving = true   -- (a zoo is not saved meanwhile, link.lua: the game has one answer for both, and this zoo would hold what is told after it)
   local ok, s, sWhy = pcall(read, tNew, tB, fnGroup)
-  if not ok then return nil, tostring(s) end
+  M.bSaving = false
+  if not ok then L("own blueprint: " .. tostring(s)) return nil, "an error, see the log of the game that placed it" end
   if not s then return nil, sWhy end
   M.nOut = M.nOut + 1
   local sName = string.format("%x-%x", math.floor(api.time.GetTotalTimeUnscaled() * 1000) % 0xFFFFFFF, M.nOut)
@@ -98,16 +115,20 @@ end
 M.Take = function(a, k)
   local sName, i, nOf = tostring(a[2]), math.tointeger(tonumber(a[3])), math.tointeger(tonumber(a[4]))
   if not sName:find("^%x+%-%x+$") or #sName > 40 or not i or not nOf or i < 1 or i > nOf or nOf > MAX or #tostring(a[5]) > PART or tostring(a[5]):find("[^%w+/=]") then return "REFUSED|BPFILE|not a part of a blueprint" end
-  local x = M.tIn[k]
-  if i == 1 then x = { sName = sName, nOf = nOf } M.tIn[k] = x end   -- (one at a time from each player: the blueprint follows its file)
-  if not x or x.sName ~= sName or x.nOf ~= nOf or #x ~= i - 1 then return "REFUSED|BPFILE|out of order" end
+  local t = M.tIn[k] or {}   -- (a guest gets everybody's from the host, one between the other: the last four are kept)
+  M.tIn[k] = t
+  local x
+  for j, y in ipairs(t) do if y.sName == sName then x = y if i == 1 then table.remove(t, j) end break end end
+  if i == 1 then x = { sName = sName, nOf = nOf } t[#t + 1] = x if #t > 4 then table.remove(t, 1) end end
+  if not x or x.nOf ~= nOf or #x ~= i - 1 then return "REFUSED|BPFILE|out of order" end
   x[i] = a[5]
   return "OK|BPFILE|" .. i
 end
 -- the file "@name" of player k, written here: its path for the game, or nil
 M.File = function(sName, k)
-  local x = M.tIn[k]
-  if not x or "@" .. x.sName ~= sName or #x ~= x.nOf then return nil end
+  local x
+  for _, y in ipairs(M.tIn[k] or {}) do if "@" .. y.sName == sName then x = y end end
+  if not x or #x ~= x.nOf then return nil end
   if N.blob_save(sOs("bpin.bin"), table.concat(x)) ~= 1 then return nil end
   return sVfs .. "bpin.bin"
 end

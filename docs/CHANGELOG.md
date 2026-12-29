@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.14 - a crash of the hub, blueprints of your own
+
+- **Fixed: a player's game could crash on the way back from the planet hub**, when a zoo had been shared while it was there: the session started
+  again on a zoo in the background. It now waits until the player is back in the zoo. (first found and fixed by GMoon777; reported in issue 8)
+- **Blueprints you made yourself, and those of the Workshop, reach the other players without a load.** Until now only the game's own blueprints
+  did; one of yours sent the whole zoo, or nothing at all. The others need neither the file nor the subscription. One that holds
+  paths still sends the zoo.
+- **Fixed: the track editor stopped answering** when another player built something while a piece of track was in hand. (problem found by GMoon777)
+- **An animal sent from the hub straight to an exhibit no longer sends the zoo**, twice at times.
+- **Shoals of fish are made in the other players' games**, like the other animals, with their genes and age.
+- **A missing information board is put right alone.** One of them was enough to have the whole zoo sent when an object differed. One that
+  shows a picture of yours still needs it.
+- The log of each guest tells why a zoo was loaded again. (idea of GMoon777)
+
 ## 0.5.13 - a refused construction no longer reloads the zoo
 
 - **A path, fence, hole or blueprint that another player's game refuses** (a slope a little too steep there, a place that is taken) is undone in the game that made it, and its player is told to build it again a little differently. Before, the whole zoo was sent to everybody.

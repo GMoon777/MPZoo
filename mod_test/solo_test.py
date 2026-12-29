@@ -93,7 +93,7 @@ OWNSAVE = """local W, sel = api.world.GetWorldAPIs(), api.world.GetWorldAPIs().w
  for _, e in pairs(W.facilities:GetAllHabitatsEntityIDs() or {}) do if not MPZ.Solo.hab[e] then require('Helpers.BlueprintSaveHelper').AddHabitatToSaveSelection(sel, e) end end
  MPZ.sMine = nil W.worldserialisation:RequestSaveBlueprintToFile('/run/MPZoo/mine.bin', sel, true)
  MPZ.hMine = api.task.Spawn(function() for _ = 1, 600 do api.task.YieldFrame() local b, ok = W.worldserialisation:HasSaveToFileCompleted() if b then MPZ.sMine = tostring(ok) return end end end) return 1"""
-def ownbp(path, x, z):
+def ownbp(path, x, z, trees=False):
     BP = "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=%s,fz=%s} return dofile('%st_bp2.lua')"
     def put(sPath, x, z, fx, fz):
         lua(1, "MPZ.Solo.hab = {} for _, e in pairs(api.world.GetWorldAPIs().facilities:GetAllHabitatsEntityIDs() or {}) do MPZ.Solo.hab[e] = true end MPZ.Solo.a = MPZ.Solo.snap() MPZ.sBp = '' return 1", 4); k = len(g.got)
@@ -102,6 +102,9 @@ def ownbp(path, x, z):
         settle(3); return k, r, int(val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6) or 0)
     nS = val(1, SYNCS); k, r, n = put('/run/Blueprints/%s.blueprint' % path, x, z, 0.6, 0.8); lua(1, OWNSAVE, 4); settle(2); s = val(1, 'MPZ.sMine'); undo(); settle(3)
     if not check('plan personnel tire de %s' % path, r.startswith('PLACED') and s == 'true' and n > 0, (r, s, n)): return
+    if trees:   # (plants that stood there before, in all four corners: not part of what is sent)
+        t = ['\x1d'.join(['PLACE', str(990000 + i), 'Plant_Candelabra_Aloe_Medium_01', str(x + a), '2.2', str(z - 20 + b), '0', '0', '1', '0', '1', '0', '1']) for i, (a, b) in enumerate(((9, 9), (-9, 9), (9, -9), (-9, -9), (14, 0), (-14, 0)))]
+        k, _ = tell('PARTS|' + '\x1e'.join(t)); r = g.wait('OK|PARTS', 15, k); settle(1); print('     plantes posees avant :', str(r)[:120])
     k, r, n2 = put('/run/MPZoo/mine.bin', x, z - 20, 1, 0); m = g.wait('BLUEPRINT|', 10, k); F = [told(f) for f in g.got[k:] if f.startswith('BPFILE|')]
     check('... pose par l\'outil : son contenu est envoye, puis son nom', r.startswith('PLACED') and n2 == n and m and told(m).split('|')[1] == '@' + F[0].split('|')[1] and len(F) == int(F[0].split('|')[3]), (r, n, n2, m, len(F))); print('     %d pieces, %d caracteres en %d message(s)' % (n2, sum(map(len, F)), len(F)))
     if not m or not F: undo(); return
@@ -116,7 +119,7 @@ def ownbp(path, x, z):
     check('... le meme sol (a 2 points de bord pres) et la meme eau', lk(A[0]) == lk(B[0]) and len(bad) <= 2, (A[0], B[0], bad[:4])); print('     sol different en %d points sur 49 %s' % (len(bad), bad[:4])); g.send('UNDO|%s~1' % mine); settle(6)
     check('... annule par cet autre joueur', val(1, "(function() local _, c = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return c end)()", 6) == '0'); check('... et le zoo n\'a jamais ete renvoye', val(1, SYNCS) == nS, (nS, val(1, SYNCS)))
 if 'ownbp' in DO:
-    for path in ('HabitatProps/SHL_Building_Large_01', 'Habitats/HAB_Afri_SemiAqua_M'): ownbp(path, -200, -280)
+    for path in ('HabitatProps/SHL_Building_Large_01', 'Habitats/HAB_Afri_SemiAqua_M'): ownbp(path, -200, -280, 'Habitats' in path)
 
 if 'ownreal' in DO:   # (only when asked: it writes a save of the player, "MPZ essai", and removes it)
     STEP = lambda s, w=20, end=('SAVED', 'CLICKED', 'REMOVED', 'ERROR', 'REFUSED', 'asked'): (lua(1, "MPZ.tOwn={sStep='%s'} return dofile('%st_ownbp.lua')" % (s, D), 4), wait(1, "tostring(MPZ.sOwn):match('^%u+') or tostring(MPZ.sOwn)", '', 1), settle(w), val(1, 'tostring(MPZ.sOwn)'))[-1]

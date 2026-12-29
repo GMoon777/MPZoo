@@ -160,4 +160,9 @@ r = [G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|s%s' % (ex, u)) for
 check('an exhibit animal kept in storage goes to its exhibit in the other game; one that is gone is refused', [x[:2] for x in r] == ['OK', 'OK', 'RE', 'RE'] and G.eval('table.concat(TELE, ",")') == 'uid-frog,uid-shelf' and G.eval('GONE') is None, r)
 r = G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|sguid-boar' % ex)
 check('... one that came from a habitat is removed there', r.startswith('OK') and G.eval('GONE') is True, r)
+# what counts as brought from the hub (link.lua): not one that already lived in an exhibit or a habitat here
+H.execute("W.exhibits.TeleportExhibitAnimal = function() end"); H.eval('function(s) return assert(load(s))() end')(open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read())
+H.execute("DIR = {} MPZ.Link = MPZ.Link or {} MPZ.Link.Direct = function(g) DIR[#DIR + 1] = g end MPZ.Exhibit = { List = function() return { a = { uid = 'uid-frog' } } end }")
+for u in ('uid-new', 'uid-frog', 'guid-boar'): H.execute("local x = MPZ.SetSync.Find('%s') W.exhibits:TeleportExhibitAnimal(x, '%s')" % (ex, u))
+check('an animal put in an exhibit: only one that was not in the zoo counts as brought from the hub', H.eval('table.concat(DIR, ",")') == 'uid-new', H.eval('table.concat(DIR, ",")'))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

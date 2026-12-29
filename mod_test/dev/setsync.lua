@@ -291,12 +291,17 @@ for sApi, t in pairs(tCalls) do
           end, select("#", ...), ...)
           if ok then sMsg = r else L("record error " .. sName .. " " .. tostring(r)) end
         end
+        -- straight from the hub (link.lua): not one that lives in this zoo already and is only moved
+        local bNew = false
+        if sMsg and sFn == "TeleportExhibitAnimal" then
+          pcall(function(_, g) g = tostring(g) bNew = true if animalByGuid(tostring(shared(g))) then bNew = false end for _, x in pairs(MPZ.Exhibit.List()) do if tostring(x.uid) == g then bNew = false end end end, ...)
+        end
         local tR = table.pack(prev(self, ...))
         if sFn == "ApplyFlexiColoursToStaffType" then MPZ.nQuietCommit = MPZ.nTicks end   -- the change it returns is committed next: sent already
         if sFn == "SetHabitatSpeciesPinnedStatus" and not bApply and M.PinSaid then local e, s, b = ... pcall(function() M.PinSaid(toPeer(e), s, b) end) end
         if sMsg then
           if sFn == "SetExhibitInteriorSpecies" then MPZ.nExhibitSet = MPZ.nTicks end   -- (coop.lua: the empty change made just before)
-          if sFn == "TeleportExhibitAnimal" and MPZ.Link and MPZ.Link.Direct then pcall(MPZ.Link.Direct, tostring((select(2, ...)))) end   -- (straight from the hub: link.lua)
+          if bNew and MPZ.Link and MPZ.Link.Direct then pcall(MPZ.Link.Direct, tostring((select(2, ...)))) end   -- (straight from the hub: link.lua)
           sendSoon(sMsg, sFn)
         end
         return table.unpack(tR, 1, tR.n)
