@@ -40,9 +40,19 @@ def rest(sec):   # both players in the zoo, nothing being exchanged or loaded, t
 def syncs(pc): return int(val(pc, 'MPZ.Link.nSyncs'))
 # How many animals stand in a habitat changes by itself (they go in and out of it), and not at the same moment in the two games: a bought animal
 # is followed by its name, and the two games are compared by the names of all their animals.
-LIST = "(function() local r={} for _,e in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r+1]=MPZ.GuidShared(MPZ.GuidOf(e)) end table.sort(r) return 'n '..table.concat(r,' ') end)()"
-def names(pc): return set(val(pc, LIST).split()[1:])
-def homed(t): return "(function() local W=api.world.GetWorldAPIs() for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if ('%s'):find(MPZ.GuidShared(MPZ.GuidOf(e)),1,true) then return 'HOME' end end end return 'no' end)()" % ' '.join(sorted(t))
+# Read only while a session runs, in the same frame: the name of an animal asked while the game loads another zoo stops the game (29/12/2026).
+PLAYS = "if not (MPZ.bSession and MPZ.Link.sState=='idle' and api.world.GetActive()) then return 'loading' end"
+LIST = "(function() " + PLAYS + " local r={} for _,e in pairs(api.world.GetWorldAPIs().animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r+1]=MPZ.GuidShared(MPZ.GuidOf(e)) end table.sort(r) return 'n '..table.concat(r,' ') end)()"
+def names(pc): r = val(pc, LIST); return set(r.split()[1:]) if r.startswith('n ') else set()
+def arrived(pc, old, sec):   # (the host gives an animal of a guest a name of its own, so what is new there is looked for, not the buyer's name)
+    t = time.time(); r = ''
+    while time.time() - t < sec:
+        new = names(pc) - old
+        if new: r = val(pc, homed(new))
+        if r == 'HOME': return time.time() - t, sorted(new)
+        time.sleep(3)
+    return None, r or 'aucun nouvel animal'
+def homed(t): return "(function() " + PLAYS + " local W=api.world.GetWorldAPIs() for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do if ('%s'):find(MPZ.GuidShared(MPZ.GuidOf(e)),1,true) then return 'HOME' end end end return 'no' end)()" % ' '.join(sorted(t))
 def alike(sec):   # (a birth or a death takes a few seconds to reach the other game)
     t = time.time(); a, b = names(1), names(2)
     while time.time() - t < sec and (a != b or not a): time.sleep(4); a, b = names(1), names(2)
@@ -86,7 +96,7 @@ def buy_and_place(pc, who, bLoad=False):
     print('   placement %s:' % who, r, 'nouveaux :', sorted(new))
     dt, r = wait(pc, homed(new), 'HOME', 240) if new else (None, 'aucun nouvel animal'); check('achat %s : l\'animal est dans un enclos chez l\'acheteur' % who, dt is not None, r)
     other = 2 if pc == 1 else 1
-    dt, r = wait(other, homed(new), 'HOME', 300) if new else (None, 'aucun nouvel animal'); check('achat %s : l\'animal arrive dans l\'enclos chez l\'autre joueur' % who, dt is not None, r)
+    dt, r = arrived(other, old, 300); check('achat %s : l\'animal arrive dans l\'enclos chez l\'autre joueur' % who, dt is not None, r)
     check('achat %s : l\'echange se termine' % who, rest(300), both(W))
     s1 = (syncs(1), syncs(2))
     if bLoad: check('achat %s : le zoo est passe d\'un joueur a l\'autre' % who, s1 != s0, (s0, s1))
