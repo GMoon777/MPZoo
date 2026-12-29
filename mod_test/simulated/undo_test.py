@@ -21,7 +21,7 @@ W.money = { GetCash = function() return CASH end, SetCash = function(_, v) CASH 
   GetHUDData = function() return 0, 0, 0, false end }
 api.messaging = { MsgType_CashSpentMessage = 7, RegisterReceiver = function(n, f) if n == 7 then fnMsg = f end end, UnregisterReceiver = function() end }
 local function price(s, k) local bTree = tostring(s):find("tree") ~= nil if k == "P" then return bTree and -50 or -100 elseif k == "D" then return bTree and -500 or 100 end return 0 end
-local function pay(n) CASH = CASH + n MSG[#MSG + 1] = { at = nFrame + math.random(1, 6), n = n } end
+local function pay(n) CASH = CASH + n if NOMSG then return end MSG[#MSG + 1] = { at = nFrame + math.random(1, 6), n = n } end
 local com0, un0, re0 = U.CommitPreview, U.Undo, U.Redo
 U.CommitPreview = function(pt) local n = 0 for _, c in ipairs(pt.cl.h.t) do n = n + price(c.s or PARK.parts[c.id], c.kind) end local w = com0(pt) OPENSTEP.tCost = OPENSTEP.tCost or {} table.insert(OPENSTEP.tCost, n) pay(n) return w end
 U.Undo = function() local w = un0() local e = REDO[#REDO] for _, n in ipairs(e and e.tCost or {}) do pay(-n) end return w end
@@ -151,6 +151,10 @@ end''')
         put(k, 'D', None, 0, 0, part(k, 584 + k)); put(o, 'P', 'lamp', 592 + k, 1); frames(60); c2 = cash(); w = []
         for s in ('Undo', 'Redo', 'Undo'): press(k, 1, s); frames(100); w.append(cash() - c2)
         check('... a bench gives its 100 back and takes them again', w == [-100, 0, -100] and same(), w)
+        put(o, 'P', 'bench', 596 + k, 1); put(k, 'D', None, 0, 0, part(k, 596 + k)); put(o, 'P', 'lamp', 1596 + k, 1); frames(60); c2 = cash(); w = []
+        for i, s in enumerate(('Undo', 'Redo', 'Undo', 'Redo')):
+            G[k].execute('NOMSG = %s' % ('true' if i == 0 else 'nil')); press(k, 1, s); frames(200); w.append(cash() - c2)
+        check('... also when the game says nothing about the cost of the undo', w == [-100, 0, -100, 0] and same(), w)
     put(1, 'P', 'rock', 560, 1); i1 = part(1, 560); put(1, 'M', None, 561, 1, i1); put(1, 'M', None, 562, 1, i1); put(1, 'D', None, 0, 0, i1); put(0, 'P', 'lamp', 563, 1)
     w = []
     for x in (562, 561, 560, None): press(1, 1); w.append([has(q) for q in (560, 561, 562)] == [[q == x] * 3 for q in (560, 561, 562)] and same())

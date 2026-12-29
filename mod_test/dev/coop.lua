@@ -6944,7 +6944,12 @@ HD.payBalance = function(e, sTo, tRun)   -- after goTo: nothing spent in all onc
   local n = 0
   while HD.payAll(tRun) == nil and n < 60 do coroutine.yield() n = n + 1 end
   local nX, nRun = HD.payAll(e.tPay), HD.payAll(tRun)
-  if not nX or not nRun then if HD.bPayOn then L("undo: what it cost is not known, the money stays as it is") end return end
+  if not nX or not nRun then
+    -- (taken as right, or the next one is counted on top of the first: a redone deletion of tank walls lost its whole refund, 3 of 3 in the real game, 29/12/2026)
+    e.nBal = sTo == "b" and 0 or nX
+    if HD.bPayOn then L("undo: what it cost is not known, the money stays as it is") end
+    return
+  end
   e.nBal = (e.nBal or nX) + nRun
   local d = (sTo == "b" and 0 or nX) - e.nBal
   if math.abs(d) <= 5 then return end   -- (the game rounds each one)
