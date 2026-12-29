@@ -5190,7 +5190,9 @@ H.LAKE = function(a)
       wait(function() return api.undo.IsOperationComplete(wt) end)
       return "REFUSED|LAKE|" .. tostring(b)
     end
+    if a[2] == "remove" then HD.bNoPrice = true end
     wt = prevCommit(pt)
+    HD.bNoPrice = nil
     wait(function() return api.undo.IsOperationComplete(wt) end)
   end
   if not a.bNoMark then prevCheckpoint({}) end   -- (one step with the lake that takes its place)
@@ -6826,7 +6828,9 @@ end
 HD.lastAway = function()
   HD.nHist0 = 0 HD.step("~")   -- (nobody's step)
   if not HD.can("CanUndo") then return false end
+  HD.bNoPrice = true   -- (only water is taken back like this)
   local t = prevUndo()
+  HD.bNoPrice = nil
   if t == nil then return false end
   HD.stepBack(false)
   wait(function() return api.undo.IsOperationComplete(t) end)
@@ -6919,7 +6923,9 @@ HD.payOpen = function(bOwn)
   local t = HD.tPay
   while t[1] and MPZ.nTicks - t[1].t > 120 do table.remove(t, 1) end
   local p = { t = MPZ.nTicks }
-  t[#t + 1] = p
+  -- (water taken away costs nothing, and nothing is said about it: the price of the fence after it was taken for the price of the water, and the fence
+  -- waited for one that never came. 6 of 6 undos of a tank wall, real game, 29/12/2026)
+  if HD.bNoPrice then HD.bNoPrice, p.n = nil, 0 else t[#t + 1] = p end
   if bOwn then
     if HD.ePay and HD.ePay.t == p.t then local e = HD.ePay.e e.tPay = e.tPay or {} e.tPay[#e.tPay + 1] = p HD.ePay = nil else HD.pPay = p end
   end

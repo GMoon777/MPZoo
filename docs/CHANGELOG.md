@@ -11,6 +11,7 @@
   ended the undo in an error that only the log showed. An undo that ends like that tells its player now, too.
 - **Doing the deletion of a tank wall again gave no money, and the next undo took its price once more** (3 of 3 in the real game, 599,400 for a whole tank). The game does not say what the undo cost when water is
   in the way. The mod left the money alone then, but did not note it, and took the refund that came next for one too many.
+  - Taking the water away costs nothing and the game says nothing about it: the price of the fence was noted for the water, and so counted as not known. It is counted now, and an undo costs nothing in all.
 - **Your next object had another colour than the one you used last**, after others had placed several of the same kind, or in place of the colour you had just chosen (5 of 33 in the real game). The game remembers one colour for each
   kind of object, whoever placed it. The mod notes your own and gives it back; it kept one note for every part it saw, and old ones came back later. Now it notes what the game remembers for each object by name, finds out from what the game shows which names share a colour, and leaves copies alone. One case can't be told apart: two objects named alike, one of them only just used, after the other player went back to the usual colour.
 
