@@ -60,17 +60,9 @@ if not LONG and CODE == 'Career_Zoo_01_01':
     FORGOT = 'tostring(MPZ.Coop.tStats.nForgot or 0)'; SYNCS = "MPZ.Link.State():match('syncs=(%d+)')"; COUNT = "(function() local P,n=api.world.GetWorldAPIs().placement,0 for id=1,30000 do if P:GetPartResourceName(id) then n=n+1 end end return n end)()"
     KEY = "if not api.undo.IsBusy() and api.undo.CanUndo() then api.undo.Undo() end return 1"; s0 = both(SYNCS); f0 = both(FORGOT); at = lambda: tuple(int(x) for x in val(1, WHERE).split('|')[:2])
     POLL = {True: "local N=getmetatable(MPZ.Coop.N).__index if not MPZ.fnPoll0 then MPZ.fnPoll0=N.poll N.poll=function() return -1 end end return 1", False: "if MPZ.fnPoll0 then getmetatable(MPZ.Coop.N).__index.poll=MPZ.fnPoll0 MPZ.fnPoll0=nil end return 1"}
-    SPOT = []
-    def plants(n):
-        """the guest places n plants, where the zoo has room (this level only lets a player build inside the box of its stage: not what is tried here)"""
-        for pc in (1, 2): lua(pc, "api.world.GetWorldAPIs().editors:SetIsTutorialActive(false) return 1", 3)
-        g = [float(x) for x in val(2, "(function() local W=api.world.GetWorldAPIs() local P=W.placement local PU=W.scenery_puppets for id=1,30000 do local s=P:GetPartResourceName(id) if s and s:find('^Plant_') then local e=PU:PlacementIDToEntityID(id) local v=e and W.transform:CalculateWorldPosition(e) if v then return string.format('%.1f,%.1f,%.1f',v:GetX(),v:GetY(),v:GetZ()) end end end end)()").split(',')]; r = ''
-        for x, z in SPOT or [(g[0] + a, g[2] + b) for r_ in (6, 15, 30, 50, 80) for a, b in ((r_, 0), (-r_, 0), (0, r_), (0, -r_))]:
-            lua(2, "MPZ.tGroup={sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',n=%d,x=%s,y=%s,z=%s} return dofile('%st_group.lua')" % (n, x, g[1], z, D), 3); t = time.time()
-            while time.time() - t < 8 and val(2, 'tostring(MPZ.sGroup)') == 'running': time.sleep(0.3)
-            r = val(2, 'tostring(MPZ.sGroup)')
-            if 'refused' not in r: SPOT[:] = [(x + 4, z + 4)]; break
-        time.sleep(1.5); return r
+    def cut():
+        """the guest takes away a plant of the zoo, one that is in no building (nothing is placed: this level is full, and only lets a player build in one box)"""
+        lua(2, "local W=api.world.GetWorldAPIs() local P=W.placement for id=1,30000 do local s=P:GetPartResourceName(id) if s and s:find('^Plant_') and not W.scenery_group:TryGetBuildingGroupForPart(id) then MPZ.nLanPart=id break end end MPZ.tLan={sOp='DELETE'} return dofile('%st_lan1.lua')" % D, 5); time.sleep(4)
     def next_stage(w):
         t = time.time()
         while time.time() - t < 60 and val(1, fn("tostring(sn.bEnabled)..' '..tostring(sn.bCurrentStageStarted)")) != 'true true': time.sleep(2)
@@ -79,19 +71,21 @@ if not LONG and CODE == 'Career_Zoo_01_01':
     for _ in range(4):
         if at() >= (1, 3): break
         w = at(); next_stage(w); same('etape %d.%d terminee' % w, lambda s, w=w: tuple(int(x) for x in s.split('|')[:2]) > w, 60)
-    n0 = int(val(1, COUNT)); print('   plantes de l\'invite :', plants(3)); c = both(COUNT); check('l\'invite construit avant la fin de l\'etape', c == (str(n0 + 3),) * 2, (n0, c))
+    for pc in (1, 2): lua(pc, 'api.world.GetWorldAPIs().editors:SetIsTutorialActive(false) return 1', 3)
+    n0 = int(val(1, COUNT)); cut(); c = both(COUNT); check('l\'invite enleve une plante avant la fin de l\'etape', c == (str(n0 - 1),) * 2, (n0, c)); f0 = both(FORGOT)
     w = at(); lua(2, POLL[True], 3)   # (what the host tells waits: the two surely cross)
     try:
         next_stage(w); t = time.time()
         while time.time() - t < 30 and val(1, FORGOT) == f0[0]: time.sleep(0.2)
         f = both(FORGOT); lua(2, KEY, 3); time.sleep(1); print('   l\'hote a oublie apres %.1f s, oublis au moment du Ctrl+Z de l\'invite : %s, pieces %s' % (time.time() - t, f, both(COUNT)))
     finally: lua(2, POLL[False], 3)
-    check('l\'hote a oublie, pas encore l\'invite', f[0] != f0[0] and f[1] == f0[1], (f0, f)); time.sleep(3); c = both(COUNT); check('Ctrl+Z de l\'invite apres l\'oubli de l\'hote : rien ne part', c == (str(n0 + 3),) * 2, (n0, c))
+    check('l\'hote a oublie, pas encore l\'invite', f[0] != f0[0] and f[1] == f0[1], (f0, f)); time.sleep(3); c = both(COUNT); check('Ctrl+Z de l\'invite apres l\'oubli de l\'hote : la meme chose dans les deux jeux', c == (str(n0 - 1),) * 2, (n0, c))
     same('l\'invite passe a l\'etape suivante', lambda s: tuple(int(x) for x in s.split('|')[:2]) > w, 60)
     t = time.time()
     while time.time() - t < 30 and val(2, FORGOT) == f0[1]: time.sleep(1)
     f = both(FORGOT); check('les deux jeux ont oublie leurs etapes, vu par le mod', f[0] != f0[0] and f[1] != f0[1], (f0, f))
-    plants(2); c1 = both(COUNT); lua(2, KEY, 3); time.sleep(3); c = both(COUNT); check('ce qui est construit ensuite s\'annule', c1 == (str(n0 + 5),) * 2 and c == (str(n0 + 3),) * 2, (n0, c1, c))
+    for pc in (1, 2): lua(pc, 'api.world.GetWorldAPIs().editors:SetIsTutorialActive(false) return 1', 3)
+    cut(); c1 = both(COUNT); lua(2, KEY, 3); time.sleep(3); c = both(COUNT); check('ce qui est fait ensuite s\'annule', c1 == (str(n0 - 2),) * 2 and c == (str(n0 - 1),) * 2, (n0, c1, c))
     check('le zoo n\'a pas ete renvoye', both(SYNCS) == s0, (s0, both(SYNCS)))
 if LONG:
     # the whole level: the host's game ends every stage, one after the other; the guest must follow each time, up to the end
