@@ -150,6 +150,7 @@ TESTS = {
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
     'unload':    T(['unload_test.py', '4'], 'session', 15, True, what='a zoo replaced during the comparison'),
     'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
+    'new14':     T(['new14_test.py'], 'session', 15, what='0.5.14: own blueprints, a shoal, a zoo that arrives while a player is in the hub'),
     'hubboth':   T(['hubboth_test.py'], 'session', 25, what='two players bring animals from the hub at the same time'),
     'arrivals':  T(['arrivals_test.py', '1'], 'session', 10, True, what='a whole market page of animals at once'),
     'transport': T(['transport_test.py', '3'], 'session', 20, True, what='a zoo sent during a transport'),
