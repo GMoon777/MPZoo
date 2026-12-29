@@ -9,6 +9,8 @@
   - What a guest did and the host's game could not do (a change of the ground, for instance): that guest loads the host's zoo, and is told that this last action is lost.
     Its zoo used to be handed over, and everybody loaded it.
   - A load that fails is tried twice more, then the players are told. A guest that is in the hub gets the zoo when it is back.
+- **The track editor no longer locks the game** when a piece of track is put down in the moment another player's change is being made. Its handles stayed on the screen, nothing could be clicked any more, and only a restart helped.
+  The click now waits for the other player's change, and the piece is placed after it.
 
 ## 0.5.13 - a refused construction no longer reloads the zoo
 

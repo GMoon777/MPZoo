@@ -1797,7 +1797,13 @@ for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFai
     if not sl and not bRemote and pt ~= nil and type(pt) ~= "table" and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
-    if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
+    if sl.bDropped and not bSusp then return tUndoPrev[k](nil) end   -- (it will not come back: "no", or a tool that asks until it knows would ask for ever)
+    if not sl.ptReal or sl.bRedo then
+      -- (the reasons are a list, always: the game's message reads it without a look. A piece of track put down while its preview was set aside got
+      -- "nothing": the track editor stopped there without a word, its handles on the screen, and only a restart helped; the host's game, 28/12/2026)
+      if k == "GetCommitFailReasons" or sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end
+      return nil   -- suspended: "not known yet"
+    end
     return tUndoPrev[k](sl.ptReal, ...)
   end) end
 end
@@ -1898,6 +1904,30 @@ local function release()
   nTurn = nTurn + 1
   if tLoc and tLoc ~= sl and tLoc.bTicket and not tLoc.ptReal and not tLoc.bDropped and nTurn < 20 then goto again end
   bSusp = false
+end
+-- The game's track editor asks once whether its piece can be put down, where the other tools ask until they know: a click during a change of another
+-- player was lost. It waits for the answer now, and the piece is placed after that change.
+HD.trackTool = function()
+  local T = require("Editors.Track.TrackEditSelection")
+  local prev = rawget(T, "CommitPreview")
+  if type(prev) ~= "function" then return end
+  HD.tTrackTool = { T, "CommitPreview", prev }
+  rawset(T, "CommitPreview", function(self, ...)
+    local pt, n = rawget(self, "previewToken"), 0
+    local sl = pt ~= nil and tAlias[pt]
+    while sl and n < 1200 and not bStop and tLoc == sl and not sl.bDropped and rawget(self, "changelist") do
+      local m = rawget(self, "tTrackEditMode")
+      if type(m) == "table" and rawget(m, "bStopRunning") or undo.CanCommitPreview(pt) ~= nil then break end   -- (the editor is being closed; or the answer is there)
+      n = n + 1
+      coroutine.yield()
+    end
+    if n > 0 then L("track editor: the piece put down during another player's change waited " .. n .. " frame(s)") end
+    return prev(self, ...)
+  end)
+end
+do
+  local ok, err = pcall(HD.trackTool)
+  if not ok then L("track editor not followed: " .. tostring(err)) end
 end
 -- the safety net: a change this file cannot describe to the others ends with the whole zoo being shared (link.lua)
 HD.uncovered = function(sWhy) return uncovered(sWhy) end
@@ -5265,6 +5295,7 @@ MPZ.Coop.Uninstall = function()
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
+  if HD.tTrackTool then pcall(rawset, HD.tTrackTool[1], HD.tTrackTool[2], HD.tTrackTool[3]) end
   if HD.tRoofHook then for k, f in pairs(HD.tRoofHook) do if k ~= "t" then pcall(rawset, HD.tRoofHook.t, k, f) end end HD.tRoofHook = nil end
   for _, x in ipairs(HD.tTrainHook or {}) do pcall(rawset, x[1], x[2], x[3]) end
   for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end

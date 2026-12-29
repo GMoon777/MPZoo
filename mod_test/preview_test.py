@@ -290,4 +290,38 @@ reset(); g.session(); L.execute("""MOVES, AT = "", 7 CLP = {} H = { BeginVolumeM
   tOwner[CLP] = { tSplines = { { obj = mo, h = { H } } } } undo.PreviewChangeList(CLP) TOOLASKS = OPEN""")
 r = g.ACTION(); m = lua('MOVES'); check('a path in hand is moved and put back before its preview is made again', isinstance(r, int) and m == '[7.25][7]' and lua('OPEN') is not None, (r, m, lua('OPEN')))
 L.execute('MOVES, BREAK = "", true'); r = g.ACTION(); check('... an error there leaves nothing open, the preview comes back all the same', isinstance(r, int) and lua('MOVES') == '[7.25]' and lua('OPEN') is not None, (r, lua('MOVES')))
+# 19. the game's track editor: it asks once whether its piece can be put down, and its message reads the reasons without a look. A piece put down while
+# another player's change was being made stopped it without a word: handles on the screen, no click, no Escape (the host's game, 28/12/2026)
+L.execute("""
+TOOL, TMODE, LOGS, PUTDOWN, SAID = {}, {}, {}, 0, 0
+TOOL.CommitPreview = function(self)
+  if undo.CanCommitPreview(self.previewToken) then undo.CommitPreview(self.previewToken) self.changelist, self.previewToken = nil, nil DONE = DONE + 1 return true end
+  local t = undo.GetCommitFailReasons(self.previewToken)
+  if t.bObstructed then SAID = SAID + 1 end
+  return false
+end
+TMODE.MainRun = function(self) while true do coroutine.yield() if self.bStopRunning then return end if CLICK then CLICK = nil self.tActiveData:CommitPreview() end end end
+TMODE.Run = function(self) self.run = coroutine.create(self.MainRun) coroutine.resume(self.run, self) while coroutine.status(self.run) ~= "dead" do coroutine.yield() coroutine.resume(self.run) end while true do coroutine.yield() end end
+TOOL0, TMODE0 = TOOL.CommitPreview, TMODE.Run
+require = function(s) return s:find("TrackEditSelection") and TOOL or s:find("TrackEditMode") and TMODE or { GetModeHelperEntity = function() return 1 end, SetNewMode = function(m) PUTDOWN = PUTDOWN + 1 MODE = { m } end } end
+OPENTRACK = function()
+  local wt, pt = undo.PreviewChangeList("track")
+  local m = setmetatable({}, { __index = TMODE })
+  m.tActiveData = setmetatable({ changelist = "track", previewToken = pt, tTrackEditMode = m }, { __index = TOOL })
+  MODE, DONE, CLICK, PUTDOWN, SAID = m, 0, nil, 0, 0
+  TRUN = coroutine.create(function() m:Run() end)
+  TFRAME = function() assert(coroutine.resume(TRUN)) MPZ.nTicks = MPZ.nTicks + 1 end
+  TALIVE = function() return coroutine.status(m.run) ~= "dead" end
+  for i = 1, 3 do TFRAME() end
+end
+""")
+for nF in (1, 5, 60):
+    modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('CLICK = true for i = 1, %d do TFRAME() end' % nF); a = (lua('TALIVE()'), lua('DONE'), lua('undo.GetCommitFailReasons(MODE.tActiveData.previewToken) ~= nil'))
+    g.HOLD(False); L.execute('for i = 1, 3 do TFRAME() end')
+    check('a piece of track put down while the preview is set aside for %d frame(s): the editor goes on, the piece is placed after it, once' % nF, a == (True, 0, True) and lua('TALIVE()') and lua('DONE') == 1 and lua('PUTDOWN') == 0, (a, lua('TALIVE()'), lua('DONE'), lua('PUTDOWN')))
+modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('CLICK = true TFRAME() MODE.bStopRunning = true for i = 1, 3 do TFRAME() end')
+check('the editor is closed while its piece waits: it ends at once', not lua('TALIVE()') and lua('PUTDOWN') == 0 and lua('DONE') == 0, (lua('TALIVE()'), lua('PUTDOWN'))); g.HOLD(False)
+modes(); L.execute('OPENTRACK()'); g.HOLD(True); L.execute('SLOT(MODE.tActiveData.previewToken).cl = nil'); g.HOLD(False); L.execute('CLICK = true for i = 1, 5 do TFRAME() end')
+check('its preview could not be given back: the piece is refused, the editor goes on', lua('TALIVE()') and lua('DONE') == 0 and lua('PUTDOWN') == 0, (lua('TALIVE()'), lua('DONE')))
+modes(); L.execute('OPENTRACK() CLICK = true TFRAME() TFRAME()'); check('nobody else builds: placed at once, as before', lua('DONE') == 1 and lua('TALIVE()'), lua('DONE'))
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)
