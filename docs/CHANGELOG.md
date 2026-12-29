@@ -12,6 +12,8 @@
 - **Shoals of fish are made in the other players' games**, like the other animals, with their genes and age.
 - **A missing information board is put right alone.** One of them was enough to have the whole zoo sent when an object differed. One that
   shows a picture of yours still needs it.
+- **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
+  stayed in the game of the player who chose them.
 - The log of each guest tells why a zoo was loaded again. (idea of GMoon777)
 
 ## 0.5.13 - a refused construction no longer reloads the zoo

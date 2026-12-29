@@ -109,13 +109,17 @@ local function posKey(e)
   return string.format("%.2f,%.2f,%.2f", p:GetX(), p:GetY(), p:GetZ())
 end
 -- the information boards and speakers. Some education sources walk: only those that were built are named, they alone have a number in the scenery
--- (asked of every source, as the game's own check of the misplaced ones does)
+-- (seen 29/12/2026: those that walk give nothing). A speaker is another kind: its reach must never go to a board that hangs at the same place
 local nBoardKind = #tLists + 4
-local function boards()
+local function isSpeaker(e)
+  local ok, b = pcall(function() local d = W.education:GetEducationSourceData(e) return type(d) == "table" and d.nType ~= nil and d.nType == W.education.EducationSourceType_Speaker end)
+  return ok and b == true
+end
+local function boards(nKind)
   local r = {}
   pcall(function()
     for _, e in pairs(W.education:GetAllEducationSourceEntities() or {}) do
-      if type(e) == "number" and W.scenery_puppets:EntityIDToPlacementID(e) then r[#r + 1] = e end
+      if type(e) == "number" and W.scenery_puppets:EntityIDToPlacementID(e) and (nKind == nBoardKind) ~= isSpeaker(e) then r[#r + 1] = e end
     end
   end)
   return r
@@ -149,8 +153,7 @@ local function rebuild()
   end
   nKind = #tLists + 3   -- the stations of the rides: opened and closed one by one
   pcall(function() for _, n in pairs(W.rides:GetAllRides() or {}) do for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do add(e) end end end)
-  nKind = nBoardKind
-  for _, e in ipairs(boards()) do add(e) end
+  for n = nBoardKind, nBoardKind + 1 do nKind = n for _, e in ipairs(boards(n)) do add(e) end end
   table.sort(all)
   tMap, tKeyOf = {}, {}
   local tAt = {}
@@ -177,7 +180,8 @@ local function fromPeer(sKey)
   if not e then local k = tostring(sKey):match("^(.-)#%d+%.1$") if k and stationNear then local ok, x = pcall(stationNear, k) e = ok and x or nil end end
   if not e and boardNear then   -- (a board too: only one that is found as a board here, and alone of its kind at that place)
     local k, n = tostring(sKey):match("^(.-)#(%d+)%.1$")
-    if tonumber(n) == nBoardKind then local ok, x = pcall(boardNear, k) e = ok and x or nil end
+    n = tonumber(n)
+    if n == nBoardKind or n == nBoardKind + 1 then local ok, x = pcall(boardNear, k, n) e = ok and x or nil end
   end
   return e
 end
@@ -211,7 +215,39 @@ local function near(s, t, fnKey)
 end
 local function stationAt(s) return near(s, stations(), posKey) end
 stationNear = stationAt
-boardNear = function(s) return near(s, boards(), function(e) local k = tKeyOf[e] return k and k:match("^(.-)#" .. nBoardKind .. "%.1$") end) end
+boardNear = function(s, n)
+  return near(s, boards(n), function(e)
+    local k = tKeyOf[e]
+    k = k and k:match("^(.-)#" .. n .. "%.1$")
+    return k and not tMap[k .. "#" .. n .. ".2"] and k or nil
+  end)
+end
+-- what a message changes on a board: the board is looked for again just before (one deleted a moment ago must not reach the game), it is a source
+-- of education, and what it is told is something the game offers for it
+local function schooled(sKey, sFn, v)
+  rebuild()
+  local e = fromPeer(sKey)
+  if not e then return nil, "no object at " .. tostring(sKey) end
+  local E, bIn = W.education, false
+  for _, x in pairs(E:GetAllEducationSourceEntities() or {}) do if x == e then bIn = true end end
+  if not bIn and not E:IsEducationSource(e) then return nil, "not a source of education" end
+  if sFn == "SetSpeakerRadius" then
+    if not isSpeaker(e) then return nil, "not a speaker" end
+    if type(v) ~= "number" or not (v >= 0 and v <= 1e4) then return nil, "reach" end
+  elseif sFn == "SetEducationSourceSpecies" then
+    if v == nil then return e end
+    if type(v) ~= "string" then return nil, "species" end
+    local bKnown = false
+    for _, x in pairs(E:GetSpeciesForEducationSourceUI(e) or {}) do if x.sSpecies == v then bKnown = true end end
+    if not bKnown then return nil, "species " .. v end
+  elseif sFn == "SetEducationSourceContentTypeIndex" then
+    if type(v) ~= "number" then return nil, "subject" end
+    local bKnown = false
+    for _, b in ipairs({ false, true }) do for _, x in pairs(E:GetContentTypesForEducationSourceUI(e, b) or {}) do if x.nIndex == v then bKnown = true end end end
+    if not bKnown then return nil, "subject " .. tostring(v) end
+  end
+  return e
+end
 -- a ride: named by its stations, the first in order. (A ride of its own has no place in the lists)
 local function rideKey(n)
   local r = {}
@@ -255,6 +291,8 @@ local function sendNow(s)
   M.nSent = M.nSent + 1 L("send " .. s .. " -> " .. tostring(MPZ.Coop.N.send(s))) end
 local function sendSoon(s, sFn)
   local sKey = sFn:sub(1, 3) == "Set" and s:match("^(SET|[^|]*|[^|]*|[^|]*)|")
+  -- (a species takes the subject of the board away, and the game gives it another just after: these two go one after the other, never late)
+  if sFn == "SetEducationSourceSpecies" or sFn == "SetEducationSourceContentTypeIndex" then sKey = nil end
   if not sKey then M.Flush(true) sendNow(s) return end   -- a reset or an order after a slider: its last value goes first
   -- the arguments before the last one say which item is set: only calls about the same one replace each other
   sKey = sKey .. "|" .. (s:sub(#sKey + 2):match("^(.*)~[^~]*$") or "")
@@ -397,6 +435,13 @@ MPZ.Coop.H.SET = function(a)
     n = 1 t[1] = x
   end
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  if sApi == "education" then
+    local okE, e, sWhy = pcall(schooled, sTarget, sFn, t[2])
+    if not okE or not e then return "REFUSED|SET|" .. sFn .. "|" .. tostring(okE and sWhy or e) end
+    t[1] = e
+    if type(t[2]) == "number" and sFn == "SetEducationSourceContentTypeIndex" then t[2] = math.tointeger(t[2]) or t[2] end
+    n = sFn == "UnsetEducationSourceContentType" and 1 or 2
+  end
   if sFn:match("UsingUID$") or sFn == "TeleportExhibitAnimal" or sKind == "x" then   -- an animal that is no longer here must not reach the game
     local iU = sKind == "x" and 3 or sFn == "TeleportExhibitAnimal" and 2 or 1
     if t[iU] ~= nil then t[iU] = here(t[iU]) end   -- (this game's own name for it)

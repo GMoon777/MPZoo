@@ -29,8 +29,8 @@ if 'board' in DO:
     a = val(1, SEE); b = until(2, SEE, lambda r: r.split()[1:] == a.split()[1:], 20)
     check('un panneau d\'information de l\'hote est chez l\'invite, avec son espece', 'Boar_Wild' in a and b.split()[1:] == a.split()[1:], (r, a, b))
     i = val(2, SEE).split()[0]
-    lua(2, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Springbok') W.education:SetEducationSourceContentTypeIndex(e,W.education:GetContentTypesForEducationSourceUI(e,false)[1].nIndex) return 'told'" % i, 4)
-    b = val(2, SEE); a = until(1, SEE, lambda r: r.split()[1:] == b.split()[1:], 20); check('... l\'invite choisit une autre espece et un sujet : pareil chez l\'hote', 'Springbok' in b and a.split()[1:] == b.split()[1:], (a, b))
+    q = lua(2, E + "local e=U:PlacementIDToEntityID(%s) local D,s=W.education for _,x in pairs(D:GetSpeciesForEducationSourceUI(e)) do if x.sSpecies~='Boar_Wild' then s=x.sSpecies end end if not s then return 'no other species' end D:SetEducationSourceSpecies(e,s) local n for _,x in pairs(D:GetContentTypesForEducationSourceUI(e,false)) do if x.bUnlocked then n=x.nIndex end end if n then D:SetEducationSourceContentTypeIndex(e,n) end return s..' '..tostring(n)" % i, 4)[0]
+    b = val(2, SEE); a = until(1, SEE, lambda r: r.split()[1:] == b.split()[1:], 20); check('... l\'invite choisit une autre espece et un sujet : pareil chez l\'hote', b.split()[1:] == q.split() and a.split()[1:] == q.split(), (q, a, b))
     lua(1, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Boar_Wild') return 'told'" % id1, 4); until(2, SEE, lambda r: r.split()[1:] == val(1, SEE).split()[1:], 20)
     if not SOLO:
         for who, other in ((2, 1), (1, 2)):   # taken away in one game, the other is not told: it comes back alone, and teaches the same
