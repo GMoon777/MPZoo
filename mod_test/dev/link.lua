@@ -543,12 +543,13 @@ local function hostSync(tOnly)
   -- A guest that lost its connection and made it again during the save has the same slot and was not told of this zoo: it got a file it did
   -- not expect, and the host waited three minutes for it. It is left out here, and its HELLO asked for the next one.
   local tWho = {}
+  M.tInHub = {}   -- (those that said meanwhile that they are in the hub: this zoo is not for them)
   for _, k in global.ipairs(tTo) do tWho[k] = M.tPeers[k] end
   local function stillThere()
     local t = {}
     nMask = 0
     for _, k in global.ipairs(tTo) do
-      if M.tPeers[k] and M.tPeers[k] == tWho[k] then t[#t + 1] = k nMask = nMask | (1 << k) elseif M.tTargets then M.tTargets[k] = nil end
+      if M.tPeers[k] and M.tPeers[k] == tWho[k] and not M.tInHub[k] then t[#t + 1] = k nMask = nMask | (1 << k) elseif M.tTargets then M.tTargets[k] = nil end
     end
     tTo = t
   end
@@ -758,7 +759,14 @@ local function onFrame(s, k)
       -- never in the middle of a load: this one is finished first, then the zoo is asked for again
       L("a zoo is announced while another one is being loaded: asked for afterwards")
       M.bStale = true
+    elseif a[2] == "BEGIN" and M.sRole == "guest" and (M.bInHub or M.InHub()) then
+      -- The host sent it before it heard that this player had gone to the hub. The session of a zoo in the background is not taken down (that stopped
+      -- the game, 29/12/2026): the host is told, and sends the zoo once this player is back.
+      L("a zoo is announced while this player is in the hub: asked for again once back")
+      if a[4] ~= "halt" then M.tBuf = {} M.bZooOwed = true end   -- (what follows may be named with the numbers of the zoo that did not come)
+      send("RESYNC|FAILED|hub")
     elseif a[2] == "BEGIN" and M.sRole == "guest" then
+      M.bZooOwed, M.tOwedAt = nil, nil
       M.sHostMode = (a[3] or ""):match("^%a+$")
       guestBegin()
       M.tHaltAt = a[4] == "halt" and now() or nil   -- (the host waits for this answer before it saves its zoo: all this player did before it is in it)
@@ -785,8 +793,10 @@ local function onFrame(s, k)
     elseif a[2] == "FAILED" and M.sRole == "host" then
       M.sLastError = a[3]
       if p then p.bBusy = nil end
+      if M.tHalt and M.tHalt.k[k] ~= nil then M.tHalt.k[k] = nil if global.next(M.tHalt.k) == nil then M.tHalt = nil end end
       syncAnswered(k)
-      failed(k)
+      if a[3] == "hub" then L("guest " .. k .. " is in the hub: it gets the zoo once it is back") if M.tInHub then M.tInHub[k] = true end M.tHubs = M.tHubs or {} M.tHubs[k] = now() M.Need(k, 5, "it was in the hub when the zoo came")   -- (no failure; see takeNeeded)
+      else failed(k) end
     elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3]
     elseif a[2] == "REBASE" and M.sRole == "guest" and M.bInHub then
       -- (a session never starts on a zoo in the background: this player went back to the hub before the answer came, and its game stopped the
@@ -817,6 +827,7 @@ local function onFrame(s, k)
   elseif M.bHubHold and (c == "DRIFT" or c == "DRIFTA" or c == "STAFFA" or c == "PARTSA" or c == "TWINA" or c == "GENEA" or c == "WHERE" or c == "WHEREA" or c == "SAMEQ" or c == "PONG" or tStream[c]) then return   -- comparisons and streams of meanwhile: out of date
   elseif tStream[c] then return   -- streams and answers of the old session: nothing to keep
   elseif M.bHold and (c == "PIPEA" or c == "PIPEQ" or c == "PIPEL" or c == "RFIX" or c == "DRIFT" or c == "DRIFTA" or c == "DRIFTQ" or c == "STAFFQ" or c == "STAFFA" or c == "PARTSQ" or c == "PARTSA" or c == "TWINQ" or c == "TWINA" or c == "GENEQ" or c == "GENEA" or c == "NEWB" or c == "WHERE" or c == "WHEREQ" or c == "WHEREA" or c == "SAMEQ") then return   -- comparisons of the zoo that is being replaced: never replayed on the new one
+  elseif M.bHold and M.bZooOwed then return   -- (in the zoo that comes)
   elseif M.bHold then M.tBuf[#M.tBuf + 1] = { s = s, k = k }   -- an action made meanwhile: replayed afterwards, in order
   end
 end
@@ -865,6 +876,7 @@ M.BackFromHub = function()
     if MPZ.Coop and MPZ.Coop.tInject then for _, e in global.ipairs(M.tBuf) do MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = e end end
     M.tBuf = {}
     L("back in the zoo: " .. n .. " frame(s) of meanwhile applied now")
+    if M.bZooOwed then M.bHold = true M.tOwedAt = now() L("the zoo that came during the hub is still to come: the others' actions wait for it") end
   end
   -- An animal that waits for its habitat is not in a saved zoo yet: the zoo goes to the others once the new animals are in
   -- their habitat or exhibit (or after 5 minutes).
@@ -1440,6 +1452,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.bStale = nil
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
   M.tWholeAsk, M.sAskWhy = nil, nil
+  M.bZooOwed, M.tOwedAt = nil, nil
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   M.nLack, M.bWantZoo, M.bWantTold = nil, nil, nil
   M.nNewTries, M.tNewNext, M.tHomes, M.tAhead = nil, nil, nil, nil
@@ -1627,6 +1640,12 @@ M.Tick = function()
   local bStable = bReady and (t - M.tReady) > 3 and M.nReadyTicks > 30
   if bReady and not M.tMoney then pcall(function() M.tMoney = api.world.GetWorldAPIs().money end) end
   if not bReady and not M.bInHub then M.tMoney = nil end
+  -- (two minutes at most, longer only while its own new animals go first)
+  if M.tOwedAt and M.sState == "idle" and t - M.tOwedAt > 120 and not M.tArrivalWait then
+    M.tOwedAt, M.bZooOwed, M.bHold = nil, nil, false
+    L("the zoo did not come: asked for")
+    if M.bUp then send("RESYNC|ASK|the zoo that came during the hub is missing") end
+  end
   if M.bBackFromHub and bStable then
     M.BackFromHub()
     M.nLack = nil

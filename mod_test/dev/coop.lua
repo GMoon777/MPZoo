@@ -6879,7 +6879,7 @@ HD.payBalance = function(e, sTo, tRun)   -- after goTo: nothing spent in all onc
   if MPZ.sCoopPeer then out("CASHFIX|" .. f9(d)) else H.CASHFIX({ "CASHFIX", f9(d) }) end
 end
 if api.messaging and type(api.messaging.RegisterReceiver) == "function" and api.messaging.MsgType_CashSpentMessage ~= nil then
-  HD.fnPaid = function(t) local ok, err = pcall(HD.paid, t) if not ok then L("money message: " .. tostring(err)) end end
+  HD.fnPaid = function(t) if bStop then return end local ok, err = pcall(HD.paid, t) if not ok then L("money message: " .. tostring(err)) end end
   local ok, err = pcall(api.messaging.RegisterReceiver, api.messaging.MsgType_CashSpentMessage, HD.fnPaid)
   if ok then HD.bPayOn = true else HD.fnPaid = nil L("what changes cost can't be read: " .. tostring(err)) end
 end
@@ -7716,7 +7716,13 @@ MPZ.Coop.Rejoin = function(k)
 end
 MPZ.Coop.Forget = function(k) HD.tOutN, HD.tInN = {}, {} HD.tSent[k] = nil for i = #HD.tLater, 1, -1 do if HD.tLater[i].k == k then table.remove(HD.tLater, i) end end HD.tPartsFor[k] = nil HD.tPlus[k] = nil HD.tAside[k], HD.tGone[k], HD.tGoing[k], HD.tDelOut[k], HD.tAliasOf[k] = nil, nil, nil, nil, nil tMapped[k] = nil tQueue[k] = nil tPend[k] = nil tPeerIdOf[k] = nil tBpMineOf[k] = nil tBpTheirsOf[k] = nil HD.tBpLate[k] = nil HD.tBpHad[k] = nil HD.tBpAt[k] = nil end
 MPZ.Coop.Uninstall = function()
-  if HD.fnPaid then pcall(api.messaging.UnregisterReceiver, api.messaging.MsgType_CashSpentMessage, HD.fnPaid) HD.fnPaid = nil end
+  -- (only while the zoo is the active world: asked in the planet hub the game reads through nothing and stops, which no pcall catches. Measured in the
+  -- real game, 4 of 4, 29/12/2026. Left where it is it does nothing any more, see HD.fnPaid.)
+  if HD.fnPaid then
+    local okW, sW = pcall(api.world.GetActive)
+    if okW and sW == "sandbox" then pcall(api.messaging.UnregisterReceiver, api.messaging.MsgType_CashSpentMessage, HD.fnPaid) end
+    HD.fnPaid = nil
+  end
   if HD.tHeld then pcall(HD.held) end
   if HD.fnBack then pcall(HD.fnBack) end   -- (the style lent to the path tool for the change of another player)
   HD.payBack()

@@ -74,4 +74,18 @@ def placing(click):
     return f
 s = placing(True); r = R.run(5, s); check('a guest that says it still places animals: its player clicks, the zoo is there after a minute (%s s)' % s.at, 60 <= s.at <= 110, (s.at, s.log))
 s = placing(False); r = R.run(5, s); check('... nobody clicked: no zoo is sent', not s.at, (s.at, s.log))
+# the session ends while the player is in the hub: the money receiver belongs to the zoo's world; asked elsewhere the real game stops (29/12/2026, 4 of 4)
+R.MOCK += "NREG, NUNREG, BADUN, NPAID = 0, 0, 0, 0 api.messaging = { MsgType_CashSpentMessage = 7, RegisterReceiver = function(n, f) if n == 7 then NREG = NREG + 1 RCV = f end end, UnregisterReceiver = function() NUNREG = NUNREG + 1 if AWAY then BADUN = BADUN + 1 end end }\n"
+def stopped(away):
+    def f(G, frames):
+        frames(60); G[1].execute('AWAY = %s' % away); f.reg = G[1].eval('NREG')
+        G[1].execute('local p = MPZ.Coop.HD.paid MPZ.Coop.HD.paid = function(...) NPAID = NPAID + 1 return p(...) end MPZ.Coop.Uninstall() if RCV then RCV({ { nDelta = -5 } }) end')
+        g = G[1].globals(); f.un, f.bad, f.paid = g.NUNREG, g.BADUN, g.NPAID
+        raise StopIteration
+    return f
+for away in ('true', 'false'):
+    s = stopped(away)
+    try: R.run(1, s)
+    except StopIteration: pass
+    check('the session ends %s: the money receiver is %s, and does nothing after' % (('in the hub', 'left alone') if away == 'true' else ('in the zoo', 'taken away')), s.reg == 1 and s.bad == 0 and s.un == (away == 'false') and s.paid == 0, (s.reg, s.un, s.bad, s.paid))
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

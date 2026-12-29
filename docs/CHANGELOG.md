@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.13-gm48 - a guest in the planet hub when the zoo is sent (fork)
+
+- **A guest's game stopped (crash to desktop) when the host's zoo was announced while that player was in the planet hub.** The host waits for players it knows are there, so it took bad timing.
+  The mod ended its session at once, and gave back the message it listens to for money. That belongs to the zoo's world, and in the hub another one is active: the game stopped there, 4 of 4 in the real game.
+  - A guest in the hub now tells the host, keeps its session, and gets the zoo once it is back. Nobody else waits or loads.
+  - A session that ends in the hub for another reason (the connection closed) leaves that message alone.
+
 ## 0.5.13-gm47 - guests lose the sound of animals and visitors (fork)
 
 - **A guest's game runs at the ordinary speed now, except when its clock is more than three seconds off the host's**, and then only at speeds the game itself knows (half, 1x, 2x, 5x). Before, its speed was changed a

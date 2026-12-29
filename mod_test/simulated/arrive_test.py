@@ -138,6 +138,21 @@ G[1].execute('MPZ.tTwin = { gnu9 = "hare1" } PARK.animals.hare1 = nil PARK.anima
 G[1].execute('MPZ.Link.AskText = MPZ.Link.AskText'); s = G[1].eval('MPZ.Link.AskText()')
 check('an animal made in the place of the host\'s goes by the host\'s name when a zoo is offered', 'hare1' in s and 'gnu9' not in s, s)
 G[1].execute('MPZ.tTwin = nil PARK.animals.gnu9 = nil PARK.animals.hare1 = "home"')
+
+# the zoo announced in the moment a guest goes to the hub (measured in the real game, 29/12/2026: taking the session down there stopped the game, 4 of 4)
+G[0].execute('MPZ.Link.Resync()'); frames(1500)
+G[1].execute('NLATE = 0 local f = MPZ.log MPZ.log = function(s) if s:find("session stop") and MPZ.Link.InHub() then BADSTOP = s end if s:find("asked for again once back") then NLATE = NLATE + 1 end return f(s) end')
+for nm, pre, wait in (('the host waits for its answer', 'MPZ.bNoHalt = nil', 900), ('the zoo comes without a question', 'MPZ.bNoHalt = true', 900), ('its trip is forgotten by the host', 'MPZ.bNoHalt = nil', 900)):
+    n = [G[k].globals().LOADS for k in G]; l0 = G[1].globals().NLATE
+    G[0].execute(pre + ' NSAVED = 0'); G[0].execute('if not SAVEHOOK then SAVEHOOK = true local f = MPZ.log MPZ.log = function(s) if s:find("zoo saved") then NSAVED = NSAVED + 1 end return f(s) end end')
+    G[0].execute('MPZ.Link.Need(1)')
+    G[1].execute('MPZ.Link.InHub = function() return true end'); frames(40)
+    if 'forgotten' in nm: G[0].execute('MPZ.Link.tHubs = nil MPZ.Link.Need(1)')
+    frames(wait); sv = host('NSAVED')
+    check('a zoo announced in the hub, %s: the session there is left alone, nothing is loaded' % nm, G[1].globals().BADSTOP is None and G[1].globals().NLATE > l0 and [G[k].globals().LOADS for k in G] == n and G[1].eval('MPZ.bSession') is True and sv <= 1, (G[1].globals().BADSTOP, G[1].globals().NLATE - l0, sv, state()))
+    G[0].execute('PARK.parts[77 + %d] = 5' % len(nm)); back(1); frames(2000)
+    check('... it comes once the player is back, to that one alone', [G[k].globals().LOADS for k in G] == [n[0], n[1] + 1] + n[2:] and state() == [IDLE] * len(G) and G[1].eval('PARK.parts[77 + %d]' % len(nm)) == 5 and G[1].eval('MPZ.Link.bZooOwed') is None, ([G[k].globals().LOADS for k in G], n, state()))
+G[0].execute('MPZ.bNoHalt = nil')
 def same(uid): # another player of the name of player 1, which said nothing for ten seconds
     G[0].execute('local p = MPZ.Link.tPeers[1] p.sUid, p.sName, p.tHeard = "76561190000000001", "Sam", NOW - 10 MPZ.Link.tPeers[7] = { tLastRx = NOW } MPZ.Link.OnFrame("HELLO|" .. tostring(MPZ.sVersion) .. "|||Sam|%s|0", 7)' % uid)
     b = host('MPZ.Link.tPeers[1] ~= nil'); G[0].execute('MPZ.Link.PeerLost(7)'); return b
