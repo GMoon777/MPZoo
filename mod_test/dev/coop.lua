@@ -6258,6 +6258,11 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   for _, l in ipairs({ tAtPos.posts, tAtPos.panels }) do for _, x in ipairs(l) do tAll.add(x.o) if x.d.oAttachedProp then tAll.add(x.d.oAttachedProp) end end end
   local function postAt(v) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) then return x end end end
   -- (two posts can stand in one place: it is as it should be when one of them is)
+  -- (the post at that end of a panel that has both: there it is, wherever its own place says. A post beside a fence that was undone settles a little)
+  local function endPost(x, v)
+    local o = x and (fenceAt(x.d.vBasePosStart, v) and x.d.oStartControlPost or x.d.oEndControlPost)
+    return o and { o = o, d = o:GetAllData() } or nil
+  end
   local function samePost(v, d) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) and HD.fenceSame(dec(HD.fenceData(x.o, x.d.nEntityID)), d) then return true end end end
   local tGone = {}
   local function panelAt(vA, vB) for _, x in ipairs(tAll) do local p, q = x.d.vBasePosStart, x.d.vBasePosEnd if p and not tGone[x.d.nEntityID] and (fenceAt(p, vA) and fenceAt(q, vB) or fenceAt(p, vB) and fenceAt(q, vA)) then return x end end end
@@ -6289,6 +6294,10 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
     for i, v in ipairs({ q.vBasePosStart, q.vBasePosEnd }) do
       tEnds[#tEnds + 1] = v
       local p = postAt(v)
+      if not p then
+        p = endPost(x, v)
+        if p then L("fence: the post of a panel at " .. v3(v) .. " stands at " .. v3(p.d.vPos)) tSeen[v3(v)] = true end
+      end
       if not tSeen[v3(v)] and (b[i] or "") ~= "" then
         tSeen[v3(v)] = true
         if not p then tP[#tP + 1] = b[i]
@@ -6325,6 +6334,7 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   end
   if #tQ + #tRemQ + #tChQ + #tP + #tRemP + #tRemG + #tG + #tChP == 0 then return nil end
   L("fence put right: " .. #tP .. "/" .. #tQ .. "/" .. #tG .. " posts, panels, gates made, " .. #tRemP .. "/" .. #tRemQ .. "/" .. #tRemG .. " taken away, " .. #tChP .. "/" .. #tChQ .. " changed")
+  for i = 1, math.min(#tP, 4) do local d = dec(tP[i]) L("  a post is missing at " .. (type(d) == "table" and d.vPos and v3(d.vPos) or "?")) end
   local t = { "BARRIER", table.concat(tP, "~"), table.concat(tQ, "~"), table.concat(tRemP, "~"), table.concat(tRemQ, "~"), table.concat(tG, "~"), table.concat(tRemG, "~") }
   -- (the habitats: as the other game named them, or this player's own numbers of before, by where they are now)
   local tText = {} for _, l in ipairs({ tQ, tG, tChQ }) do for _, x in ipairs(l) do tText[#tText + 1] = x end end
