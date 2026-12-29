@@ -564,6 +564,9 @@ M.BackFromHub = function()
   if bArr and (M.sRole == "guest" or #M.Guests() > 0) then
     -- those of a visit before this one, not shared yet, are waited for with the new ones: forgotten, they were taken away as unknown to the host
     M.tArrivalWait = { t0 = now(), tKeep = M.tArrivalWait and (M.tArrivalWait.tGuids or M.tArrivalWait.tKeep) }
+    local t = M.tDirect or {}
+    M.tDirect = nil
+    for _, x in global.ipairs(t) do if now() - x.t < 60 then M.Direct(x.g) end end
     if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Placez vos nouveaux animaux : ils seront partagés avec les autres joueurs dès qu'ils seront dans leur enclos.",
       "Place your new animals: they are shared with the other players as soon as they are in their habitat.", true) end
   end
@@ -596,6 +599,20 @@ local function placedGuids()
     end
   end)
   return set
+end
+-- An animal the game puts in an exhibit by itself, as the player comes back (its place was chosen in the hub): nothing is shown to place, and
+-- after 30 seconds the whole zoo went to the others. It is known from here, and given to them as any other.
+M.Direct = function(g)
+  local w = M.tArrivalWait
+  if not w then
+    if M.sRole == "guest" and (M.bInHub or M.bHubHold or MPZ.bArrivals or M.bBackFromHub) then M.tDirect = M.tDirect or {} M.tDirect[#M.tDirect + 1] = { g = g, t = now() } end
+    return
+  end
+  local t = w.tGuids or w.tKeep or {}
+  for _, x in global.ipairs(t) do if x == g then return end end
+  t[#t + 1] = g
+  if not w.tGuids then w.tKeep = t end
+  L("new animal " .. g:sub(1, 8) .. " went straight to its exhibit")
 end
 M.WatchArrivalWait = function()
   local w = M.tArrivalWait

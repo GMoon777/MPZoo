@@ -295,6 +295,8 @@ for sApi, t in pairs(tCalls) do
         if sFn == "ApplyFlexiColoursToStaffType" then MPZ.nQuietCommit = MPZ.nTicks end   -- the change it returns is committed next: sent already
         if sFn == "SetHabitatSpeciesPinnedStatus" and not bApply and M.PinSaid then local e, s, b = ... pcall(function() M.PinSaid(toPeer(e), s, b) end) end
         if sMsg then
+          if sFn == "SetExhibitInteriorSpecies" then MPZ.nExhibitSet = MPZ.nTicks end   -- (coop.lua: the empty change made just before)
+          if sFn == "TeleportExhibitAnimal" and MPZ.Link and MPZ.Link.Direct then pcall(MPZ.Link.Direct, tostring((select(2, ...)))) end   -- (straight from the hub: link.lua)
           sendSoon(sMsg, sFn)
         end
         return table.unpack(tR, 1, tR.n)

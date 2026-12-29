@@ -23,7 +23,7 @@ local A = { CurrentLocationType_Habitat = 1, CurrentLocationType_TradeCentre = 2
   GetAssignedHabitatEntityID = function(_, e) return an(e).h end, GetAnimalVisual = function(_, e) an(e) return e end, GetGender = function(_, e) return an(e).nG end, GetAgeStatus = function(_, e) return an(e).bAdult and 1 or 0 end,
   GetSpecies = function(_, e) return an(e).sSpecies end, GetAppearanceColourValue = function(_, e) return an(e).col end, GetAppearancePatternValue = function(_, e) return an(e).pat end, GetName = function(_, e) return an(e).sName end,
   SetName = function(_, e, s) an(e).sName = s end, SetAppearanceColourValue = function(_, e, v) an(e).col = v end, SetAppearancePatternValue = function(_, e, v) an(e).pat = v end,
-  GetSpeciesPlacementOptions = function(_, s) if s ~= "Lion" and s ~= "Boar" then error("no species") end return true, false end, GetAge = function(_, e) return an(e).nAge / 3600 end,
+  GetSpeciesPlacementOptions = function(_, s) if s ~= "Lion" and s ~= "Boar" and s ~= "Rudd_Common" then error("no species") end return true, false end, GetAge = function(_, e) return an(e).nAge / 3600 end,
   GetGenes = function(_, e) if not AN[e] then STOPPED = true end local s, r = an(e).sGenes, {} for i, k in ipairs({ "tSize", "tLongevity", "x", "tFertility", "tImmunity" }) do r[k] = {} for j = 1, 12 do r[k][j] = ("ABCD"):sub(s:byte((i - 1) * 12 + j) - 47, s:byte((i - 1) * 12 + j) - 47) end end return r end,
   GetDeadAnimalGUIDsForUI = function() return DEAD or {} end, KillAnimal = function(_, e) an(e).bDead = true DEAD = DEAD or {} DEAD[#DEAD + 1] = an(e).g end, RemoveAnimal = function(_, e) an(e) AN[e] = nil end,
   SetDisableMating = function() end, SetDisableDeath = function() end, SetDisableAgeDeath = function() end, SetEnableEscapes = function() end, SetDisableInfection = function() end, SetDisableInjury = function() end }
@@ -167,7 +167,7 @@ n = len(named(H)); r = H.eval('GIVE')('DRIFTA||'); check('un invite ne peut pas 
 n = H.eval('MADE'); X = 'x-%d~1.00,2.00,3.00#10.1~0~1~Boar~1,2,3~0.5~0.5~n'; H.eval('GIVE')('NEWA|77|1|1|0|0|%s|%s' % (';'.join(X % i for i in range(300)), ';'.join('x-%d~%s~5~%s' % (i, GENES, '00' * 12) for i in range(300)))); check('trois cents animaux dans un message : refuse, et rien ne reste', len(named(H)) == nH, len(named(H)))
 G.execute('OUT = {}')
 # ---- the moment the exchange starts (link.lua): an animal listed in its habitat, still in its crate
-src = read('link.lua'); src = src[src.index('M.WatchArrivalWait = function()'):src.index('M.IsPlacing = function')]
+src = read('link.lua'); src = src[src.index('M.Direct = function(g)'):src.index('M.IsPlacing = function')]
 G.execute('''AW = { SENT = {}, SAID = {} }
 AW.M = { sRole = "guest", sHostMode = "Sandbox" }
 AW.go = function(src) local M = AW.M
@@ -186,7 +186,15 @@ check('revenu une deuxieme fois du hub : le premier animal, pas encore partage, 
 G.execute('AW.start("k1") MPZ.Twin.tGive = {} AW.tick(400)'); a = G.eval('AW.M.tArrivalWait ~= nil and AW.GAVE == 0'); G.execute('MPZ.Twin.tGive = nil AW.tick(3)'); check('... un echange deja en cours : le deuxieme attend son tour', a and G.eval('AW.GAVE') == 1, (a, G.eval('AW.GAVE')))
 G.execute('AW.M.nHubSpent, AW.M.nHubSpentCc, AW.M.tArrivalWait = -500, -9, {} AW.M.GiveDone(-200, -9)'); check('... le premier paye : reste du ce que la deuxieme visite a coute', G.eval('AW.M.nHubSpent') == -300 and G.eval('AW.M.nHubSpentCc') == 0 and list(G.eval('AW.SENT').values())[-1] == 'HANDOFF|PLACING', G.eval('AW.M.nHubSpent'))
 G.execute('AW.M.tArrivalWait = nil AW.M.GiveDone(-300, 0)'); check('... puis plus rien, et la place est rendue', G.eval('AW.M.nHubSpent == nil') and list(G.eval('AW.SENT').values())[-1] == 'HANDOFF|PLACED')
+# straight to an exhibit chosen in the hub: the game shows nothing to place
+G.execute('AN[KE].bBox = false AW.start("k1") BR = nil AW.M.tArrivalWait = nil AW.M.bHubHold = true AW.M.Direct("k1") AW.M.bHubHold = false AW.M.tArrivalWait = { t0 = NOW } AW.M.Direct(AW.M.tDirect[1].g) AW.M.Direct("k1") AW.n = #AW.M.tArrivalWait.tKeep AW.tick(40)')
+check('un animal du hub envoye droit dans son vivarium : donne seul, le zoo ne part pas', G.eval('AW.n') == 1 and G.eval('AW.GAVE') == 1 and not G.eval('AW.M.bHandoffPending'), (G.eval('AW.n'), G.eval('AW.GAVE'), list(G.eval('AW.SAID').values())))
+G.execute('AW.start("k1") BR = nil AW.M.tDirect = nil AW.M.tArrivalWait = nil AW.M.Direct("k7")'); check('... un animal change de vivarium sans venir du hub : rien n\'est attendu', G.eval('AW.M.tDirect == nil and AW.M.tArrivalWait == nil'))
 G.execute('AN[KE] = nil MPZ.Twin.Give = AW.fGive OUT = {} nSeq, NOW = AW.nSeq, AW.NOW')
+# a shoal: the game's third gender
+H.execute('ADD({ g = "shoal", sSpecies = "Rudd_Common", nG = 2, bAdult = true, h = 1900, x = 9, y = 0, z = 9, col = 0.2, pat = 0.8, sName = "Shoal 1", sGenes = "%s", nAge = 9000, sTail = "0102030405060708090a0b0c" })' % GENES); n = G.eval('#ASK'); lists(); run()
+r = G.eval('(function() for _, x in pairs(AN) do if x.sSpecies == "Rudd_Common" then return x.nG .. " " .. x.sName .. " " .. x.sGenes end end end)()')
+check('un banc de poissons de l\'hote : fait chez l\'invite avec ses genes, sans recharger', r == '2 Shoal 1 ' + GENES and 'shoal' in named(G) and G.eval('#ASK') == n, (r, G.eval('#ASK') - n))
 # ---- the exhibits
 def exn(L): return sorted(L.eval('(function() local r = {} for g, a in pairs(MPZ.Exhibit.List()) do r[#r + 1] = g .. ":" .. a.sp .. a.sex .. EX[a.e].sName .. tostring(a.con) end return table.concat(r, " ") end)()').split())
 def exs(t=20):

@@ -77,7 +77,7 @@ T.Describe = function(e, g)
 end
 -- Called by a handler (it waits for the game). -> its entity, its GUID here; nil and why
 T.Make = function(s, bNew)   -- bNew: another player's, it gets a name of this game (the host's)
-  local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^([%w%-]+)~([^~]+)~([01])~([01])~([%w_]+)~([^~]+)~([^~]+)~([^~]+)~([^~]*)$")
+  local g, sKey, sG, sAdult, sSpecies, sPos, sCol, sPat, sName = s:match("^([%w%-]+)~([^~]+)~([012])~([01])~([%w_]+)~([^~]+)~([^~]+)~([^~]+)~([^~]*)$")
   if not g then
     local d = bNew and MPZ.Exhibit and MPZ.Exhibit.Read(s)
     if d then return MPZ.Exhibit.New(d) end

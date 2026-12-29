@@ -194,8 +194,24 @@ M.Keeps = function(id, e)
   if W.facilities:IsFacility(e) then return "a facility" end   -- (its shop, its animals, its pipes)
   local S, sWhy = W.scenery, nil
   pcall(function() if S:IsAnimalMemorial(e) then sWhy = "a memorial" end end)
-  pcall(function() if S:IsAdvertPropData(id) or S:IsCustomTexturePropData(id, e) then sWhy = "a picture" end end)
+  -- (every information board can hold a picture of the player's: only one that does cannot be said. What it teaches follows it: M.Board)
+  pcall(function()
+    if not S:IsAdvertPropData(id) and not S:IsCustomTexturePropData(id, e) then return end
+    sWhy = "a picture"
+    if not S:IsAdvertPropData(id) and W.education:IsEducationSource(e) and W.scenery_customisables:CustomTextureActive(id) == false then sWhy = nil end
+  end)
   return sWhy
+end
+-- what an information board teaches, told once more after the board (setsync.lua sees these two calls and tells the others)
+M.Board = function(id)
+  pcall(function()
+    local e = PU:PlacementIDToEntityID(id)
+    if not e or not W.education:IsEducationSource(e) then return end
+    local d = W.education:GetEducationSourceData(e)
+    if type(d.sSpecies) ~= "string" or d.sSpecies == "" then return end
+    W.education:SetEducationSourceSpecies(e, d.sSpecies)
+    if not d.bContentTypeUnset and type(d.nContentTypeIndex) == "number" then W.education:SetEducationSourceContentTypeIndex(e, d.nContentTypeIndex) end
+  end)
 end
 MPZ.Coop.H.MENDL = function(a)
   if not (MPZ.Link and MPZ.Link.sRole == "guest") then return "REFUSED|MENDL|only the host" end
@@ -366,7 +382,7 @@ M.Describe = function(id, bMove, tMemo)
 end
 MPZ.Coop.H.MENDW = function(a)
   if not (MPZ.Link and MPZ.Link.sRole == "host") then return "REFUSED|MENDW|only a guest asks" end
-  local k, t, n, sNo = MPZ.Coop.From(), {}, 0, nil
+  local k, t, n, sNo, tMade = MPZ.Coop.From(), {}, 0, nil, {}
   local tMemo = { tMemo = {} }
   C().hands()   -- (a part held in a tool is where it stands, not where the tool shows it)
   for sId in tostring(a[2] or ""):gmatch("%d+") do tMemo[math.tointeger(tonumber(sId)) or 0] = true end   -- (that guest has none of them: no use to name them as neighbours)
@@ -378,13 +394,13 @@ MPZ.Coop.H.MENDW = function(a)
       if id and MPZ.Coop.Exists(id) and (not PL.HasCommittedData or PL:HasCommittedData(id)) then
         if i == 3 and MPZ.Coop.TheirId(k, id) == nil then goto next end
         local ok, s, sWhy = pcall(M.Describe, id, i == 3, tMemo)
-        if ok and s then t[#t + 1] = s else sNo = sNo or tostring(ok and sWhy or s) end
+        if ok and s then t[#t + 1] = s if i == 2 then tMade[#tMade + 1] = id end else sNo = sNo or tostring(ok and sWhy or s) end
       end
       ::next::
       if n % 40 == 0 then coroutine.yield() if MPZ.nMendGen ~= nGen then return "REFUSED|MENDW|stopped" end end
     end
   end
-  if #t > 0 then C().tell(k, "PARTS|" .. table.concat(t, "\30"), true) end   -- (in one message: the parts of a building find their group in it)
+  if #t > 0 then C().tell(k, "PARTS|" .. table.concat(t, "\30"), true) for _, id in ipairs(tMade) do M.Board(id) end end   -- (in one message: the parts of a building find their group in it)
   M.nMade = M.nMade + #t
   L("guest " .. k .. " lacks " .. n .. " parts: " .. #t .. " described" .. (sNo and ", not all: " .. sNo or ""))
   if sNo then MPZ.Coop.N.send_to(k, "MENDX|" .. (sNo:gsub("[|%c]", " "):sub(1, 80))) end

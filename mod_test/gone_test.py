@@ -71,4 +71,10 @@ E.execute('function cap(alive, out, boxed, bad) local sFn, sGuid, x = "Emergency
 f = E.globals().cap
 check('the capture of an animal that is out: asked', f(True, True, False) == 'asked')
 check('... dead, back in its habitat, or in its box already: not asked, not refused', all(str(f(*x)).startswith('OK|') for x in ((False, True, False), (True, False, False), (True, True, True), (True, True, False, True))))
+# an animal put in an exhibit that has all its places: an empty change, then the species of the exhibit (the real lines)
+c = read('coop.lua'); V = lupa.LuaRuntime(unpack_returned_tuples=True); i = c.index('      if rec and not bRemote then\n        local nAt, sNot'); blk = c[i:c.index('\n      end\n', i) + 11]
+V.execute('function empty(nSet, rec) MPZ, GOT = { nTicks = 100, tTasks = {} }, "nothing" local co local api = { task = { Spawn = function(f) co = coroutine.create(f) return co end, YieldFrame = function() coroutine.yield() end } } local bRemote, bStop, sWhy = false, false, "nothing known in it" local function L() end local function uncovered(s) GOT = s end\n' + blk + '\n if sWhy then uncovered(sWhy) end for _ = 1, 120 do MPZ.nTicks = MPZ.nTicks + 1 if MPZ.nTicks == nSet then MPZ.nExhibitSet = nSet end if co and coroutine.status(co) ~= "dead" then assert(coroutine.resume(co)) end end return GOT end')
+f = V.globals().empty
+check('an animal put in an exhibit that lacks no place: the zoo is not shared', f(103, True) == 'nothing', f(103, True))
+check('... an empty change followed by nothing known: shared as before, a second and a half later', f(0, True) == 'nothing known in it' and f(103, None) == 'nothing known in it', (f(0, True), f(103, None)))
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

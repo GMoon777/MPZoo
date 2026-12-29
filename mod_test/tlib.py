@@ -2,6 +2,7 @@
 import subprocess, sys, os, time, re
 HERE = os.path.dirname(os.path.abspath(__file__)); IP = __import__('lanconf').PC2; D = "H:/Planete zoo 2/mod_test/dev/"
 RES = []
+ONE = int(os.environ.get('MPZ_ONLY_PC', '0'))   # 2: a test of one game runs with the game of PC 2 (solo_test.py, guest_test.py), and PC 1 is left free
 ENV = dict(os.environ, PYTHONIOENCODING='utf-8:replace')   # child scripts print game text: never let an odd character stop them
 try: sys.stdout.reconfigure(errors='replace')   # a stray character in a game's output must never stop an unattended run
 except Exception: pass
@@ -12,6 +13,7 @@ def lua(pc, code, wait=5):
     r = lua1(pc, code, wait)
     return lua1(pc, code, wait) if r[0] == 'NO REPLY' and 'Permission denied' in r[1] else r   # the game could not read the command: it did not run
 def lua1(pc, code, wait):
+    pc = ONE or pc
     out = sh([sys.executable, os.path.join(HERE, 'repl.py')] + (['@' + IP] if pc == 2 else []) + [code, str(wait)], timeout=wait + 20)
     m = re.findall(r'cmd\.lua -> (\w+) : (.*)', out)
     return (m[-1][1].strip() if m and m[-1][0] == 'true' else ('LUA ERROR ' + m[-1][1] if m else 'NO REPLY')), out

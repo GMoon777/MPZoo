@@ -2482,6 +2482,16 @@ rawset(undo, "CommitPreview", function(pt, ...)
     if not sWhy and (tStats.nLost or 0) > nLost0 + (HD.nMendable or 0) - nMend0 then sWhy = "a part of it could not be sent" end
     if not sWhy and not tPost[pt] and tStats.nSent == nSent0 and (HD.nMendable or 0) == nMend0 and not fnAfterCommit and not (rec and rec.bGroup and #rec.tObjs == 0) and not (MPZ.nQuietCommit and MPZ.nTicks - MPZ.nQuietCommit < 600) then
       sWhy = rec and "nothing known in it" or "unknown kind"
+      -- (an animal put in an exhibit first adds the places to rest it lacks, in one change: an empty one when it lacks none
+      -- (AnimalMovementEditMode.ExhibitAnimalDestinationSelected). The species of the exhibit is set right after: the zoo was sent for nothing)
+      if rec and not bRemote then
+        local nAt, sNot = MPZ.nTicks, sWhy
+        sWhy = nil
+        MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+          while MPZ.nTicks - nAt < 90 and (MPZ.nExhibitSet or -1) < nAt do if api.task.YieldFrame() or bStop then return end end
+          if (MPZ.nExhibitSet or -1) >= nAt then L("an exhibit had all the places it needs: nothing to tell") else uncovered(sNot) end
+        end)
+      end
     end
     if MPZ.OwnUndo and rec and (sWhy or HD.tMended[1]) then   -- (not taken back alone; what was read before it is no longer true)
       local t = {}

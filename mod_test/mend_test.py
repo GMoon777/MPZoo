@@ -109,6 +109,17 @@ r = Pair(); z = zoo(r); a, b = z[3]; r.g.execute('IDS[%d] = false P[%d].x = P[%d
 check('l\'invite deplace un objet sans numero : l\'hote le deplace aussi, un seul', r.same() and r.numbers() and r.h.eval('P[%d] ~= nil' % a), r.log[-6:])
 b2 = r.g.globals().ADD('rock', 50, 2, 50); r.g.execute('IDS[%d] = false NOW = NOW + 30 MPZ.Mend.Want(%d, "rock")' % (b2, b2)); r.pump(); check('... ou le fait, s\'il ne l\'a pas', r.same() and r.numbers(), r.log[-6:])
 a, b = z[8]; r.g.execute('local p = P[%d] P[%d] = nil IDS[%d] = nil NOW = NOW + 30 MPZ.Mend.Want(%d, p.s, { s = p.s, x = p.x, y = p.y, z = p.z })' % ((b,) * 4)); r.pump(); check('... et l\'enleve quand l\'invite l\'a enleve', r.same() and r.h.eval('P[%d] == nil' % a), r.log[-6:])
+# an information board: made again with what it teaches; not one that holds a picture of the player's
+BOARD = '''TAUGHT = {} W.scenery.IsAdvertPropData = function() return false end W.scenery.IsCustomTexturePropData = function(_, id) return part_(id).s == "board" end
+W.scenery_customisables = { CustomTextureActive = function(_, id) return part_(id).bPic or false end }
+W.education = { IsEducationSource = function(_, e) return part_(e).s == "board" end, GetEducationSourceData = function(_, e) return { sSpecies = part_(e).sp or "", nContentTypeIndex = 2, bContentTypeUnset = false } end,
+  SetEducationSourceSpecies = function(_, e, x) TAUGHT[#TAUGHT + 1] = x .. "@" .. #OUT end, SetEducationSourceContentTypeIndex = function(_, e, n) TAUGHT[#TAUGHT + 1] = n end }'''.replace('part_(', 'P_(')
+def boards(s):
+    for L in (s.h, s.g): L.execute('P_ = function(id) return P[id] or error("THE GAME STOPS") end ' + BOARD)
+s = Pair(); boards(s); z = zoo(s, 60); a = s.h.globals().ADD('board', 5, 2, 5); s.h.execute('P[%d].sp = "Boar"' % a); s.mend()
+check('un panneau d\'information qui manque : fait, puis ce qu\'il enseigne est redit', s.same() and list(s.h.eval('TAUGHT').values()) == ['Boar@1', 2], (list(s.h.eval('TAUGHT').values()), s.log[-3:]))
+s = Pair(); boards(s); z = zoo(s, 60); a = s.h.globals().ADD('board', 5, 2, 5); s.h.execute('P[%d].bPic = true' % a); s.mend()
+check('... avec une image du joueur : dit impossible, comme avant', s.g.eval('MPZ.Mend.Failed()') and any('MENDX|a picture' in x for x in s.log), s.log[-3:])
 # what cannot be described
 s = Pair(); z = zoo(s, 60); s.h.globals().ADD('FAC_Shop', 0, 0, 0); s.mend(); check('une boutique qui manque : dit impossible, le zoo sera demande', s.g.eval('MPZ.Mend.Failed()') and not s.same(), s.log[-3:]); s.g.execute('MPZ.Mend.Same()'); check('... oublie des que les zoos sont pareils', not s.g.eval('MPZ.Mend.Failed()'))
 s = Pair(); z = zoo(s, 60); s.g.execute('REFUSE = true P[%d] = nil' % z[0][1])

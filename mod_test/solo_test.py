@@ -6,7 +6,7 @@ import re, sys, time, os
 from tlib import *
 src = open(os.path.join(HERE, 'multi_test.py'), encoding='utf8').read().split('# 1. lobby with three players')[0]
 exec(src[src.index('import socket'):])
-ALL = ['start', 'blueprint', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mixed', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL + ['soak', 'relay']] or ([] if 'record' in sys.argv else ALL)
+ALL = ['start', 'blueprint', 'ownbp', 'delete', 'copy', 'fence', 'overlap', 'twin', 'give', 'exgive', 'mixed', 'mend', 'own', 'cash', 'ride', 'old']; DO = [x for x in sys.argv[1:] if x in ALL + ['soak', 'relay', 'ownreal']] or ([] if 'record' in sys.argv else ALL)
 class Guest(Fake):
     def on(self, f):
         super().on(f); a = f.split('|')
@@ -86,6 +86,53 @@ def blueprint(path, x0, z0, fx, fz):
 if 'blueprint' in DO:
     for path, x, z in (('HAB_Cust_Afri_Hoofstock', -420, -250),):
         for fx, fz in ((0.6, 0.8), (1, 0), (0, -1)): blueprint(path, x, z, fx, fz)
+
+# ---- a blueprint of the player's own: its content is sent, the others put it down where it stands (ownbp.lua)
+OWNSAVE = """local W, sel = api.world.GetWorldAPIs(), api.world.GetWorldAPIs().worldserialisation:CreateSaveSelection() local tG = {}
+ for id in pairs(MPZ.Solo.own) do local g = MPZ.Coop.Own.group(id) if not g then W.scenery:AddSceneryToBlueprintSelection(id, sel) elseif not tG[g] then tG[g] = true W.scenery:AddGroupToBlueprintSelection(g, sel) end end
+ for _, e in pairs(W.facilities:GetAllHabitatsEntityIDs() or {}) do if not MPZ.Solo.hab[e] then require('Helpers.BlueprintSaveHelper').AddHabitatToSaveSelection(sel, e) end end
+ MPZ.sMine = nil W.worldserialisation:RequestSaveBlueprintToFile('/run/MPZoo/mine.bin', sel, true)
+ MPZ.hMine = api.task.Spawn(function() for _ = 1, 600 do api.task.YieldFrame() local b, ok = W.worldserialisation:HasSaveToFileCompleted() if b then MPZ.sMine = tostring(ok) return end end end) return 1"""
+def ownbp(path, x, z):
+    BP = "MPZ.tBp={sPath='%s',x=%s,z=%s,fx=%s,fz=%s} return dofile('%st_bp2.lua')"
+    def put(sPath, x, z, fx, fz):
+        lua(1, "MPZ.Solo.hab = {} for _, e in pairs(api.world.GetWorldAPIs().facilities:GetAllHabitatsEntityIDs() or {}) do MPZ.Solo.hab[e] = true end MPZ.Solo.a = MPZ.Solo.snap() MPZ.sBp = '' return 1", 4); k = len(g.got)
+        lua(1, BP % (sPath, x, z, fx, fz, D), 4); t = time.time(); r = ''
+        while time.time() - t < 60 and not r.startswith(('PLACED', 'REFUSED', 'ERROR')): g.pump(1); r = val(1, "tostring(MPZ.sBp)")
+        settle(3); return k, r, int(val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6) or 0)
+    nS = val(1, SYNCS); k, r, n = put('/run/Blueprints/%s.blueprint' % path, x, z, 0.6, 0.8); lua(1, OWNSAVE, 4); settle(2); s = val(1, 'MPZ.sMine'); undo(); settle(3)
+    if not check('plan personnel tire de %s' % path, r.startswith('PLACED') and s == 'true' and n > 0, (r, s, n)): return
+    k, r, n2 = put('/run/MPZoo/mine.bin', x, z - 20, 1, 0); m = g.wait('BLUEPRINT|', 10, k); F = [told(f) for f in g.got[k:] if f.startswith('BPFILE|')]
+    check('... pose par l\'outil : son contenu est envoye, puis son nom', r.startswith('PLACED') and n2 == n and m and told(m).split('|')[1] == '@' + F[0].split('|')[1] and len(F) == int(F[0].split('|')[3]), (r, n, n2, m, len(F))); print('     %d pieces, %d caracteres en %d message(s)' % (n2, sum(map(len, F)), len(F)))
+    if not m or not F: undo(); return
+    LOOK = "(function() MPZ.tBp={x=%s,z=%s} return dofile('%sq_bp2.lua') end)()" % (x, z - 20, D); look = val(1, LOOK, 6)
+    undo(); settle(5); check('... annule', val(1, "(function() local _, c = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return c end)()", 6) == '0')
+    for f in F: g.send(f)
+    k, mine = tell(told(m)); r = g.wait('OK|BLUEPRINT', 60, k) or g.wait('REFUSED|BLUEPRINT', 1, k); settle(3)
+    c = val(1, "(function() local t, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n .. ' ' .. MPZ.Solo.far(MPZ.Solo.own, t) end)()", 8).split()
+    check('... recu d\'un autre joueur : les memes pieces aux memes places', r and r.startswith('OK|') and c[:2] == [str(n2), '0'], (str(r)[:120], n2, c)); there = val(1, LOOK, 6)
+    A, B = look.split(' ground='), there.split(' ground='); bad = [(p, q) for p, q in zip(A[-1].split(), B[-1].split()) if p != q and abs(float(p) - float(q)) > 0.35]
+    lk = lambda s: s.split('lakes=')[-1]   # (the edge of a pond saved again can move by a step of the ground: the mod compares it by itself)
+    check('... le meme sol (a 2 points de bord pres) et la meme eau', lk(A[0]) == lk(B[0]) and len(bad) <= 2, (A[0], B[0], bad[:4])); print('     sol different en %d points sur 49 %s' % (len(bad), bad[:4])); g.send('UNDO|%s~1' % mine); settle(6)
+    check('... annule par cet autre joueur', val(1, "(function() local _, c = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return c end)()", 6) == '0'); check('... et le zoo n\'a jamais ete renvoye', val(1, SYNCS) == nS, (nS, val(1, SYNCS)))
+if 'ownbp' in DO:
+    for path in ('HabitatProps/SHL_Building_Large_01', 'Habitats/HAB_Afri_SemiAqua_M'): ownbp(path, -200, -280)
+
+if 'ownreal' in DO:   # (only when asked: it writes a save of the player, "MPZ essai", and removes it)
+    STEP = lambda s, w=20, end=('SAVED', 'CLICKED', 'REMOVED', 'ERROR', 'REFUSED', 'asked'): (lua(1, "MPZ.tOwn={sStep='%s'} return dofile('%st_ownbp.lua')" % (s, D), 4), wait(1, "tostring(MPZ.sOwn):match('^%u+') or tostring(MPZ.sOwn)", '', 1), settle(w), val(1, 'tostring(MPZ.sOwn)'))[-1]
+    put = "MPZ.Solo.a = MPZ.Solo.snap() MPZ.sBp = '' MPZ.tBp={sPath='/run/Blueprints/HabitatProps/SHL_Building_Large_01.blueprint',x=-200,z=-300,fx=0.6,fz=0.8} return dofile('%st_bp2.lua')" % D
+    lua(1, put, 4); settle(12); n = val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6); s = STEP('save', 6); undo(); settle(3)
+    if check('un vrai plan du joueur est enregistre', int(n or 0) > 0 and s.startswith('SAVED true'), (n, s)):
+        lua(1, 'MPZ.Solo.a = MPZ.Solo.snap() return 1', 4); k = len(g.got); a = STEP('open', 6); np = val(1, 'tostring(MPZ.OwnBp.nPaths)'); b = STEP('click', 8); m = g.wait('BLUEPRINT|', 15, k); F = [told(f) for f in g.got[k:] if f.startswith('BPFILE|')]; settle(3)
+        n2 = val(1, "(function() MPZ.Solo.own, MPZ.Solo.n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return MPZ.Solo.n end)()", 6)
+        check('... ouvert et pose par l\'outil du jeu : son contenu est envoye, pas le nom du plan d\'avant', m and F and told(m).split('|')[1] == '@' + F[0].split('|')[1] and n2 == n, (a, np, b, m, len(F), n, n2))
+        lua(1, "require('Editors.Shared.BaseEditMode').SetNewMode('Select') return 1", 3); settle(2); undo(); settle(3)
+        if m and F:
+            for f in F: g.send(f)
+            k, mine = tell(told(m)); r = g.wait('OK|BLUEPRINT', 60, k) or g.wait('REFUSED|BLUEPRINT', 1, k); settle(3)
+            c = val(1, "(function() local t, n = MPZ.Solo.new(MPZ.Solo.a, MPZ.Solo.snap()) return n .. ' ' .. MPZ.Solo.far(MPZ.Solo.own, t) end)()", 8).split()
+            check('... recu d\'un autre joueur : les memes pieces aux memes places', r and r.startswith('OK|') and c[:2] == [n2, '0'], (str(r)[:120], n2, c)); g.send('UNDO|%s~1' % mine); settle(5)
+        s = STEP('remove', 3); check('... ce plan d\'essai est retire des sauvegardes', s == 'REMOVED', s)
 
 if 'delete' in DO:
     k = len(g.got); act(1, "sOp='PLACE',sName='FAC_Guest_Toilet',x=20,y=2.25,z=-380"); m = g.wait('PLACE|', 20, k); settle(2); a = val(1, 'MPZ.nLanPart'); has = "tostring((api.world.GetWorldAPIs().placement:GetPartResourceName(%s)))" % a

@@ -12,7 +12,7 @@ class Fake:
     def __init__(self, name):
         self.name, self.got, self.ids, self.next_id, self.files, self.log = name, [], {}, 900000, 0, []
     def connect(self):
-        self.s = socket.create_connection((IP1, 47800), timeout=10); self.s.settimeout(0.05); self.buf = b''; self.ka = 0
+        self.s = socket.create_connection((IP if ONE == 2 else IP1, 47800), timeout=10); self.s.settimeout(0.05); self.buf = b''; self.ka = 0
         self.send('HELLO|%s||0' % VERSION); self.send('LOBBY|NAME|' + self.name); self.send('LOBBY|READY|1')
     def send(self, t):
         b = t.encode('utf-8'); self.s.sendall(struct.pack('<I', len(b)) + b)
