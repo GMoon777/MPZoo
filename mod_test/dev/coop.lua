@@ -2601,6 +2601,7 @@ local function undoRedo(sWhat, prev)
       MPZ.Coop.StrokeEnd()
     end
     HD.undoCheck()
+    if HD.US:Settled(sWhat) then L("undo: older than the last objective, nothing is done") return nil end
     local wt = prev(...)
     if wt ~= nil then
       HD.nRide = (HD.nRide or 0) + 1
@@ -2634,6 +2635,19 @@ local function undoRedo(sWhat, prev)
       return x.wt == nil or tUndoPrev.IsOperationComplete(x.wt)
     end }
   end
+end
+-- The game forgets its steps: at each new objective of a career, each game when its own story gets there. The others are told what is settled
+HD.prevClear = undo.ClearHistory
+if type(HD.prevClear) == "function" then
+  rawset(undo, "ClearHistory", function(...)
+    if HD.fnDoing then pcall(HD.fnDoing) end   -- (an undo is under way: what it took is known before the steps are forgotten)
+    local r = table.pack(HD.prevClear(...))
+    tStats.nForgot = (tStats.nForgot or 0) + 1
+    local ok, x = pcall(HD.US.Cleared, HD.US)
+    if not ok then L("undo: " .. tostring(x))
+    elseif x and not bStop then L("undo: the game forgot its steps") out("UNDOEND|" .. x) end
+    return table.unpack(r, 1, r.n)
+  end)
 end
 rawset(undo, "Undo", undoRedo("UNDO", prevUndo))
 rawset(undo, "Redo", undoRedo("REDO", prevRedo))
@@ -4817,9 +4831,13 @@ HD.undoStep = function(sWhat)
   local t
   if sWhat == "UNDO" then t = prevUndo() else t = prevRedo() end
   if t == nil then return nil end
+  local tDone
+  HD.fnDoing = function() tDone = tDone or { HD.took(sWhat) } end
   wait(function() return api.undo.IsOperationComplete(t) end)
-  local r = HD.took(sWhat)
-  return r or {}, r == nil
+  local fn = HD.fnDoing
+  HD.fnDoing = nil
+  fn()
+  return tDone[1] or {}, tDone[1] == nil
 end
 -- one step of this game undone and told, from the task that receives (ownundo.lua)
 HD.undoOut = function()
@@ -4844,6 +4862,12 @@ end
 -- this player is painting the ground, or its tool has not closed its step yet: a moment, with its tool left alone. (A step opened by what another
 -- player does is closed by strokeEnd: what would close it waits behind)
 HD.closed = function(n) for _ = 1, n do if not HD.US.tOpen or nTerOpen > 0 then return end coroutine.yield() end end
+H.UNDOEND = function(a)   -- another game forgot its steps (a new objective)
+  local b = HD.US:PastTold(a[2])
+  if b == nil then return "OK|UNDOEND|?" end
+  if b and not MPZ.sCoopPeer then out("UNDOEND|" .. HD.US:PastText(), nFrom) end
+  return "OK|UNDOEND"
+end
 HD.undoTold = function(a)
   -- (the track editor is closed before anything else: once the undo system is taken, its tool could wait for this and this for it)
   -- (an even number: something is done again)
@@ -4865,9 +4889,9 @@ HD.undoTold = function(a)
     if not HD.US:Only(a[2]) then L("undo: not here, something else would go with it") return "REFUSED|" .. a[1] .. "|" .. a[2] end
   end
   if a[2] ~= "+" then
-    local ok, tBack = HD.US:Told(a[2])
+    local ok, tBack = HD.US:Told(a[2], a[3] == "back")
     if not ok then return "REFUSED|" .. a[1] .. "|" .. a[2] end   -- (the names: the host may put the parts right alone)
-    for _, k in ipairs(tBack) do tSay[k] = true L("undo: " .. k .. " cannot be done again here, it stays undone") end
+    for _, k in ipairs(tBack) do tSay[k] = true L("undo: " .. k .. " cannot be done here any more, it stays " .. ((HD.US.tN[k] or 0) % 2 == 1 and "undone" or "as it is")) end
     -- the other guests, for the changes that were made here (one refused here was never passed on)
     for k in a[2]:gmatch("([^,]+)~%d+") do if HD.US.tMade[k] and not tSay[k] then tNames[#tNames + 1] = k end end
     local x = HD.US:Text(tNames)
@@ -5304,6 +5328,7 @@ MPZ.Coop.Uninstall = function()
   for k2, o in pairs(tTrk) do pcall(function() o:ReleaseContents() end) tTrk[k2] = nil end
   rawset(ed, "CreateTerrainUndoOperationsHierarchy", prevCreateTer)
   rawset(undo, "Undo", prevUndo) rawset(undo, "Redo", prevRedo) rawset(undo, "CanRedo", HD.prevCanRedo) rawset(undo, "Checkpoint", prevCheckpoint)
+  if type(HD.prevClear) == "function" then rawset(undo, "ClearHistory", HD.prevClear) end
   if prevStampShape then rawset(api.world.GetWorldAPIs().scenery_terrain, "SetTerrainStampShape", prevStampShape) end
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)

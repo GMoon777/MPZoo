@@ -134,7 +134,8 @@ M.Find = function()
   end
   for i = #t, 1, -1 do
     local st = t[i]
-    if any(st, o.tInv) or any(st, o.tSpent) then bUnder = true
+    if US:StepPast(st) then return nil   -- (older than the last objective of a career: settled, and all that is under it)
+    elseif any(st, o.tInv) or any(st, o.tSpent) then bUnder = true
     else
       local w = owner(US, st)
       if w == "mixed" then return st end
@@ -168,7 +169,11 @@ local function say(sFr, sEn) if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.
 -- is there a step left that was not taken back alone, or does not take one back?
 local function left(o, US)
   if US.tOpen then return true end
-  for _, st in ipairs(US.tSteps) do if not any(st, o.tInv) and not any(st, o.tSpent) then return true end end
+  local t = US.tSteps
+  for i = #t, 1, -1 do
+    if US:StepPast(t[i]) then return false end
+    if not any(t[i], o.tInv) and not any(t[i], o.tSpent) then return true end
+  end
   return false
 end
 local function warn(st)
@@ -312,7 +317,7 @@ handler("OWNPAST", function()
   local tBack, tFreed, nReal = {}, {}, 0
   for _ = 1, 49 do
     local st = US.tSteps[#US.tSteps]
-    if US.tOpen or not st then break end
+    if US.tOpen or not st or US:StepPast(st) then break end
     local bInv, bFreed = any(st, o.tInv), any(st, tFreed)
     if not bInv and not bFreed and not any(st, o.tSpent) then
       if nReal == 1 then break end

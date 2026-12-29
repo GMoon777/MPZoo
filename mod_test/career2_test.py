@@ -90,6 +90,8 @@ def cash_follows(tries=6):
     return False, r
 ok_, r = cash_follows(); check('meme argent (l\'invite suit celui de l\'hote)', ok_, r)
 same_parts('memes pieces')
+f = both('tostring(MPZ.Coop.tStats.nForgot or 0)'); check('chaque objectif vide les annulations des deux jeux, vu par le mod', '0' not in f, f)
+print('   zoos envoyes', both('MPZ.Link.State()'))
 check('l\'invite laisse les recompenses a l\'hote', 'guest=true' in val(2, 'MPZ.Career.State()') and 'guest=false' in val(1, 'MPZ.Career.State()'), both('MPZ.Career.State()'))
 check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))

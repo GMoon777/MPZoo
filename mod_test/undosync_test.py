@@ -15,8 +15,9 @@ REAL = L.execute('''return function(G)
   local bSusp, bStop, bRemote, bTerOpen, nTerOpen, nFrom = false, false, false, false, 0, 1
   local MPZ = { nTicks = 1, Coop = { tInject = {} }, sCoopPeer = G.host }
   local api = { time = { GetTotalTimeUnscaled = function() return G.now() / 20 end }, undo = { IsBusy = function() return false end, IsPreviewingChangeList = function() return false end,
-    IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
-  local undo, H = { CanRedo = api.undo.CanRedo }, {}
+    IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, ClearHistory = function() G.forget() end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
+  local undo, H = { CanRedo = api.undo.CanRedo, ClearHistory = api.undo.ClearHistory }, {}
+  local tStats = {}
   local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w) return (G.US:Took(w)) end }
   local tUndoPrev = { IsOperationComplete = api.undo.IsOperationComplete, IsPreviewingChangeList = api.undo.IsPreviewingChangeList }
   local prevUndo, prevRedo = function() return G.engine("UNDO") and "w" or nil end, function() return G.engine("REDO") and "w" or nil end
@@ -29,7 +30,8 @@ REAL = L.execute('''return function(G)
   local function strokeEnd() if nTerOpen > 0 then nTerOpen = 0 G.mark() end end
   MPZ.Coop.StrokeEnd = strokeEnd
 ''' + cut('HD.undoCheck = function()', 'HD.undoData = ') + cut('HD.tUndoAsk = {}', '---------------------------------------------------------------- incoming') + cut('HD.undoStep = function(', 'H.PING = ') + '''
-  return { ask = function(sWhat, nOpen) nTerOpen = nOpen undo[sWhat == "UNDO" and "Undo" or "Redo"]() return table.remove(MPZ.Coop.tInject) ~= nil end,
+  return { story = function() if G.unseen() then api.undo.ClearHistory() else undo.ClearHistory({}) end end,
+    ask = function(sWhat, nOpen) nTerOpen = nOpen undo[sWhat == "UNDO" and "Undo" or "Redo"]() return table.remove(MPZ.Coop.tInject) ~= nil end,
     no = function(sKey) return HD.answer({ "PATH", sKey = sKey }, "REFUSED|PATH|approx=true can=false x") end,
     refused = function(sKey, k, bAny)   -- (bAny: as many as come, whatever the time between them)
       if bAny then HD.tBackOf = {} end
@@ -47,12 +49,15 @@ class Game:
     def __init__(s, net, no, old, keep):
         s.net, s.no, s.old, s.keep, s.steps, s.undone, s.open, s.here = net, no, old, keep, [], [], [], {}
         s.u = M.New('g%d' % no); s.box = []; s.refused = 0; s.nUndo = 0; s.theirs = False; s.talk = []; s.wait = {}; s.nClear = 0
-        if net.real: s.lua = REAL(L.table_from(dict(host='host' if no else None, US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
+        if net.real: s.lua = REAL(L.table_from(dict(host='host' if no else None, US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, forget=s.forget, unseen=lambda: net.unseen, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
             out=lambda m, k=None: s.send(('NUMBERS', m), s.net.near(s)[int(k) - 1] if k else None))))
     # the game
     def commit(s, k): s.open.append(k); s.here[k] = s.here.get(k, 0) + 1; s.u.Made(s.u, LIST(k))
     def mark(s):
         n = s.u.Mark(s.u); s.steps.append((n, s.open)); s.open = []; s.undone = []; s.steps = s.steps[-s.keep:]   # (the game makes a step even of nothing)
+    def forget(s): s.steps = []; s.undone = []
+    def story(s):   # a new objective: the game closes the step, then forgets them all (ScenarioScriptManager.lua)
+        s.mark(); s.theirs = False; s.lua.story()
     def top(s): return s.steps[-1][0] if s.steps else None
     def engine(s, what):
         if s.open:   # (gone for good, whichever was asked)
@@ -152,6 +157,7 @@ class Game:
         else: s.refused += 1
     def state(s): return sorted(k for k, n in s.here.items() if n > 0)
 class Net:
+    unseen = False
     def __init__(s, r, n, old=False, keep=49, lag=6, real=False, refuse=0, many=True, only=None, build=False): s.real, s.refuse, s.many, s.said, s.only, s.build = real, refuse, many, [], only, build; s.r, s.lag, s.t, s.q = r, lag, 0, {}; s.g = [Game(s, i, old, keep) for i in range(n)]; s.msgs = 0
     def near(s, g): return s.g[1:] if g.no == 0 else s.g[:1]
     def post(s, a, b, m): s.msgs += 1; q = s.q.setdefault((a.no, b.no), []); q.append((max(s.t + s.r.randint(1, s.lag), q[-1][0] if q else 0), m))
@@ -198,6 +204,29 @@ bad, und, ref = many(3, p=0.5, keep=49); check('with the 49 steps the game keeps
 bad, und, ref = many(2, old=True); check('(as it was: %d parts out of %d end up different)' % (len(bad), N), len(bad) > N // 4, len(bad))
 import re
 bad = [l for l in re.findall(r'prevCheckpoint\([^\n]*', COOP) if 'undoData' not in l and l != 'prevCheckpoint(...)']; check('every step marked by coop.lua is known here', not bad and COOP.count('prevCheckpoint(') >= 5, bad)
+# a career: at each new objective every game forgets its steps, each at its own moment (the host first, a guest a few seconds later, or the other way round)
+def career(n, unseen, p=0.02, lag=2):   # (one action every two or three seconds each, 50 to 100 ms between the games)
+    M.nSteps = 49; bad = []; ref = und = 0; seen = 0
+    for i in range(N):
+        net = Net(random.Random(i), n, real=True, lag=lag); net.unseen = unseen; r = net.r; at = {}
+        for t in range(600):
+            if t % 150 == 30:
+                for g in net.g: at[g.no] = t + r.randint(0, 100)
+            for g in net.g:
+                if at.get(g.no) == t: g.story()
+                if r.random() < p: g.act(r)
+            net.step()
+        for g in net.g:
+            if at[g.no] >= 600: g.story()
+        for _ in range(5000):
+            if not any(net.q.values()): break
+            net.step()
+        else: bad.append((i, 'never ends'))
+        st = [g.state() for g in net.g]; z = sum(g.refused for g in net.g); ref += z > 0; und += sum(g.nUndo for g in net.g)
+        if not z and any(x != st[0] for x in st): bad.append((i, [sorted(set(x) ^ set(st[0]))[:4] for x in st]))
+    return bad, ref, und
+for n in (2, 3, 4):
+    bad, was, und = career(n, True); bad, ref, und = career(n, False); check('a career, %d players, %d undos and redos, four objectives: the same everywhere, the zoo in %d parts of %d (it was %d)' % (n, und, ref, N, was), not bad and ref * 5 < was, (bad[:3], ref, was))
 # one case after the other, by hand
 M.nSteps = 49
 def two(): net = Net(random.Random(1), 2); return net, net.g[0], net.g[1]
@@ -222,4 +251,20 @@ net.g[1].net = net; q = net.q[(0, 1)]; net.refuse = 1; t = q[-2:]; q.clear(); b.
 net.refuse = 1; x = build(a); rest(net); check('... the third in five minutes: the zoo, as before', net.said[-1] == 'zoo', net.said)
 net = Net(random.Random(1), 2, real=True, many=False); a, b = net.g; x = a.u.Key(a.u); a.commit(x); a.mark(); b.u.Heard(b.u, x); y = build(b); rest(net); net.post(b, a, ('NO', x)); rest(net); check('... another player built since: the zoo, and nothing of theirs is undone', net.said == ['OK|TAKEBACK|no'] and y in a.state() and y in b.state(), (net.said, a.state(), b.state()))
 u = M.New('g'); [u.Made(u, LIST(u.Key(u))) or u.Mark(u) for _ in range(9000)]; check('what is remembered does not grow for ever, and what is in a step stays known', 0 < L.eval('function(u) local n = 0 for _ in pairs(u.tN) do n = n + 1 end for _, s in ipairs(u.tSteps) do for k in pairs(s.t) do if not u.tN[k] then return -1 end end end return n end')(u) <= 6001)
+# (what coop.lua itself does, two games. a is the host)
+def pair(): net = Net(random.Random(1), 2, real=True); return net, net.g[0], net.g[1]
+net, a, b = pair(); x = build(a); y = build(b); rest(net); a.story(); rest(net); n = net.msgs; b.undoredo('UNDO'); rest(net)
+check('an objective in one game only: a Ctrl+Z in the other does nothing on what is older, and nobody is told', a.state() == b.state() == sorted([x, y]) and b.refused + a.refused == 0 and net.msgs == n and len(b.steps) > 0, (a.state(), b.state(), a.refused))
+z = build(b); rest(net); b.undoredo('UNDO'); rest(net); check('... what is newer is undone', a.state() == b.state() == sorted([x, y]) and a.refused == 0, (a.state(), b.state()))
+b.undoredo('REDO'); rest(net); check('... and done again', a.state() == b.state() == sorted([x, y, z]), (a.state(), b.state()))
+b.story(); rest(net); n = net.msgs; a.undoredo('UNDO'); rest(net); check('... the other game gets there: its word settles that too', a.state() == b.state() == sorted([x, y, z]) and a.refused == 0 and net.msgs == n, (a.state(), b.state()))
+net, a, b = pair(); x = build(a); y = build(b); rest(net); a.story(); b.undoredo('UNDO'); rest(net); check('a Ctrl+Z that crosses the objective: it comes back by itself, no zoo sent', a.state() == b.state() == sorted([x, y]) and a.refused + b.refused == 0, (a.state(), b.state(), a.refused))
+net, a, b = pair(); x = build(a); rest(net); b.undoredo('UNDO'); rest(net); a.story(); b.undoredo('REDO'); rest(net); check('a Ctrl+Y that crosses it: the same', a.state() == b.state() == [] and a.refused + b.refused == 0, (a.state(), b.state(), a.refused))
+net, a, b = pair(); x = build(a); rest(net); a.story(); z = build(b); rest(net); a.undoredo('UNDO'); rest(net); check('something built as the objective changed is undone alone', a.state() == b.state() == [x] and a.refused + b.refused == 0, (a.state(), b.state()))
+net, a, b = pair(); a.story(); check('nothing was built yet: nothing is told', net.msgs == 0)
+u = M.New('ab'); u.Heard(u, 'cd:5'); u.Heard(u, 'cd:900')
+check('a word that means nothing changes nothing', [u.PastTold(u, s) for s in ('', 'x', 'cd', 'cd~', '~3', 'cd~5|1', 'c d~5', 'cd~-1', 'cd~99999999999999999999999')] == [None] * 9 and not u.Past(u, 'cd:5'))
+u.PastTold(u, 'cd~900000,ab~70000,ef~5000'); check('... nor does one that settles what nobody made yet', u.Past(u, 'cd:900') and not u.Past(u, 'cd:1001') and not u.Past(u, 'ab:1') and not u.Past(u, 'ef:101'))
+u = M.New('ab'); k = u.Key(u); u.Made(u, LIST(k)); u.Mark(u); u.Cleared(u); check('a change that must go, or not stay (a path refused): still refused here once settled', first(u.Told(u, k + '~1', True)) is False and first(u.Told(u, k + '~1')) is True)
+check('the game gets its own function back when the session ends', 'rawset(undo, "ClearHistory", HD.prevClear)' in COOP)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

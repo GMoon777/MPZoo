@@ -13,7 +13,7 @@ U.__index = U
 M.nKeep = 6000   -- names remembered (those still in a step always are)
 
 function M.New(sMe)
-  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {}, tNo = {} }, U)
+  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {}, tNo = {}, tTop = {}, tPast = {}, tStay = {} }, U)
 end
 
 -- the name of a change this player makes
@@ -24,9 +24,16 @@ function U:Key()
   return k
 end
 
+-- the player and the number in a name
+local function who(k)
+  local g, n = k:match("^(.*):(%d+)$")
+  return g, math.tointeger(tonumber(n))
+end
 local function known(self, k)
   if self.tN[k] then return end
   self.tN[k] = 0
+  local g, n = who(k)
+  if g and n > (self.tTop[g] or 0) then self.tTop[g] = n end
   local t = self.tOrder
   t[#t + 1] = k
   if #t > M.nKeep then
@@ -34,7 +41,7 @@ local function known(self, k)
     local tHeld, r = {}, {}
     for _, l in ipairs({ self.tSteps, self.tUndone, { self.tOpen } }) do for _, st in ipairs(l) do for x in pairs(st.t) do tHeld[x] = true end end end
     for i, x in ipairs(t) do
-      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x], self.tNo[x] = nil, nil, nil, nil, nil, nil, nil end
+      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x], self.tNo[x], self.tStay[x] = nil, nil, nil, nil, nil, nil, nil, nil end
     end
     self.tOrder = r
   end
@@ -117,6 +124,51 @@ function U:Took(sWhat)
   return r, rAll, sWhat
 end
 
+-- In a career, the game forgets all its steps at each new objective (api.undo.ClearHistory): nothing older can be undone or done again. Each
+-- game does it when its own story gets there, seconds apart: a Ctrl+Z in between asked the others for a step they had not got any more, and
+-- the zoo was sent. The first game that forgets tells the others up to which number of each player: what is older is settled for everybody.
+-- An undo that crosses that word is taken back by the game that did it (Told: "it stays as it is").
+M.nStay = 5      -- how many times the same change is answered so
+M.nAhead = 100   -- (a change just made may be told after that word)
+function U:Past(k) local g, n = who(k) return g ~= nil and n <= (self.tPast[g] or 0) end
+local function anyPast(self, st) for k in pairs(st.t) do if self:Past(k) then return true end end return false end
+-- the game forgot its steps. Returns what the others are told, "player~number,...", or nil when they know it already
+function U:Cleared()
+  self.tSteps, self.tUndone = {}, {}
+  local bNew = false
+  for g, n in pairs(self.tTop) do if n > (self.tPast[g] or 0) then self.tPast[g] = n bNew = true end end
+  return bNew and self:PastText() or nil
+end
+function U:PastText()
+  local r = {}
+  for g, n in pairs(self.tPast) do r[#r + 1] = g .. "~" .. n end
+  table.sort(r)
+  return table.concat(r, ",")
+end
+-- another game forgot its steps. nil: that text means nothing; else whether it says anything new
+function U:PastTold(sText)
+  local t, bNew = {}, false
+  for s in tostring(sText):gmatch("[^,]+") do
+    local g, n = s:match("^(%w+)~(%d+)$")
+    n = math.tointeger(tonumber(n))
+    if not g or #g > 20 or not n or #t >= 64 then return nil end
+    t[#t + 1] = { g = g, n = n }
+  end
+  if not t[1] then return nil end
+  for _, x in ipairs(t) do
+    local n = math.min(x.n, x.g == self.sMe and self.nLast or (self.tTop[x.g] or 0) + M.nAhead)
+    if n > (self.tPast[x.g] or 0) then self.tPast[x.g] = n bNew = true end
+  end
+  return bNew
+end
+-- would what this player asks take back (or do again) something settled? The game of this player may still have that step
+function U:Settled(sWhat)
+  if self.tOpen then return false end
+  local t = sWhat == "UNDO" and self.tSteps or self.tUndone
+  return t[#t] ~= nil and anyPast(self, t[#t])
+end
+U.StepPast = anyPast
+
 -- "name~number,..." of these names; nil when there is nothing the others have to know
 function U:Text(tKeys)
   local r = {}
@@ -137,27 +189,45 @@ function U:Ride(sText)
 end
 
 local function has(l, k) for _, st in ipairs(l) do if st.t[k] then return true end end return false end
+-- is that change in a step of this game, and would something settled, that nobody asks to undo, go with it?
+local function under(self, k, tAsk)
+  local bHere = false
+  for _, st in ipairs(self.tSteps) do
+    bHere = bHere or st.t[k] == true
+    if bHere then for x in pairs(st.t) do if not tAsk[x] and not odd(self, x) and self:Past(x) then return true, true end end end
+  end
+  return bHere, false
+end
 -- What another game tells. Returns false when one of the names was never heard of here (this game loaded the zoo since), or is there
 -- but in no step any more: it cannot be done here. Else true, and what this game has to say in return: a change that cannot
--- be done again here (something else was made since) stays undone for everybody.
-function U:Told(sText)
-  local t, tBack = {}, {}
+-- be done again here (something else was made since) stays undone for everybody, and one that is settled (Cleared) stays as it is.
+-- bBack: it must be undone here or not at all (a change another game could not make)
+function U:Told(sText, bBack)
+  local t, tBack, tAsk, tStay = {}, {}, {}, {}
   for s in tostring(sText):gmatch("[^,]+") do
     local k, n = s:match("^(.+)~(%d+)$")
     n = math.tointeger(tonumber(n))
     if not k or not n or n > 1000000 then return false end
     t[#t + 1] = { k = k, n = n }
+    tAsk[k] = true
   end
   if not t[1] then return false end
   for _, x in ipairs(t) do
     local nMe = self.tN[x.k]
     if not nMe then return false end
-    if x.n > nMe and x.n % 2 == 1 and nMe % 2 == 0 and self.tMade[x.k] and not (self.tOpen and self.tOpen.t[x.k]) and not has(self.tSteps, x.k) then return false end
+    if x.n > nMe and x.n % 2 == 1 and nMe % 2 == 0 and self.tMade[x.k] and not (self.tOpen and self.tOpen.t[x.k]) then
+      local bHere, bUnder = under(self, x.k, tAsk)
+      if bUnder or not bHere and self:Past(x.k) then
+        if bBack or (self.tStay[x.k] or 0) >= M.nStay then return false end
+        tStay[x.k] = true
+      elseif not bHere then return false end
+    end
   end
   for _, x in ipairs(t) do
     local nMe = self.tN[x.k]
     if x.n > nMe then
       self.tN[x.k] = x.n
+      if tStay[x.k] then self.tStay[x.k], self.tN[x.k] = (self.tStay[x.k] or 0) + 1, x.n + 1 tBack[#tBack + 1] = x.k end
       -- (a step is open: this player is in the middle of something, which a redo would take away)
       if x.n % 2 == 0 and nMe % 2 == 1 and (self.tNo[x.k] or self.tMade[x.k] and (self.tOpen or not has(self.tUndone, x.k))) then
         self.tN[x.k] = x.n + 1

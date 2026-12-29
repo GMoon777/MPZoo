@@ -17,7 +17,7 @@ PATHS, GROUND = ['path2b', 'hand1', 'mmove2'], ['water2', 'stamp1', 'lake1']
 FILES = [   # file of mod_test/dev (or of the repository) -> tests; '*' = shared by everything: CORE
     (r'dev/coop\.lua', None),   # by function, below
     (r'dev/(link|loadzoo|session|boot)\.lua|src/mpzoo\.c', ['*', 'leave2', 'pause']),
-    (r'dev/net\.lua', ['*', 'steam']), (r'dev/undosync', ['undo2', 'multi', 'back2']), (r'dev/ownundo', ['undo2', 'multi']), (r'dev/driftsync', ['watch2']), (r'dev/twin|src/mpzgene', ['hub2', 'hubboth', 'watch2']), (r'dev/exhibit', ['exhibit3']), (r'dev/mend', ['watch2', 'parts2']), (r'dev/trackmsg', ['rides3', 'rides4']),
+    (r'dev/net\.lua', ['*', 'steam']), (r'dev/undosync', ['undo2', 'undo15', 'multi', 'back2']), (r'dev/ownundo', ['undo2', 'multi']), (r'dev/driftsync', ['watch2']), (r'dev/twin|src/mpzgene', ['hub2', 'hubboth', 'watch2']), (r'dev/exhibit', ['exhibit3']), (r'dev/mend', ['watch2', 'parts2']), (r'dev/trackmsg', ['rides3', 'rides4']),
     (r'dev/staffsync', ['roster2']), (r'dev/zonesync', ['zone']), (r'dev/setsync', ['habitat2', 'divers', 'rides2']), (r'dev/gamesync', ['divers', 'money']),
     (r'dev/simsync|dev/speed', ['money', 'leave2']), (r'dev/animalsync', ['hub2', 'placing']), (r'dev/healthsync', ['health2']), (r'dev/careersync', ['career2']),
     (r'dev/guestsync', ['guests2']), (r'dev/toursync', ['tours2']), (r'dev/skysync', ['sky2']), (r'dev/fencesync', ['fence2', 'escape2']), (r'dev/partset', ['parts2']),
