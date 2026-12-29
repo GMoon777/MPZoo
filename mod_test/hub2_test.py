@@ -72,14 +72,18 @@ BUYJS = "MPZ.N.js_push([==[ (function(){ var it = document.querySelectorAll('.Ma
 # the buyer's placement mode: the new animal goes to the first habitat that takes it
 PLACE_ARR = """local W=api.world.GetWorldAPIs() local m=W.ModeHelperComponent:GetCurrentMode(require('Editors.Shared.BaseEditMode').GetModeHelperEntity())
 if type(m)~='table' or type(m.tSelectedAnimals)~='table' then return 'no placement mode' end
-for _,h in ipairs(W.habitat:GetHabitats()) do local ok,r=pcall(m.DestinationSelected,m,h,nil) if ok and r then return 'placed in '..tostring(h) end end
+local t={} for i,h in ipairs(W.habitat:GetHabitats()) do t[i]={h=h,n=#(W.habitat:GetAnimalsInHabitat(h) or {})*100+i} end
+table.sort(t,function(a,b) return a.n<b.n end)   -- (the emptiest first: a lion put with the sharks stays in its crate for minutes)
+for _,x in ipairs(t) do local h=x.h local ok,r=pcall(m.DestinationSelected,m,h,nil) if ok and r then return 'placed in '..tostring(h) end end
 return 'no habitat took it'"""
 def buy_and_place(pc, who, bLoad=False):
     s0 = (syncs(1), syncs(2)); old = names(1) | names(2)
     lua(pc, HUB, 3); wait(pc, W, 'startscreenglobe', 60); time.sleep(6)
     lua(pc, BUY0, 3); time.sleep(3); lua(pc, BUY, 5); time.sleep(6); lua(pc, BUYJS, 3)
     dt, r = wait(pc, W, 'sandbox game', 120); check('achat %s : de retour dans le zoo avec l\'animal' % who, dt is not None, r)
-    time.sleep(10); new = names(pc) - old; r = lua(pc, PLACE_ARR, 4)[0]; print('   placement %s:' % who, r, 'nouveaux :', sorted(new))
+    time.sleep(10); r = lua(pc, PLACE_ARR, 4)[0]; t = time.time(); new = set()
+    while not new and time.time() - t < 60: time.sleep(2); new = names(pc) - old   # (it is an animal of the zoo once it is placed)
+    print('   placement %s:' % who, r, 'nouveaux :', sorted(new))
     dt, r = wait(pc, homed(new), 'HOME', 240) if new else (None, 'aucun nouvel animal'); check('achat %s : l\'animal est dans un enclos chez l\'acheteur' % who, dt is not None, r)
     other = 2 if pc == 1 else 1
     dt, r = wait(other, homed(new), 'HOME', 300) if new else (None, 'aucun nouvel animal'); check('achat %s : l\'animal arrive dans l\'enclos chez l\'autre joueur' % who, dt is not None, r)
