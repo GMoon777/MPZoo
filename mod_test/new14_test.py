@@ -44,7 +44,7 @@ own(2, 'Habitats/HAB_Afri_SemiAqua_M', -200, -280)
 FISH = """(function() local W=api.world.GetWorldAPIs() local r={} for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do if W.animals:IsSpeciesABoid(W.animals:GetSpecies(e)) then
  r[#r+1]=MPZ.GuidOf(e)..' '..W.animals:GetGender(e)..' '..tostring(MPZ.Twin.Shown(e)) end end table.sort(r) return #r..':'..table.concat(r,';') end)()"""
 s0 = syncs(2); f0 = both(FISH)
-r = lua(1, "local W=api.world.GetWorldAPIs() local h for _,x in pairs(W.habitat:GetHabitats() or {}) do h=x end return tostring(pcall(function() return W.facilities:CreateAnimalInHabitat(h,2,1,'Rudd_Common') end))", 5)[0]
+r = lua(1, "local W=api.world.GetWorldAPIs() local h=W.facilities:GetAllHabitatsEntityIDsByType().Aquatic[1] return tostring(h)..tostring(pcall(function() return W.facilities:CreateAnimalInHabitat(h,2,1,'Rudd_Common') end))", 5)[0]
 time.sleep(3)
 for _ in range(10):   # (out of its crate, as the button of its window does)
     u = lua(1, "local W=api.world.GetWorldAPIs() local A=W.animals for _,e in pairs(W.animalsDataHelpers:GetAllAnimalEntities()) do if A:IsSpeciesABoid(A:GetSpecies(e)) and A:IsAnimalBoxed(e) then if A:IsAnimalUnboxableByPlayer(e) then A:UnboxAnimal(e) return 'opened' end return 'not yet' end end return 'out'", 4)[0]
