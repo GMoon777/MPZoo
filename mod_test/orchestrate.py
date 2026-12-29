@@ -152,6 +152,7 @@ TESTS = {
     'hub2':      T(['hub2_test.py'], 'session', 30, what='the hub, animals bought by the host and by a guest'),
     'new14':     T(['new14_test.py'], 'session', 15, what='0.5.14: own blueprints, a shoal, a zoo that arrives while a player is in the hub'),
     'hubboth':   T(['hubboth_test.py'], 'session', 25, what='two players bring animals from the hub at the same time'),
+    'board14':   T(['new14b_test.py', 'board'], 'session', 6, what='an information board: what it teaches, and one that is missing'),
     'new14b':    T(['new14b_test.py'], 'session', 15, what='an exhibit animal straight from the hub, a missing information board, pieces of track put down while the other player builds'),
     'arrivals':  T(['arrivals_test.py', '1'], 'session', 10, True, what='a whole market page of animals at once'),
     'transport': T(['transport_test.py', '3'], 'session', 20, True, what='a zoo sent during a transport'),

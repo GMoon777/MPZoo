@@ -22,16 +22,17 @@ def equal(sec):
 if 'board' in DO:
     B = 'FAC_Guest_HabitatEducationBoard_02'; s0 = loads()
     E = "local W=api.world.GetWorldAPIs() local P,U=W.placement,W.scenery_puppets "
-    SEE = "(function() " + E + "for id=1,30000 do local s=P:GetPartResourceName(id) if s and s:lower()=='" + B.lower() + "' then local e=U:PlacementIDToEntityID(id) local d=W.education:GetEducationSourceData(e) or {} return id..' '..tostring(d.sSpecies)..' '..tostring(d.nContentTypeIndex) end end return 'none' end)()"
+    SEE = "(function() " + E + "for id=1,30000 do local s=P:GetPartResourceName(id) if s and s:lower()=='" + B.lower() + "' then local e=U:PlacementIDToEntityID(id) local d=W.education:GetEducationSourceData(e) or {} return id..' '..tostring(d.sSpecies)..' '..(d.bContentTypeUnset and 'unset' or tostring(d.nContentTypeIndex)) end end return 'none' end)()"
     act(1, "sOp='PLACE',sName='%s',x=26,y=2.25,z=-430" % B); until(2, SEE, lambda r: r != 'none', 20)
     id1 = val(1, SEE).split()[0]
     r = lua(1, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Boar_Wild') return 'told'" % id1, 4)[0]
     a = val(1, SEE); b = until(2, SEE, lambda r: r.split()[1:] == a.split()[1:], 20)
     check('un panneau d\'information de l\'hote est chez l\'invite, avec son espece', 'Boar_Wild' in a and b.split()[1:] == a.split()[1:], (r, a, b))
     i = val(2, SEE).split()[0]
-    q = lua(2, E + "local e=U:PlacementIDToEntityID(%s) local D,s=W.education for _,x in pairs(D:GetSpeciesForEducationSourceUI(e)) do if x.sSpecies~='Boar_Wild' then s=x.sSpecies end end if not s then return 'no other species' end D:SetEducationSourceSpecies(e,s) local n for _,x in pairs(D:GetContentTypesForEducationSourceUI(e,false)) do if x.bUnlocked then n=x.nIndex end end if n then D:SetEducationSourceContentTypeIndex(e,n) end return s..' '..tostring(n)" % i, 4)[0]
+    q = lua(2, E + "local e=U:PlacementIDToEntityID(%s) local D,s=W.education for _,x in pairs(D:GetSpeciesForEducationSourceUI(e)) do if x.sSpecies~='Boar_Wild' then s=x.sSpecies end end if not s then return 'no other species' end D:SetEducationSourceSpecies(e,s) local n for _,x in pairs(D:GetContentTypesForEducationSourceUI(e,false)) do if x.bUnlocked then n=x.nIndex end end if n then D:SetEducationSourceContentTypeIndex(e,n) end return s..' '..(n and tostring(n) or 'unset')" % i, 4)[0]
     b = val(2, SEE); a = until(1, SEE, lambda r: r.split()[1:] == b.split()[1:], 20); check('... l\'invite choisit une autre espece et un sujet : pareil chez l\'hote', b.split()[1:] == q.split() and a.split()[1:] == q.split(), (q, a, b))
-    lua(1, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Boar_Wild') return 'told'" % id1, 4); until(2, SEE, lambda r: r.split()[1:] == val(1, SEE).split()[1:], 20)
+    lua(1, E + "local e=U:PlacementIDToEntityID(%s) local D=W.education D:SetEducationSourceSpecies(e,'Boar_Wild') for _,x in pairs(D:GetContentTypesForEducationSourceUI(e,false)) do if x.bUnlocked then D:SetEducationSourceContentTypeIndex(e,x.nIndex) break end end return 'told'" % id1, 4)
+    a = val(1, SEE); b = until(2, SEE, lambda r: r.split()[1:] == a.split()[1:], 20); check('... l\'hote remet la premiere, avec un sujet : pareil chez l\'invite', 'Boar_Wild' in a and 'unset' not in a and a.split()[1:] == b.split()[1:], (a, b))
     if not SOLO:
         for who, other in ((2, 1), (1, 2)):   # taken away in one game, the other is not told: it comes back alone, and teaches the same
             i = val(who, SEE).split()[0]; lua(who, "MPZ.bCoopMute=true return 1", 3); act(who, "sOp='DELETE'", 'MPZ.nLanPart=%s' % i); time.sleep(2); lua(who, "MPZ.bCoopMute=nil return 1", 3); gone = val(who, SEE)
