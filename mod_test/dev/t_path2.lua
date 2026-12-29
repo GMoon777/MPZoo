@@ -6,7 +6,7 @@ local function S(s) MPZ.sPath = tostring(s) MPZ.log("PATH2 " .. tostring(s)) end
 local W = api.world.GetWorldAPIs()
 local ed, gt, vol, T = W.editors, W.gameterrain, W.volumes, MPZ.tPath
 MPZ.sPath = "started"
-MPZ.hPath = api.task.Spawn(function()
+MPZ.hPath = MPZ.Coop.AtTools(function()
   local co = coroutine.create(function()
     local function ground(x, z) local _, d = W.voxelterrain:RayCastAll(Vector3:new(x, 500, z), Vector3:new(0, -1, 0), 1000) return 500 - tonumber(tostring(d)) end
     local a = {} for x in (T.sMsg .. "|"):gmatch("(.-)|") do a[#a + 1] = x end
@@ -48,16 +48,14 @@ MPZ.hPath = api.task.Spawn(function()
     -- while the tool is held (VolumeEditHelper's fnUpdateCanCommit): the game is asked whether the path can be laid, and its
     -- answer, once there, is given back to the hierarchy
     local b
-    for i = 1, 40 do
+    for i = 1, T.nHold or 40 do   -- (nHold: the player keeps the path in hand, still)
       b = api.undo.CanCommitPreview(pt)
       if b ~= nil then clh:SetCanCommitResultModifyVolumes(b) end
       coroutine.yield()
     end
     -- the click (VolumeEditHelper.TryCommitPreview)
     M("terrain modifications on")
-    clh:BeginVolumeModificationsBlock()
     clh:SetPerformTerrainModificationsModifyVolumes(true)
-    clh:EndVolumeModificationsBlock()
     local n = 0
     b = api.undo.CanCommitPreview(pt)
     while b == nil and n < 600 do coroutine.yield() n = n + 1 b = api.undo.CanCommitPreview(pt) end
@@ -79,7 +77,7 @@ MPZ.hPath = api.task.Spawn(function()
     local ok, err = coroutine.resume(co)
     if not ok then S("ERROR " .. tostring(err)) break end
     if coroutine.status(co) == "dead" then break end
-    if api.task.YieldFrame() then break end
+    if coroutine.yield() then break end
   end
   co = nil MPZ.hPath = nil
   collectgarbage() collectgarbage()

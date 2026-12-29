@@ -43,7 +43,7 @@ for x, (pc, p) in P.items(): act(pc, "sOp='DELETE'", 'MPZ.nLanPart=%s' % p); tim
 time.sleep(3); a, b = both(STOPS); check('arrets supprimes des deux cotes', a == b and a.startswith('0'), (a, b)); same_parts('pieces identiques')
 # calls to the staff
 J = "local W=api.world.GetWorldAPIs() local S=W.staff "
-BOAR = "(function() for _,h in ipairs(W.habitat:GetHabitats()) do if not W.habitat:IsAquarium(h) then local g={} for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do g[#g+1]={tostring(W.animals:EntityIDToAnimalGUID(e)),e} end table.sort(g,function(a,b) return a[1]<b[1] end) if g[1] then return g[1][2] end end end end)()"
+BOAR = "(function() for _,h in ipairs(W.habitat:GetHabitats()) do if not W.habitat:IsAquarium(h) then local g={} for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do g[#g+1]={MPZ.GuidOf(e),e} end table.sort(g,function(a,b) return a[1]<b[1] end) if g[1] then return g[1][2] end end end end)()"
 PLANT = "(function() local r={} for _,f in ipairs({'GetAllPowerProducerEntityIDs','GetAllWaterTreatmentEntityIDs'}) do for _,e in pairs(W.park[f](W.park) or {}) do local k=MPZ.SetSync.Key(e) if k then r[#r+1]={k,e} end end end table.sort(r,function(a,b) return a[1]<b[1] end) return r[1] and r[1][2] end)()"
 def has(pc, who, job): return lua(pc, J + "local x=%s if not x then return 'none' end return tostring((S:DoesJobTypeExistOnSubject(x,S.JobType_%s)))" % (who, job), 4)[0]
 for caller, who, job, what in ((1, BOAR, 'AnimalTranquilisation', 'veterinaire'), (2, PLANT, 'FacilityRepair', 'mecanicien')):

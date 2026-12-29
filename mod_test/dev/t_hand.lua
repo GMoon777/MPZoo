@@ -9,9 +9,29 @@ local function S(s) MPZ.sHand = tostring(s) MPZ.log("HAND " .. tostring(s)) end
 local W = api.world.GetWorldAPIs()
 local ed, gt, vol, T = W.editors, W.gameterrain, W.volumes, MPZ.tHand
 MPZ.sHand = "running"
-MPZ.hHand = api.task.Spawn(function()
+MPZ.hHand = MPZ.Coop.AtTools(function()
   local co = coroutine.create(function()
     local function M(x) MPZ.log("HAND step: " .. x) end   -- (written before each call: a game that stops shows where)
+    if T.nPaint then   -- (a covering picked in the browser of the path tool: the n-th of the standard ones, PathEditUIMode.CreateItemCache)
+      local D = api.database
+      local q = D.GetPreparedStatementInstance("Paths", "GetPathUIDataForPathCategory")
+      D.BindParameter(q, 1, "Standard") D.BindComplete(q) D.Step(q)
+      local t = D.GetAllResults(q)
+      local x = t[(T.nPaint - 1) % #t + 1]
+      M("covering " .. tostring(x[1]) .. " of " .. #t)
+      vol:SetVCOutlineType(x[2]:lower()) vol:SetVCOutlineSurfaceType(x[3]:lower())
+      if T.vCol then for sTag in pairs(vol:BuildFlexiColours_SurfaceAndCover(vol:GetVCOutlineType(), vol:GetVCOutlineStyle()) or {}) do vol:SetVCSemanticColour(sTag, Vector3:new(T.vCol[1], T.vCol[2], T.vCol[3])) end end
+    end
+    if T.nRail then   -- (a railing picked in the browser: PathEditUIMode._SetRailingType)
+      local D = api.database
+      local q = D.GetPreparedStatementInstance("Paths", "GetEdgeUIDataForRenderCategory")
+      D.BindParameter(q, 1, "Standard") D.BindComplete(q) D.Step(q)
+      local t = {}
+      for _, l in ipairs(D.GetAllResults(q) or {}) do if l[5] ~= nil then t[#t + 1] = vol:GetEdgeBaseExternalRenderEdge(l[2]):lower() end end
+      M("railing " .. tostring(t[(T.nRail - 1) % math.max(1, #t) + 1]) .. " of " .. #t)
+      vol:SetVCRailingType(t[(T.nRail - 1) % #t + 1])
+      if T.bOnly then S("DONE railing") return end
+    end
     for k, v in pairs(T.tVC or {}) do vol["SetVC" .. k](vol, v) end
     while api.undo.IsPreviewingChangeList() or api.undo.IsBusy() do coroutine.yield() end
     local nType = vol["ControlHandlesType_" .. T.sType]
@@ -85,7 +105,7 @@ MPZ.hHand = api.task.Spawn(function()
     local ok, err = coroutine.resume(co)
     if not ok then S("ERROR " .. tostring(err)) break end
     if coroutine.status(co) == "dead" then break end
-    if api.task.YieldFrame() then break end
+    if coroutine.yield() then break end
   end
   co = nil MPZ.hHand = nil
   collectgarbage() collectgarbage()

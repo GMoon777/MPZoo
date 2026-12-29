@@ -44,7 +44,7 @@ function recv(m) local a = {} for p in (m .. "|"):gmatch("(.-)|") do a[#a + 1] =
 local co0 = coroutine.yield
 function frame() if CLOSING then CLOSING = CLOSING - 1 if CLOSING <= 0 then MODE, CLOSING = nil, nil end end end
 function tick() NOW = NOW + 1.1 frame() for e, n in pairs(DYING) do DYING[e] = n - 1 if n <= 1 then DYING[e] = nil TOURS[e] = nil end end
-  local t = MPZ.Coop.tInject MPZ.Coop.tInject = {} for _, m in ipairs(t) do recv(m) end
+  local t = MPZ.Coop.tInject MPZ.Coop.tInject = {} for _, m in ipairs(t) do recv(m.s or m) end
   local ok, e = coroutine.resume(TASK) if not ok then error(e) end end
 function take() local r = table.concat(OUT, "\n") OUT = {} return r end
 function named(n) for e in pairs(TOURS) do if NAMES[e] == n and not DYING[e] then return e end end end

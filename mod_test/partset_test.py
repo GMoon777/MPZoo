@@ -75,5 +75,12 @@ check('message abime : rien n\'est appele', B.globals().calls() == '')
 B.execute('W.scenery_flexicolour.GetFlexiColourForPartSet = function() return {} end P = start(12, off + 7)'); b = B.eval('MPZ.PartSet.Text(P, pid)'); check('copie d\'une piece reglee par un autre joueur : garde ses reglages', 'SetLightState' in b and 'SetPartSwapperSelectedPrefab' in b, b)
 A.execute('P = start(7) W.scenery_lights:SetLightState(P.obj, 2)'); a, b, s = send('P', 8); check('lumiere reglee sur une piece qui n\'en est pas une : jamais appele', b == '', b)
 A.execute('W.scenery_signage:SetTextOnSign(newObj(3), "autre") P = start(7)'); check('objet inconnu du mod : ignore', send()[2] == '')
+A.execute("""KEY = nil MPZ.Coop.KeyNow = function() return KEY end
+function SWAP(sKey, v) KEY = sKey local p = { obj = newObj(11) } MPZ.PartSet.Hook(p.obj) MPZ.PartSet.Started(p) W.scenery:SetPartSwapperSelectedPrefab(p.obj, 'Slot', v) MPZ.PartSet.Text(p, pid) STEP = STEP or {} STEP[sKey] = MPZ.PartSet.Changed() KEY = nil end
+function BACK(sDone, t) for i = 1, #t do MPZ.PartSet.Undone(STEP[t[sDone == 'UNDO' and #t + 1 - i or i]], sDone == 'UNDO') end end
+function NOWIS() local q = {} W.scenery_flexicolour.GetFlexiColourForPartSet = function() return {} end MPZ.PartSet.FromCopy(q, off + 11) for _, x in ipairs(q.tSets or {}) do if x.sKey:find('Swapper') then return tostring(x.v[4][2]) end end return 'not known' end""")
+r = []
+for c in ("SWAP('a:1', 'X')", "SWAP('a:2', 'Y')", "BACK('UNDO', {'a:2'})", "BACK('REDO', {'a:2'})", "BACK('UNDO', {'a:1', 'a:2'})", "BACK('REDO', {'a:1', 'a:2'})"): A.execute(c); r.append(A.eval('NOWIS()'))
+check('a setting the game does not give back, after an undo and a redo', r == ['X', 'Y', 'X', 'Y', 'not known', 'Y'], r)
 A.execute('MPZ.PartSet.Uninstall() P.obj:SetColour("Wood", vec(0, 0, 0))'); check('session finie : plus rien n\'est releve', A.eval('P.tSets') is None)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

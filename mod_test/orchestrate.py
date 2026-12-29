@@ -27,7 +27,8 @@ except Exception: pass
 # needs: None (no game), 'menu' (both games on their main menu), 'session' (a shared zoo), 'own' (the test starts the games itself)
 # chain: may use the games as the test before left them, when that one passed
 # after: only makes sense once that test of the same run passed
-def T(cmd, needs=None, minutes=5, chain=False, what='', after=None): return dict(cmd=cmd, needs=needs, minutes=minutes, chain=chain, what=what, after=after)
+# old: on the first save of the test zoo, not the newest
+def T(cmd, needs=None, minutes=5, chain=False, what='', after=None, old=False): return dict(cmd=cmd, needs=needs, minutes=minutes, chain=chain, what=what, after=after, old=old)
 TESTS = {
     'offline':   T(['offline_test.py'], what='staff logic, two simulated games'),
     'menu':      T(['menu_test.py'], what='menu and settings, simulated'),
@@ -40,12 +41,38 @@ TESTS = {
     'health':    T(['health_test.py'], what='diseases, two simulated games'),
     'ids':       T(['ids_test.py'], what='numbers of the parts, paired between two games'),
     'sky':       T(['sky_test.py'], what='hour, season and weather chosen in the panel of the clock'),
+    'guests':    T(['guests_test.py'], what='the numbers and the thoughts of the visitors, a host and two guests simulated'),
+    'selmove':   T(['selmove_test.py'], what='a selection of fences moved with its gate'),
+    'names':     T(['names_test.py'], what='the names the files of the mod share exist, and in the right order'),
+    'roofs':     T(['roofs_test.py'], what='the roofs of the habitats: what is told, and nothing kept of a zoo that is gone'),
+    'gone':      T(['gone_test.py'], what='what is already gone in this game: pieces of path, a dead animal, one that is not out any more'),
+    'plumb':     T(['plumb_test.py'], what='the water network, a host and two guests simulated'),
     'fence':     T(['fence_test.py'], what='wear and repair of the barriers'),
     'clock':     T(['clock_test.py'], what='the clock of slow and fast PCs'),
     'queue':     T(['queue_test.py'], what='order of the messages about parts'),
+    'forward':   T(['forward_test.py'], what='what the host sends on to the other guests when a guest moves a selection'),
+    'phase':     T(['phase_test.py'], what='what the others do is done at the moment the game runs its own editing tools'),
     'terbatch':  T(['terbatch_test.py'], what='edits of a brush stroke received together: one change, same order, every message answered'),
+    'trains':    T(['trains_test.py'], what='number and speed of the trains of a ride, two simulated games'),
+    'tracks':    T(['tracks_test.py'], what='the track of a ride told piece by piece, two simulated games'),
     'dropworld': T(['dropworld_test.py'], what='the objects of a zoo are destroyed before that zoo is left'),
     'preview':   T(['preview_test.py'], what='the preview of an open tool across a restart of the session, with a pretend undo system'),
+    'sync':      T(['simulated/sync_test.py'], what='who loads the zoo and when, a host and two guests simulated'),
+    'where':     T(['simulated/where_test.py'], what='the comparison of where things stand'),
+    'random':    T(['simulated/random_test.py'], what='three simulated players who build, undo and crash at random'),
+    'ground':    T(['simulated/ground_test.py'], what='parts that only go on the ground, refused at the first try'),
+    'pins':      T(['simulated/pins_test.py'], what='species pinned to a habitat: lost by a game, taken away by a player'),
+    'tool':      T(['simulated/tool_test.py'], what='building tools used while another player\'s actions pour in, with a pretend undo system'),
+    'arrive':    T(['simulated/arrive_test.py'], what='animals from the hub, a zoo shared once they are all there'),
+    'animals':   T(['simulated/drift_animals_test.py'], what='animals only one of the zoos has'),
+    'habitats':  T(['simulated/habitats_test.py'], what='one name for a habitat in every game'),
+    'hubback':   T(['simulated/hubback_test.py'], what='back from the hub: nothing is done before the player has settled'),
+    'newzoo':    T(['simulated/newzoo_test.py'], what='a new zoo is loaded at once, whatever still waits'),
+    'partfix':   T(['simulated/partfix_test.py'], what='an object that differs is put right alone'),
+    'genes':     T(['simulated/gene_test.py'], what='genes and age of a copied animal'),
+    'exhibits':  T(['simulated/exhibit_test.py'], what='exhibit animals appear and go without a load'),
+    'speed':     T(['simulated/speed_test.py'], what='the HUD of a zoo is not kept once that zoo is left'),
+    'conflict':  T(['simulated/conflict_test.py'], what='three simulated players on the same few objects'),
     'report':    T(['report_test.py'], what='"Report a problem", real library and launcher'),
     'multi':     T(['multi_test.py'], 'menu', 20, what='three players (two PCs and a scripted one)'),
     'nine':      T(['nine_test.py'], 'menu', 25, what='nine players: one PC and seven scripted ones besides the host'),
@@ -66,7 +93,7 @@ TESTS = {
     'planthand6': T(['plant_test.py', 'hand6'], 'session', 15, what='the zoo of the guest loaded again after the host built while the guest had a plant in hand: no preview left open, no crash'),
     'planthand2': T(['plant_test.py', 'hand2'], 'session', 15, what='a plant placed while the guest has one in hand (issue 1)'),
     'divers':    T(['divers_test.py'], 'session', 15, True, what='names, marketing, options, hours, sliders in the game'),
-    'health2':   T(['health2_test.py'], 'session', 10, True, what='diseases in the game'),
+    'health2':   T(['health2_test.py'], 'session', 10, old=True, what='diseases in the game'),
     'habitat2':  T(['habitat2_test.py'], 'session', 10, True, what='settings of a habitat: food, contraceptives, thermostat, pinned species'),
     'path2a':    T(['path2_test.py', '1', '250', '-250'], 'session', 10, what='paths laid by the host over a hill and a pit: flattened, tunnel, filled; the ground the same in both games'),
     'path2b':    T(['path2_test.py', '2', '180', '-250'], 'session', 10, what='paths laid by the guest over a hill and a pit: the ground the same in both games'),
@@ -96,11 +123,24 @@ TESTS = {
     'sync30':    T(['sync30_test.py'], 'session', 90, what='the zoo sent thirty times in a row while the host builds'),
     'career2':   T(['career2_test.py'], 'menu', 25, what='the career played together: the story stays the host\'s'),
     'career3':   T(['career2_test.py', 'long'], 'menu', 40, what='a whole career level played by the host, the guest follows every stage'),
-    'escape2':   T(['escape2_test.py'], 'session', 20, True, what='wear of the barriers, animals that get out'),
-    'escape3':  T(['escape3_test.py'], 'session', 25, what='which animals got out or were caught, one by one'),
+    'escape2':   T(['escape2_test.py'], 'session', 20, old=True, what='wear of the barriers, animals that get out'),
+    'escape3':  T(['escape3_test.py'], 'session', 25, old=True, what='which animals got out or were caught, one by one'),
     'difficulty2': T(['difficulty2_test.py'], 'session', 8, True, what='the difficulty set by one player'),
     'refusal2':  T(['refusal2_test.py'], 'session', 12, True, what='a wrong password is refused, and the guest reads why'),
     'sky2':      T(['sky2_test.py'], 'session', 5, False, what='hour, season and weather chosen by the host, then by the guest'),
+    'leave2':    T(['leave2_test.py'], 'session', 8, False, what='the co-op left with a plant in hand, in the middle of the actions of another player'),
+    'facility2': T(['facility_test.py', '12', '40'], 'session', 9, what='the list of the facilities read while buildings are placed: the games hold'),
+    'watch2':    T(['autotest3.py'], 'session', 10, what='the zoo sent again on request, during a load, and when the watch finds a difference that lasts'),
+    'long2':     T(['long_test.py', '30'], 'session', 38, what='a long game: both players build without a pause, the zoos compared every few minutes'),
+    'building2': T(['building2_test.py'], 'session', 12, what='buildings of each player: their groups, and still there once the zoo was saved and loaded'),
+    'gate2':     T(['gate2_test.py'], 'session', 10, what='gates and roofs of the habitats: taken away, put back, changed by each player, undone, without sending the zoo'),
+    'plumb2':    T(['plumb2_test.py'], 'session', 6, what='the water network: junctions and pipes of each player, removed by the other one'),
+    'guests2':   T(['guests2_test.py'], 'session', 6, False, what='the window of the visitors: the same numbers and thoughts on both PCs'),
+    'rides2':    T(['rides2_test.py'], 'session', 10, False, what='a train built by the host, then its settings changed by each player'),
+    'rides3':    T(['rides3_test.py'], 'session', 15, False, what='the track of a ride built, cut, moved and removed by each player, without sending the zoo'),
+    'rides4':    T(['rides4_test.py'], 'session', 12, False, what='a ride moved in the same selection as plants and paths, by each player'),
+    'cut2':      T(['cut_test.py'], 'session', 10, False, what='holes cut in a path and shapes of path, by each player'),
+    'parc2':     T(['parc2_test.py'], 'session', 8, False, what='power, water treatment and filters: placed, turned on and off by each player'),
     'fence2':    T(['fence2_test.py'], 'session', 10, False, what='fences taken away and put back after a synchronisation'),
     'safety':    T(['safety_test.py'], 'session', 15, what='a change no message describes: the zoo is shared'),
     'placing':   T(['placing_test.py', '1'], 'session', 20, what='a guest places animals while a zoo is sent'),
@@ -114,11 +154,11 @@ TESTS = {
     'release':   T(['release_test.py'], 'own', 60, what='the archive installed on both PCs, then the three benches', after='build'),
 }
 SUITES = {
-    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'report'],
+    'quick':   ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'trains', 'tracks', 'forward', 'phase', 'terbatch', 'plumb', 'gone', 'roofs', 'names', 'selmove', 'fence', 'sky', 'guests', 'clock', 'menu', 'lobby', 'report', 'sync', 'where', 'tool', 'pins', 'ground', 'random', 'conflict', 'arrive', 'animals', 'habitats', 'hubback', 'newzoo', 'partfix', 'genes', 'exhibits', 'speed'],
     'hub':     ['placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport'],
-    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],
-    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'terbatch', 'fence', 'sky', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],
-    'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
+    'games':   ['multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'building2', 'gate2', 'plumb2', 'guests2', 'facility2', 'leave2', 'parc2', 'rides2', 'rides3', 'rides4', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2', 'watch2'],
+    'full':    ['offline', 'settings', 'tours', 'partset', 'gamesync', 'careersync', 'health', 'ids', 'queue', 'preview', 'dropworld', 'trains', 'tracks', 'forward', 'phase', 'terbatch', 'plumb', 'gone', 'roofs', 'names', 'selmove', 'fence', 'sky', 'guests', 'clock', 'menu', 'lobby', 'report', 'multi', 'nine', 'zone', 'pause', 'career2', 'report2', 'money', 'tours2', 'parts2', 'divers', 'difficulty2', 'health2', 'ids2', 'fence2', 'sky2', 'building2', 'gate2', 'plumb2', 'guests2', 'facility2', 'leave2', 'parc2', 'rides2', 'rides3', 'rides4', 'refusal2', 'exhibit2', 'exhibit3', 'shop2', 'escape2', 'escape3', 'safety', 'placing', 'unload', 'hub2', 'hubboth', 'arrivals', 'transport', 'steam', 'path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2', 'watch2', 'sync', 'where', 'tool', 'pins', 'ground', 'random', 'conflict', 'arrive', 'animals', 'habitats', 'hubback', 'newzoo', 'partfix', 'genes', 'exhibits', 'speed'],
+    'ground':  ['path2a', 'path2b', 'water1', 'water2', 'stamp1', 'stamp2', 'fac1', 'fac2', 'hand1', 'hand2', 'cut2', 'mmove1', 'mmove2', 'planthand4', 'planthand6', 'planthand7', 'planthand8', 'busy1', 'busy2', 'lag1', 'lag2', 'lake1', 'lake2'],   # paths, ground, water, buildings: what is built without the zoo being sent again
     'release': ['build', 'release'],
     'new':     ['careersync', 'shop2', 'exhibit3', 'career2', 'sync30'],   # written without the game: to be tried first
 }
@@ -213,7 +253,7 @@ class Games:
                 if pc not in up and self.st['mine'][str(pc)] and tlib.val(pc, "tostring(MPZ.nMenuReady or api.world.GetActive())", 3).startswith('startscreen'): up.add(pc)
         if len(up) < 2: raise RuntimeError('the games did not reach their main menu (up: %s)' % sorted(up))
         rest(25)   # the menu's page is drawn after its world
-    def session(self):
+    def session(self, old=False):
         """a shared zoo, started from the lobby as players do"""
         import tlib
         from lanconf import PC1
@@ -225,7 +265,7 @@ class Games:
                 time.sleep(1)
             raise RuntimeError('PC %d does not answer' % pc)
         for pc in (1, 2): page(pc, ('log', 'orchestrator')); tlib.lua(pc, 'MPZ.N.js_push([[MPZ.open()]]) return 1', 2)
-        page(1, ('host', tlib.test_save(), '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
+        page(1, ('host', tlib.test_save(old=old), '')); rest(2); page(2, ('join', PC1), ('ready', '1')); rest(8); page(1, ('start',))
         t = time.time()
         while time.time() - t < 240:
             if self.shared(): rest(5); return
@@ -299,7 +339,7 @@ def go(st, G=None, tests=TESTS):
                     if t['needs'] == 'own': G.close(); G.ready(); st['used'] = True; st['release_installed'] = True; save(st)
                     elif not (t['chain'] and before == 'session' and not G.foreign() and G.shared()):
                         G.start()
-                        if t['needs'] == 'session': G.session()
+                        if t['needs'] == 'session': G.session(t['old'])
                 say('%s: %s' % (name, t['what'])); t0 = time.time()
                 end = child(t['cmd'], log, t['minutes'])
                 ok, detail, fails = verdict(log, end)

@@ -27,6 +27,11 @@ local tApi = {
     SetVistaPointFocusEntityID = { sKind = "e" }, SetVistaPointFocusSceneryPart = { sKind = "p" }, RemoveVistaPointFocusSceneryPart = {} },
 }
 local function remember(p, sKey, v, bList)
+  if p.sKind == "MOVE" and not p.tSets0 and M.FromCopy then
+    p.tSets0 = {}
+    local q = {} pcall(function() M.FromCopy(q, p.obj:GetPlacementPartID()) end)
+    p.tSets0 = q.tSets or {}
+  end
   p.tSets = p.tSets or {}
   if not bList then for i, x in ipairs(p.tSets) do if x.sKey == sKey then table.remove(p.tSets, i) break end end end
   p.tSets[#p.tSets + 1] = { sKey = sKey, v = v }
@@ -106,14 +111,24 @@ local function flexi(nPart)
   if not ok then return nil, err end
   return t
 end
+local tNow = {}   -- part -> { its settings before, after }: changed since the last step for undo
 local tById = {}   -- the last settings of each part changed in this session, whoever changed it
 M.Keep = function(id, tSets)
-  if type(id) ~= "number" or not tSets then return end
-  local q = { tSets = tById[id] or {} }
+  if type(id) ~= "number" or id < 0 or not tSets then return end
+  local q = { tSets = {} }   -- (a list of its own: the one of before is kept with the change)
+  for i, x in ipairs(tById[id] or {}) do q.tSets[i] = x end
   for _, x in ipairs(tSets) do remember(q, x.sKey, x.v, x.sKey:find("SeatingArea", 1, true) ~= nil) end
+  local h = tNow[id]
+  if h then h[2] = q.tSets else tNow[id] = { tById[id] or false, q.tSets } end
   tById[id] = q.tSets
 end
+-- A step taken back, or made again: its parts have the settings of before, or of after (the game cannot be asked for the pose or the kind of a part;
+-- dkdknight, 0.5.12). The step keeps what Changed gives (coop.lua).
+M.Changed = function() local t = tNow tNow = {} return next(t) ~= nil and t or nil end
+M.Undone = function(tSets, bUndo) for id, h in pairs(tSets) do tById[id] = h[bUndo and 1 or 2] or nil end end
 M.FromCopy = function(p, nPart)
+  -- (first what was last told of it, then what the game says it has now)
+  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   pcall(function()   -- a sign or a light of the loaded zoo
     local S, G = W.scenery, W.scenery_signage
     if S:IsSignPart(nPart) then
@@ -122,12 +137,93 @@ M.FromCopy = function(p, nPart)
     end
     if S:IsLightPart(nPart) then remember(p, "scenery_lights:SetLightState", { "scenery_lights", "SetLightState", 1, { W.scenery_lights:GetLightState(nPart) } }) end
   end)
-  for _, x in ipairs(tById[nPart] or {}) do if not x.sKey:find("SeatingArea", 1, true) then remember(p, x.sKey, x.v) end end
   local t, err = flexi(nPart)
   if not t then if not M.bSaidCopy then M.bSaidCopy = true L("colours of a copied part not read: " .. tostring(err)) end return end
   for sTag, tUses in pairs(t) do
     for _, u in pairs(tUses) do if not u.bIsPattern and u.vColour then remember(p, "colour:" .. tostring(sTag), { "SetColour", sTag, u.vColour }) break end end
   end
+end
+-- THE COLOUR THE GAME REMEMBERS. For each kind of part it keeps the last colour used on it, and gives it to every new part of that kind when its preview is
+-- shown, over whatever was set before (measured 27/12/2026: four rocks of four colours all came out in the colour used last in that game). So a new
+-- part's colours are read here while it is shown, those this player never chose too, and at the others they are set once their preview is shown.
+local function sameColour(a, b)
+  if a == nil or b == nil then return a == b end
+  if a == b then return true end
+  local ok, r = pcall(function() return math.abs(a:GetX() - b:GetX()) + math.abs(a:GetY() - b:GetY()) + math.abs(a:GetZ() - b:GetZ()) < 0.003 end)
+  return ok and r
+end
+-- (read only once the game has finished its picture of the part, and never by a number that is none: asked about the copies of a group before that, the
+-- host's game most likely stopped)
+local function shown(obj)
+  local id = obj:GetPlacementPartID()
+  if type(id) ~= "number" or id <= 0 or id >= 0xffffffff or W.scenery_puppets:HasPartsRequiringUpdate() == true then return {} end
+  return flexi(id) or {}
+end
+M.Look = function(obj)   -- the colours it is shown in: tag -> its colour, or false for the usual one
+  local t = {}
+  for sTag, tUses in pairs(shown(obj)) do
+    for _, u in pairs(tUses) do if not u.bIsPattern and u.vColour then t[sTag] = not sameColour(u.vColour, u.vDefaultColour) and u.vColour break end end
+  end
+  return t
+end
+M.Shown = function(p, tLook)   -- a part this player places, just before it is made (tLook: it is not shown now, but was, like that)
+  local tHas = {}
+  for _, x in ipairs(p.tSets or {}) do tHas[x.sKey] = true end
+  for sTag, v in pairs(tLook or M.Look(p.obj)) do
+    local sKey = "colour:" .. tostring(sTag)
+    if v or tHas[sKey] then remember(p, sKey, v and { "SetColour", sTag, v } or { "ResetCustomisation", sTag }) end
+  end
+end
+local function put(obj, sTag, v) if v then obj:SetColour(sTag, v) else obj:ResetCustomisation(sTag) end end
+-- A colour given to another player's part here is the one this game remembers from then on: this player's next part of that kind would have it. What was
+-- remembered before is kept in tLent (tag, the colour now, this player's own, the kind of part), and given back to that next part. Which parts share a
+-- colour is the game's to know: leaf_03 to leaf_05 do. A colour it shows tells that it is the one, the usual one says nothing: only parts so named.
+M.tLent = {}
+local function family(s) return (tostring(s):gsub("[%d_]+$", "")) end
+local function lent(sTag, v, sName)
+  local r, n
+  for i, x in ipairs(M.tLent) do if x.sTag == sTag and sameColour(x.vNow or nil, v or nil) then
+    if x.sKin == family(sName) then return x, i end
+    if v then r, n = x, i end
+  end end
+  return r, n
+end
+M.Colours = function(obj, sSets, sName)   -- a new part of another player, its preview shown: the colours of its message, and the usual one for all the rest
+  local t, tHas = sSets and sSets ~= "" and deser(sSets, 1) or nil, {}
+  for _, v in ipairs(type(t) == "table" and t or {}) do
+    if v[1] == "SetColour" and v[3] ~= nil then tHas[v[2]] = v[3] elseif v[1] == "ResetCustomisation" then tHas[v[2]] = false end
+  end
+  local tWas = M.Look(obj)
+  for sTag, v in pairs(tHas) do put(obj, sTag, v) end
+  for sTag, v in pairs(tWas) do if v and tHas[sTag] == nil then put(obj, sTag, false) M.nUsual = (M.nUsual or 0) + 1 end end
+  for sTag, v in pairs(M.Look(obj)) do
+    local vWas = tWas[sTag] or false
+    if not sameColour(v or nil, vWas or nil) then
+      local x, i = lent(sTag, vWas, sName)
+      if x then table.remove(M.tLent, i) end   -- (that one was not this player's either)
+      local vOwn = vWas
+      if x then vOwn = x.vOwn end
+      if not sameColour(v or nil, vOwn or nil) then
+        M.tLent[#M.tLent + 1] = { sTag = sTag, vNow = v, vOwn = vOwn, sKin = family(sName) }
+        if #M.tLent > 100 then table.remove(M.tLent, 1) end
+      end
+    end
+  end
+end
+M.Own = function(p)   -- a new part of this player, shown for the first time
+  if #M.tLent == 0 then return end
+  local tHas = {}
+  for _, x in ipairs(p.tSets or {}) do tHas[x.sKey] = true end
+  for sTag, v in pairs(M.Look(p.obj)) do
+    local x, i = lent(sTag, v, p.sName)
+    if x then
+      table.remove(M.tLent, i)
+      if not tHas["colour:" .. tostring(sTag)] then put(p.obj, sTag, x.vOwn) end
+    end
+  end
+end
+M.Back = function(obj, tLook)   -- the part in hand, shown again after another player's change: in the colours it had
+  for sTag, v in pairs(M.Look(obj)) do local w = tLook[sTag] if w ~= nil and not sameColour(v or nil, w or nil) then put(obj, sTag, w) end end
 end
 -- what goes at the end of the part's message ("" when it has no setting); pid marks the part ids for each peer
 M.Text = function(p, pid)
@@ -148,6 +244,19 @@ M.Text = function(p, pid)
   end
   M.nSent = M.nSent + 1
   return "|" .. table.concat(tIds, ",") .. "|" .. ser(t)
+end
+-- The settings a changed part had before, as text (nil: one of them is not known). Read when the first one is changed, and only those that are changed.
+M.Before = function(p, id, pid)
+  local tOld = {}
+  for _, x in ipairs(p.tSets0 or {}) do tOld[x.sKey] = x.v end
+  local q = { tSets = {}, obj = { GetPlacementPartID = function() return -1 end } }
+  for _, x in ipairs(p.tSets) do
+    local v = tOld[x.sKey]
+    if not v and x.sKey:sub(1, 7) == "colour:" then v = { "ResetCustomisation", x.v[2] } end
+    if not v then return nil end
+    remember(q, x.sKey, v)
+  end
+  return M.Text(q, pid)
 end
 -- the same settings, made on this game's edit object before the change is committed. Only what the lists above name is ever called.
 local tKind = { scenery_lights = "IsLightPart", scenery_signage = "IsSignPart" }

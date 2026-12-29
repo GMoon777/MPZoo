@@ -37,6 +37,22 @@ W = { money = money, staff = staff, animals = { EntityIDToAnimalGUID = function(
     SetExhibitAnimalName = function(_, e, s) FROG = s end, SetExhibitAnimalNameUsingUID = function(_, u, s) assert(u == "uid-frog", "unknown animal: the game would crash") FROG = s end }, park = { SetParkEntranceAdultTicketPrice = function(_, n) FARE = n FAREN = FAREN + 1 end } }
 staff.SetFlexiColourForStaffType = function(_, n, s, v) assert(type(v) == "vector3") UNI = n .. s .. v:GetX() end
 api = { world = { GetWorldAPIs = function() return W end }, task = { Spawn = function(f) local co = coroutine.create(f) TASKS[#TASKS + 1] = co if #TASKS == 2 then TASK = co end return co end, YieldFrame = function() coroutine.yield() return false end }, ui2 = { SetEntityName = function(e, s) NAMES[e] = s end }, time = { GetTotalTime = function() return NOW end, GetTotalTimeUnscaled = function() return NOW end } }
+-- two rides, with other numbers in each game; the second has two stations, listed in another order there
+local R1, R2, ST = nOff + 20, nOff + 21, { [nOff + 30] = 1, [nOff + 31] = 2, [nOff + 32] = 3 }
+RIDES = { [R1] = "closed", [R2] = "closed" }
+RNAME, FARES = {}, {}
+local function known(e) if not RIDES[e] then error("not a ride: the game would crash") end return e end
+W.rides = { GetAllRides = function() if nOff > 500 then return { R2, R1 } end return { R1, R2 } end,
+  GetStationsForRide = function(_, e) known(e) if e == R1 then return { nOff + 30 } end if nOff > 500 then return { nOff + 32, nOff + 31 } end return { nOff + 31, nOff + 32 } end,
+  OpenRide = function(_, e) RIDES[known(e)] = "open" end, CloseRide = function(_, e) RIDES[known(e)] = "closed" end, TestRide = function(_, e) RIDES[known(e)] = "testing" end,
+  CanBeOpened = function(_, e) known(e) return READY ~= false end, CanBeTested = function(_, e) known(e) return READY ~= false end,
+  SetTicketPrice = function(_, e, n) assert(math.type(n) == 'integer' and n >= 0, 'price') FARES[known(e)] = n end }
+W.attractions = { OpenAttraction = function(_, e) SOPEN = assert(ST[e], "not a station") end, CloseAttraction = function(_, e) SOPEN = -assert(ST[e], "not a station") end, TestAttraction = function(_, e) SOPEN = 10 * assert(ST[e], "not a station") end }
+function station(n) for e, x in pairs(ST) do if x == n then return e end end end
+api.track = { GetTrackHolder = function(e) return { e = known(e) } end, GetTrackEntity = function(h) return h.e end, SetRideName = function(h, s) RNAME[known(h.e)] = s end }
+W.track = { SetRideName = function(_, h, s) RNAME[known(h.e)] = s end }
+function ride(n) local e = n == 1 and R1 or R2 return RIDES[e] .. " " .. tostring(FARES[e]) .. " " .. tostring(RNAME[e]) end
+function rideId(n) return n == 1 and R1 or R2 end
 function loans() local r = {} for _, l in ipairs(ACTIVE) do r[#r + 1] = l.sLoanOfferID .. ":" .. l.nPeriodicRepayment .. ":" .. l.nDebtRemaining end table.sort(r) return table.concat(r, ",") .. " cash=" .. CASH end
 function id(s) for _, l in ipairs(ACTIVE) do if l.sLoanOfferID == s then return l.nActiveLoanID end end end
 function recv(s) local a = {} for p in (s .. "|"):gmatch("(.-)|") do a[#a + 1] = p end return MPZ.Coop.H.SET(a) end
@@ -104,4 +120,44 @@ G.execute('api.ui2.SetEntityName(BOAR, "x")'); check('nom d\'un objet sans place
 H.execute('W.exhibits:SetExhibitAnimalName(%d, "Kermit")' % 140); r = pump(); check('animal de vivarium renomme', G.eval('FROG') == 'Kermit' and r[0].startswith('OK'), r)
 r = G.globals().recv('SET|exhibits|SetExhibitAnimalNameUsingUID|-|suid-dead~sx'); check('... inconnu ici : refuse sans appeler le jeu', r.startswith('REFUSED'), r)
 H.execute('W.staff:SetFlexiColourForStaffType(2, "Shirt", require("Vector3"):new(0.5, 0, 1))'); pump(); check('couleur d\'uniforme', G.eval('UNI') == '2Shirt0.5', G.eval('UNI'))
+for q in (H, G): q.globals().take()
+H.execute('W.rides:TestRide(rideId(2)) W.rides:SetTicketPrice(rideId(2), 350) api.track.SetRideName(api.track.GetTrackHolder(rideId(2)), "Petit train")')
+for _ in range(3):
+    for q in (H, G): q.globals().frame(0.5)
+    pump()
+check('a ride: tests started, ticket and name set by the host, on the same ride of the other game', G.eval('ride(2)') == H.eval('ride(2)') == 'testing 350 Petit train' and G.eval('ride(1)') == 'closed nil nil', (G.eval('ride(2)'), G.eval('ride(1)')))
+G.execute('W.rides:OpenRide(rideId(1)) W.track:SetRideName(api.track.GetTrackHolder(rideId(1)), "Bateaux")')
+for _ in range(3):
+    for q in (H, G): q.globals().frame(0.5)
+    pump()
+check('the other ride opened and named by the guest, in the list of the rides', H.eval('ride(1)') == G.eval('ride(1)') == 'open nil Bateaux', (H.eval('ride(1)'), G.eval('ride(1)')))
+H.execute('W.attractions:CloseAttraction(station(3))')
+for _ in range(3):
+    for q in (H, G): q.globals().frame(0.5)
+    pump()
+check('one station of a ride closed: the same one in the other game', G.eval('SOPEN') == H.eval('SOPEN') == -3, G.eval('SOPEN'))
+H.execute('W.attractions:TestAttraction(station(2))')
+for _ in range(3):
+    for q in (H, G): q.globals().frame(0.5)
+    pump()
+check('a test started from the editor of the track: started in the other game', G.eval('SOPEN') == 20, G.eval('SOPEN'))
+key = G.eval('MPZ.SetSync.RideKey(rideId(2))')
+bad = [G.globals().recv('SET|rides|SetTicketPrice|%s|%s' % (key, v)) for v in ('n1e999', 'n-500', 'nnan', 'sabc', 'z', '')]
+check('a price that is not one: refused, nothing reaches the game', all(x.startswith('REFUSED') for x in bad) and G.eval('ride(2)') == 'testing 350 Petit train', bad)
+check('... a price with cents loses them', G.globals().recv('SET|rides|SetTicketPrice|%s|n350.5' % key).startswith('OK') and G.eval('ride(2)') == 'testing 350 Petit train', G.eval('ride(2)'))
+G.execute('READY = false'); r = [G.globals().recv('SET|rides|%s|%s|' % (f, key)) for f in ('OpenRide', 'TestRide')]
+check('a ride that cannot be opened or tested here: refused, not answered as done', all(x.startswith('REFUSED') for x in r) and G.eval('ride(2)') == 'testing 350 Petit train', r)
+check('a ride that is not there: refused, the game holds', G.eval('recv("SET|rides|OpenRide|7.00,0.00,5.00|")').startswith('REFUSED') and G.eval('recv("SET|track|SetRideName|nil|sx")').startswith('REFUSED'))
+# an exhibit animal kept in storage is in no exhibit yet: moved all the same; one that lives in both kinds of homes leaves its habitat
+for q in (H, G): q.execute("""local X, A, D = W.exhibits, W.animals, W.animalsDataHelpers
+  X.AnimalDataExists = function(_, u) return u == 'uid-shelf' or u == 'uid-dead' end
+  X.IsAnimalUIDAlive = function(_, u) return u ~= 'uid-dead' end A.IsAlive = function(_, e) return e == BOAR end
+  A.GetSpeciesFromGUID = function() return 'Boar' end A.GetSpeciesPlacementOptions = function() return true, true end
+  A.RemoveAnimal = function(_, e) GONE = e == BOAR end TELE = {}
+  MPZ.SetSync.tPrev['exhibits:TeleportExhibitAnimal'] = function(_, e, u) TELE[#TELE + 1] = tostring(u) end""")
+ex = H.eval('MPZ.SetSync.Key(BOAR - 2 + 41)')
+r = [G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|s%s' % (ex, u)) for u in ('uid-frog', 'uid-shelf', 'uid-gone', 'uid-dead')]
+check('an exhibit animal kept in storage goes to its exhibit in the other game; one that is gone is refused', [x[:2] for x in r] == ['OK', 'OK', 'RE', 'RE'] and G.eval('table.concat(TELE, ",")') == 'uid-frog,uid-shelf' and G.eval('GONE') is None, r)
+r = G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|sguid-boar' % ex)
+check('... one that came from a habitat is removed there', r.startswith('OK') and G.eval('GONE') is True, r)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

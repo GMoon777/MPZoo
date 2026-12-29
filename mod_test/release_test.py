@@ -58,6 +58,7 @@ if '--nostart' not in sys.argv:
     out = ssh('start /wait "" "%s\\MPZoo.exe" --uninstall --result "%s\\r0.txt" & start /wait "" "%s\\MPZoo.exe" --install --config guest --peer %s --password "essai 1" --result "%s\\r.txt" & type "%s\\r.txt" & echo. & dir /b "%s\\MPZoo"' % (R2, R2, R2, ME, R2, R2, G2), timeout=120)
     check('PC2 : installation par le launcher (jeu trouve par Steam)', 'ok' in out and 'config.lua' in out and 'coop.lua' in out, out.replace('\n', ' ')[:160])
     sh(['scp', '-q', '-o', 'BatchMode=yes', os.path.join(HERE, 'dev', 'token.txt'), P + ':' + G2.replace('\\', '/') + '/MPZoo/token.txt'], timeout=60)
+    ssh('echo lan> "%s\\MPZoo\\console_lan.txt"' % G2)   # (the console answers its own PC only without it)
     # start both games the usual way
     subprocess.Popen([r'E:\Steam\steam.exe', '-applaunch', '3219030']); ssh('schtasks /run /tn PZ2Launch')
 ok = all(until(pc, "return 'up'", 'up', 420, 'game started with the release files') for pc in (1, 2))

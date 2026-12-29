@@ -1,0 +1,113 @@
+"""Offline test: the colours of new parts. The game keeps the last colour used on each kind of part and gives it to every new part of that kind when its
+preview is shown, over what was set before (measured in the real game 27/12/2026). So the three zoos must agree on every colour, those nobody chose too.
+Three players with the real link.lua, coop.lua and partset.lua.    python colour_test.py"""
+import os, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.argv = sys.argv[:1]
+src = open(os.path.join(HERE, 'partfix_test.py'), encoding='utf-8').read().split('DRIFT = open(')[0]
+exec(src)
+PARTSET = open(os.path.join(DEV, 'partset.lua'), encoding='utf-8').read()
+MOCK += r'''
+VV = V
+USUAL, MEM, COL, BAD, SHOWN = { Wood = V:new(0.482, 0.376, 0.251), Metal = V:new(0.5, 0.5, 0.5) }, {}, {}, {}, {}
+local function round(v) if not v.GetX then v = V:new(v.x, v.y, v.z) end   -- (a colour of a message is a plain table here)
+  local function f(x) return math.floor(x * 255 + 0.5) / 255 end return V:new(f(v:GetX()), f(v:GetY()), f(v:GetZ())) end
+local function kind(s) return (s:gsub("%d", "")) end
+O.SetColour = function(o, tag, v) local c = o.c c.col = c.col or {} c.col[tag] = round(v) if c.shown then MEM[kind(c.s) .. tag] = c.col[tag] end end
+O.ResetCustomisation = function(o, tag) local c = o.c c.col = c.col or {} c.col[tag] = nil if c.shown then MEM[kind(c.s) .. tag] = nil end end
+W.scenery_puppets.HasPartsRequiringUpdate = function() return nFrame < (WAITS or 0) end
+local prev0, can0, com0 = U.PreviewChangeList, U.CanCommitPreview, U.CommitPreview
+U.PreviewChangeList = function(cl)
+  local w, pt = prev0(cl)
+  if pt then WAITS = pt.at + 2
+    pt.show = function() if pt.done then return end pt.done = true
+      for _, c in ipairs(cl.h.t) do if c.kind ~= "D" then c.shown = true SHOWN[c.id] = c
+        if c.kind == "P" then c.col = {} for tag in pairs(USUAL) do c.col[tag] = MEM[kind(c.s) .. tag] end else local t = c.col or {} c.col = {} for k, v in pairs(COL[c.id] or {}) do c.col[k] = v end for k, v in pairs(t) do c.col[k] = v end end
+      end end end
+  end
+  return w, pt
+end
+U.IsOperationComplete = function(t) local b = t == nil or t == 0 or nFrame >= t.at if b and CUR_PT and nFrame >= CUR_PT.at and CUR_PT.show then CUR_PT.show() end return b end
+U.CanCommitPreview = function(pt) if pt and pt == CUR_PT and pt.show and nFrame >= pt.at + 2 then pt.show() elseif pt and pt == CUR_PT then return nil end return can0(pt) end
+U.CanCommitPreviewApprox = U.CanCommitPreview
+local gone0 = U.CancelPreview
+U.CancelPreview = function(pt) SHOWN = {} return gone0(pt) end
+U.CommitPreview = function(pt) if pt and pt.show then pt.show() end SHOWN = {} for _, c in ipairs(pt.cl.h.t) do COL[c.id] = c.col end return com0(pt) end
+W.scenery = any() W.scenery_signage = any() W.scenery_lights = any() W.scenery_flexicolour = any()
+W.scenery.IsSignPart = function() return false end W.scenery.IsLightPart = function() return false end
+W.scenery.CreateBuildingPartSet = function() return { Add = function(s, id) s.id = id end } end
+W.scenery_flexicolour.GetFlexiColourForPartSet = function(_, s)
+  local c = SHOWN[s.id]
+  if type(s.id) ~= "number" or not c and not PARK.parts[s.id] or c and nFrame < (WAITS or 0) then BAD[#BAD + 1] = tostring(s.id) return {} end
+  local col, r = c and c.col or COL[s.id] or {}, {}
+  for tag, v in pairs(USUAL) do r[tag] = { { vColour = col[tag] or v, vDefaultColour = v } } end
+  return r
+end
+-- a new part by this player: before = colours set before it is shown, after = while it is shown (as the game's own menu does)
+function build(s, x, before, after)
+  local h = W.editors:CreateUndoOperationsHierarchy()
+  local o = h:StartEditingPart_Scenery(h:CreateNewPart(s, 0))
+  o:SetTransform({ q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = V:new(x, 0, 5) })
+  local function put(t) for tag, r in pairs(t or {}) do if r == 0 then o:ResetCustomisation(tag) else o:SetColour(tag, V:new(r, 0.2, 0.8)) end end end
+  put(before)
+  MODE = "Tool" T8 = { cl = h:GetFullUndoChangeList(), f = function() put(after) end }
+end
+local frame2 = frame
+function frame(dt)
+  frame2(dt)
+  if T8 then
+    if not T8.pt then local _, pt = api.undo.PreviewChangeList(T8.cl) T8.pt = pt
+    elseif api.undo.CanCommitPreview(T8.pt) then
+      if not T8.said then T8.said = true T8.f() elseif not HOLD then api.undo.CommitPreview(T8.pt) T8 = nil MODE = "Select" api.undo.Checkpoint({}) end
+    end
+  end
+end
+function colours()
+  local t = {}
+  for id, s in pairs(PARK.parts) do local c = COL[id]
+    if s:find(";5.0000$") then for tag, u in pairs(USUAL) do local v = c and c[tag] or u t[#t + 1] = string.format("%s=%s:%.2f/%.2f/%.2f", (s:gsub(";.*", "@" .. s:match(";([%d%-%.]+);"))), tag, v:GetX(), v:GetY(), v:GetZ()) end end
+  end
+  table.sort(t) return table.concat(t, " ")
+end
+function where(x) for id, s in pairs(PARK.parts) do if s:find(";" .. string.format("%.4f", x) .. ";", 1, true) then return COL[id] and COL[id].Wood and string.format("%.2f", COL[id].Wood:GetX()) or "usual" end end end
+'''
+def drill(G, frames, loads):
+    for L in G.values(): L.execute(PARTSET)
+    frames(300)
+    col = lambda k: G[k].globals().colours()
+    same = lambda: col(0) == col(1) == col(2) and col(0) != ''
+    at = lambda x: [str(G[k].globals()['where'](x)) for k in (0, 1, 2)]
+    def build(k, s, x, before='nil', after='nil'):
+        G[k].execute('build("%s", %d, %s, %s)' % (s, x, before, after)); frames(120)
+    build(0, 'leaf', 2001, after='{ Wood = 0.1 }')
+    check('the host colours a part: the same in every zoo', same() and at(2001) == ['0.10'] * 3, at(2001))
+    build(0, 'leaf', 2002)
+    check('the next one, no colour chosen: the remembered one, in every zoo', same() and at(2002) == ['0.10'] * 3, at(2002))
+    build(1, 'leaf', 2003, after='{ Wood = 0.9 }')
+    check('a guest colours one', same() and at(2003) == ['0.90'] * 3, at(2003))
+    build(2, 'rock', 2004); build(2, 'rock', 2005, after='{ Metal = 0.4 }'); build(1, 'rock', 2006)
+    check('another kind of part, usual colours and one tag of two', same(), (at(2004), at(2005), at(2006)))
+    G[1].execute('MEM["fernWood"] = VV:new(0.7, 0.2, 0.8)'); build(0, 'fern', 2007)
+    check('one player remembers a colour the others never saw: theirs does not come through', same() and at(2007) == ['usual'] * 3, at(2007))
+    G[2].execute('MEM["bushWood"] = VV:new(0.3, 0.2, 0.8)'); build(2, 'bush', 2008)
+    check('... and is sent when that player builds', same() and at(2008) == ['0.30'] * 3, at(2008))
+    build(0, 'leaf', 2009, after='{ Wood = 0 }')
+    check('set back to the usual colour by hand', same() and at(2009) == ['usual'] * 3, at(2009))
+    build(1, 'leaf', 2010, before='{ Wood = 0.6 }')
+    check('set before it was shown: whatever the game shows its player, the others see', same(), at(2010))
+    for i in range(24): G[i % 3].execute('build("%s", %d, nil, %s)' % (('leaf', 'rock', 'bush')[i % 3 if i < 12 else (i // 2) % 3], 2100 + i, ('nil', '{ Wood = 0.%d }' % (1 + i % 9), '{ Metal = 0.%d }' % (1 + i % 8))[i % 3 if i % 2 else (i // 3) % 3])); frames(3 if i % 4 else 90)
+    frames(600)
+    check('twenty-four in a row by all three, some at the same moment', same(), (sorted(set(col(0).split()) ^ set(col(1).split())), sorted(set(col(0).split()) ^ set(col(2).split()))))
+    for L in G.values(): L.execute('MEM = {} MPZ.PartSet.tLent = {}')
+    build(0, 'fern', 2201, after='{ Wood = 0.1 }'); build(1, 'fern', 2202, after='{ Wood = 0.9 }'); build(2, 'fern', 2203); build(0, 'fern', 2204); build(1, 'fern', 2205)
+    check('each player goes on in the colour this player used last, not in that of another one', same() and [at(x)[0] for x in (2203, 2204, 2205)] == ['usual', '0.10', '0.90'], [at(x) for x in (2203, 2204, 2205)])
+    G[0].execute('MEM["pineWood"] = VV:new(0.4, 0.2, 0.8)'); build(1, 'pine', 2211); build(0, 'oak', 2212); build(0, 'pine', 2213)
+    check('... another kind of part gets nothing of it', same() and at(2212) == ['usual'] * 3 and at(2213) == ['0.40'] * 3, (at(2212), at(2213)))
+    # a piece in hand while another player's of the same kind arrives
+    G[0].execute('MPZ.bNoHandWait = true HOLD = true build("bush", 2301, nil, { Wood = 0.7 })'); frames(60)
+    build(1, 'bush', 2302, after='{ Wood = 0.2, Metal = 0.2 }'); G[0].execute('HOLD = nil'); frames(200)
+    check('the piece in hand keeps its colour while one of another player arrives', same() and at(2301) == ['0.70'] * 3 and at(2302) == ['0.20'] * 3, (at(2301), at(2302)))
+    b = [str(x) for L in G.values() for x in L.globals().BAD.values()]
+    check('the game was only asked about parts it shows or has', not b, b[:5])
+
+run(1, 0, 0, 0, 0)
+print('%d / %d' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)

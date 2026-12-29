@@ -18,7 +18,7 @@ do(2, E + "api.ui2.SetEntityName(t[2][2],'Enclos du Nord')"); x, y = both(NAME);
 # marketing
 MK = "MPZ.GameSync.Market()"; m0 = both(MK)
 M = "local mk=api.world.GetScript(api.world.GetActive()).tEnvironment:RequireInterface('Interfaces.IMarketingManager') local id for k in pairs(mk:GetCurrentCampaigns()) do id=k end "
-A = "local a={} for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do a[#a+1]={tostring(W.animals:EntityIDToAnimalGUID(e)),e} end end table.sort(a,function(x,y) return x[1]<y[1] end) "
+A = "local a={} for _,h in ipairs(W.habitat:GetHabitats()) do for _,e in ipairs(W.habitat:GetAnimalsInHabitat(h) or {}) do a[#a+1]={MPZ.GuidOf(e),e} end end table.sort(a,function(x,y) return x[1]<y[1] end) "
 SLOTS = fn(M + "mk.tMaxConcurrentCampaigns={nTier1Slots=2,nTier2Slots=2,nTier3Slots=2} local s='' for k in pairs(mk.tMarketingData) do s=s..' '..k end return s")   # places for the test, whatever the zoo's accreditation
 print('   campaigns', both(SLOTS))
 do(2, M + A + "mk:StartMarketingCampaign('Tier1AnimalMarketing',a[1][2],1,1)"); x, y = both(MK); check('campagne lancee par l\'invite', x == y and x.startswith('1 '), (m0, x, y))

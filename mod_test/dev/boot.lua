@@ -27,6 +27,7 @@ MPZ.N.js_init, MPZ.N.js_set, MPZ.N.js_stat = lib("mpz_js_init"), lib("mpz_js_set
 MPZ.N.js_push, MPZ.N.js_take, MPZ.N.big_word, MPZ.N.steam = lib("mpz_js_push"), lib("mpz_js_take"), lib("mpz_big_word"), lib("mpz_steam")
 MPZ.N.steamnet = lib("mpz_steamnet")
 MPZ.N.report = lib("mpz_report")
+for _, f in global.ipairs({ "find", "state", "text", "word", "put" }) do MPZ.N["gene_" .. f] = lib("mpz_gene_" .. f) end
 MPZ.log("boot.lua start, thread " .. tostring(tid()) .. ", _VERSION=" .. tostring(global._VERSION) .. ", base=" .. MPZ.sBase .. ", game=" .. MPZ.sGame)
 local fnVer = global.loadfile(MPZ.sBase .. "version.lua")
 MPZ.sVersion = fnVer and fnVer() or "?"
@@ -34,6 +35,7 @@ local console = lib("mpz_console")
 MPZ.log("mod version " .. tostring(MPZ.sVersion) .. ", console -> " .. tostring(console and console(47801)))
 local nLast = poll()
 MPZ.Tick = function(source)
+  if MPZ.bQuitting then return end
   MPZ.nTicks = MPZ.nTicks + 1
   local n = poll()
   if n ~= nLast then
@@ -77,11 +79,11 @@ end
 local api = global.api
 local okT, hTask = pcall(api.task.Spawn, function()
   MPZ.log("tick task started on thread " .. tostring(tid()))
-  while not api.task.YieldFrame() do
+  while not api.task.YieldFrame() and not MPZ.bQuitting do
     local ok, err = pcall(MPZ.Tick, "task")
     if not ok then MPZ.log("tick error: " .. tostring(err)) end
   end
-  MPZ.log("tick task cancelled")
+  MPZ.log("tick task ended")
 end)
 MPZ.hTask = hTask
 MPZ.log("api.task.Spawn -> " .. tostring(okT) .. " " .. tostring(hTask))

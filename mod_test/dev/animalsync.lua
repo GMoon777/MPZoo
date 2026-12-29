@@ -8,6 +8,8 @@
 if MPZ.AnimalSync and MPZ.AnimalSync.Uninstall then pcall(MPZ.AnimalSync.Uninstall) end
 local W = api.world.GetWorldAPIs()
 local A = W.animals
+-- (an animal made here in place of the host's goes by the host's GUID, driftsync.lua)
+local function guidOf(id) local g = A:EntityIDToAnimalGUID(id) return g ~= nil and MPZ.tTwin and MPZ.tTwin[tostring(g)] or g end
 local Vector3 = require("Vector3")
 local M = { tPrev = {}, nSent = 0, nRecv = 0, nNotSent = 0 }
 MPZ.AnimalSync = M
@@ -38,6 +40,7 @@ local tCalls = {
   animals = { AttemptToSendToTradeCentre = "e", InstantlySellAnimal = "e", ReleaseAnimalIntoWild = "e", RehomeAnimal = "e",
     RequestTransportToQuarantine = "e", AttemptRequestToTransportAnimalToPosition = "e", AttemptRequestToTransportAnimalToTarget = "et",
     BoxAnimal = "e", UnboxAnimal = "e", RequestTransportToAssignedHabitat = "e",
+    EmergencyCaptureAnimal = "e",   -- (the button of an animal that got out)
     -- a memorial: the game is told which dead animal the next one placed is for, then the memorial is placed as any other part
     -- ("m": the dead animal's id, "c": nothing). WRITTEN WITHOUT THE GAME (22/12/2026).
     SetAnimalGUIDForNextMemorial = "m", ClearNextMemorialAnimal = "c" },
@@ -57,6 +60,11 @@ local function wrap(sApi, sFn, fnAfter, bBefore)
       if ok then sMsg = r else L("record error " .. sFn .. " " .. tostring(r)) end
     end
     local tR = table.pack(prev(self, ...))
+    -- (which animals are being carried to a habitat: the zoo is not shared before they are in it, see link.lua. One sold or sent away is not waited for)
+    if not bApply and sApi == "animals" and MPZ.Link and MPZ.Link.Took and (tCalls.animals[sFn] == "et" or sFn == "InstantlySellAnimal" or sFn == "ReleaseAnimalIntoWild" or sFn == "RehomeAnimal" or sFn == "AttemptToSendToTradeCentre" or sFn == "RequestTransportToQuarantine") then
+      local g = sMsg and sMsg:match("^ANIMAL|[^|]*|[^|]*|([^|]*)")
+      if g and not (MPZ.IsTwin and MPZ.IsTwin(g)) then pcall(MPZ.Link.Took, g, tCalls.animals[sFn] == "et" and tR[1] ~= false) end
+    end
     if sMsg then
       M.nSent = M.nSent + 1
       L("send " .. sMsg .. " -> " .. tostring(MPZ.Coop.N.send(sMsg)) .. " result=" .. tostring(tR[1]))
@@ -68,8 +76,13 @@ for sApi, t in pairs(tCalls) do
   for sFn, sKind in pairs(t) do
     wrap(sApi, sFn, function(n, x, ...)
       local g = x
-      if sKind == "e" or sKind == "et" then g = A:EntityIDToAnimalGUID(x) end
+      if sKind == "e" or sKind == "et" then g = guidOf(x) end
       if sKind == "x" then g = W.exhibits:ExhibitAnimalEntityIDToUID(x) end
+      -- (an exhibit animal goes by the name the host knows it by, exhibit.lua)
+      if sApi == "exhibits" and MPZ.Exhibit and g ~= nil then
+        if tostring(g) ~= "" then g = MPZ.Exhibit.Name(g) end
+        if sFn == "AttemptToSendToTradeCentre" then MPZ.Exhibit.Store(g) end
+      end
       if sKind == "c" then g = "-" end
       if g ~= nil and tostring(g) == "" then g = nil end   -- (no animal at all)
       if g == nil then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": no guid for " .. tostring(x)) return nil end
@@ -81,6 +94,33 @@ for sApi, t in pairs(tCalls) do
           local sKey = MPZ.SetSync and MPZ.SetSync.Key and MPZ.SetSync.Key(v)
           if not sKey then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": destination " .. tostring(v) .. " has no key") return nil end
           s = "k" .. sKey
+          local okN, sName = pcall(function() return api.ui2.GetEntityName(v) end)
+          local sHost = MPZ.SetSync.tHostName and MPZ.SetSync.tHostName[sKey]
+          L(tostring(g):sub(1, 8) .. " is sent to " .. tostring(okN and sName) .. " (" .. sKey .. ")" .. (sHost and sHost ~= sName and ", which the host calls " .. sHost or ""))
+          -- (which habitats the game's tool offered: animals sent to another habitat than the one they were meant for, 28/12/2026, left no trace of why)
+          pcall(function()
+            local m, r = W.ModeHelperComponent:GetCurrentMode(require("Editors.Shared.BaseEditMode").GetModeHelperEntity()), {}
+            if type(m) ~= "table" or type(m.tValidDestinations) ~= "table" then return end
+            for e in pairs(m.tValidDestinations) do r[#r + 1] = tostring(api.ui2.GetEntityName(e)) end
+            table.sort(r)
+            local s = #r .. " offered: " .. table.concat(r, ", ")
+            if s ~= M.sOffered then M.sOffered = s L(s) end
+          end)
+          -- (the game's tool takes the first wall on the line of sight, and the ground under the cursor only where there is no wall: a habitat clicked
+          -- across another one's wall would be the other one. Seen in its code only; the log tells whether that is what happens, 28/12/2026)
+          pcall(function()
+            local m = W.ModeHelperComponent:GetCurrentMode(require("Editors.Shared.BaseEditMode").GetModeHelperEntity())
+            if type(m) ~= "table" or type(m.SpatialRayCast) ~= "function" or type(m.PhysicsRayCast) ~= "function" then return end
+            local t = {}
+            t.RayStart, t.RayDir = require("Helpers.RaycastUtils").GetCursorRaycast(m.inputManagerAPI, m.cameraModeManager, false)
+            if not t.RayStart then return end
+            local w, p = m:SpatialRayCast(t), m:PhysicsRayCast(t)
+            local eWall = w and W.habitatboundary:GetHabitatEntityFromBoundarySpatialEntity(w)
+            local eGround = p and W.habitat:GetHabitatContainingPoint(p, true)
+            local function name(e) return e and tostring(api.ui2.GetEntityName(e)) or "none" end
+            local s = "clicked: wall of " .. name(eWall) .. ", ground of " .. name(eGround) .. (eWall and eGround and eWall ~= eGround and " (NOT THE SAME)" or "")
+            if s ~= M.sClicked then M.sClicked = s L(s) end
+          end)
         else s = enc(v) end
         if not s then M.nNotSent = M.nNotSent + 1 L("NOT SENT " .. sFn .. ": argument " .. i .. " is a " .. type((select(i, ...)))) return nil end
         a[i] = s
@@ -100,22 +140,64 @@ for sApi, t in pairs(tWatch) do
     end)
   end
 end
+-- Some species live in exhibits and in habitats. One that leaves an exhibit for a habitat is first made a habitat animal, in
+-- storage, from its own id (AnimalMovementEditMode.HandleMixedMove); the carrying then goes on as for any other animal.
+-- Runs in the coroutine of the message.
+M.FromExhibit = function(sGuid)
+  local X, F = W.exhibits, W.facilities
+  local okD, bIs = pcall(function() return X:AnimalDataExists(sGuid) and X:IsAnimalUIDAlive(sGuid) end)
+  if not okD or bIs ~= true then return nil end
+  local okS, bHab, bExh = pcall(function() return A:GetSpeciesPlacementOptions(A:GetSpeciesFromGUID(sGuid)) end)
+  if not okS or not bHab or not bExh then return nil end
+  local nSess = MPZ.nSess
+  local tok = api.entity.CreateRequestCompletionToken()
+  local ok, id = pcall(F.CreateAnimalInTradeCentreFromGUID, F, sGuid, tok)
+  local n, bDone = 0, api.entity.HaveRequestsCompleted(tok)
+  while not bDone and n < 600 do
+    n = n + 1
+    if coroutine.yield() or M.bStopped or MPZ.nSess ~= nSess then return nil end
+    bDone = api.entity.HaveRequestsCompleted(tok)
+  end
+  if not bDone then L("exhibit animal " .. tostring(sGuid) .. ": the habitat animal is not ready") return nil end
+  if not ok or not id or id == 0 then L("exhibit animal " .. tostring(sGuid) .. " not made a habitat animal: " .. tostring(id)) return nil end
+  return id
+end
 MPZ.Coop.H.ANIMAL = function(a)
   M.nRecv = M.nRecv + 1
   local sApi, sFn, sGuid = a[2], a[3], a[4]
   local sKind = tCalls[sApi] and tCalls[sApi][sFn]
   local prev = M.tPrev[tostring(sApi) .. ":" .. tostring(sFn)]
   if not sKind or not prev then return "REFUSED|ANIMAL|" .. tostring(sFn) .. "|not allowed" end
-  local x = sGuid
+  local x, bMixed = sGuid, false
+  -- (the destination first: an exhibit animal is not turned into a habitat animal for a habitat that is not here)
+  local function target() return dec((tostring(a[5] or "") .. "~"):match("^(.-)~")) end
+  if sKind == "et" and target() == nil then return "REFUSED|ANIMAL|" .. sFn .. "|no destination" end
   if sKind == "e" or sKind == "et" then
     x = nil
     -- the GUID travels as text; find the animal whose GUID reads the same
     for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
-      if tostring(A:EntityIDToAnimalGUID(id)) == sGuid then x = id break end
+      if tostring(guidOf(id)) == sGuid then x = id break end
+    end
+    -- An animal a guest brought from the hub is another one here, under a GUID of its own (NEWA, driftsync.lua). The guest's hub gave it out a second
+    -- time after a load, for another habitat: its old GUID was unknown here, and the animal stayed where it had been put first (27/12/2026).
+    local sHere = not x and not MPZ.sCoopPeer and MPZ.Link and MPZ.Link.tGot and MPZ.Link.tGot[sGuid]
+    if sHere then
+      for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do
+        if tostring(guidOf(id)) == sHere then x = id break end
+      end
+      if x then L(sGuid:sub(1, 8) .. " of a guest is " .. sHere:sub(1, 8) .. " here") sGuid, a[4] = sHere, sHere end   -- (a[4]: what the other guests are told)
+    end
+    if not x and sKind == "et" then
+      x = M.FromExhibit(sGuid) bMixed = x ~= nil
+      if x and target() == nil then return "REFUSED|ANIMAL|" .. sFn .. "|the destination is gone" end
     end
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
+  local E = sApi == "exhibits" and MPZ.Exhibit
+  if E and sFn == "AttemptToSendToTradeCentre" then E.Store(sGuid) end
   if sApi == "exhibits" and tonumber(x) then x = tonumber(x) end   -- (a number in the game)
+  -- (as this game knows it: in an exhibit, in storage, or dead)
+  if E then local uid = E.Here(sGuid) if uid == nil then uid = E.Stored(sGuid) end if uid == nil then uid = E.Back(sGuid) end if uid ~= nil then x = uid end end
   if sKind == "m" or sKind == "c" then
     M.nMem = (M.nMem or 0) + 1
     local nMine = M.nMem
@@ -136,7 +218,7 @@ MPZ.Coop.H.ANIMAL = function(a)
     if sApi == "animals" then   -- the GUID travels as text: the game's own value is found in its list of dead animals
       x = nil
       local okL, tL = pcall(A.GetDeadAnimalGUIDsForUI, A, M.sMemSort, true, {})
-      if okL and type(tL) == "table" then for _, g in pairs(tL) do if tostring(g) == sGuid then x = g break end end end
+      if okL and type(tL) == "table" then for _, g in pairs(tL) do if (MPZ.tTwin and MPZ.tTwin[tostring(g)] or tostring(g)) == sGuid then x = g break end end end
       if x == nil then return "REFUSED|ANIMAL|" .. sFn .. "|unknown dead animal " .. tostring(sGuid) end
     else
       local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
@@ -149,14 +231,23 @@ MPZ.Coop.H.ANIMAL = function(a)
     local okD, bIs = pcall(W.exhibits.AnimalDataExists, W.exhibits, x)
     if okD and not bIs then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
-  if sKind == "x" then
+  if sKind == "x" and E then
+    x = select(2, E.Here(sGuid))
+    if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
+  elseif sKind == "x" then
     local bHere = false
     for _, e in pairs(W.facilities:GetAllExhibitEntityIDs() or {}) do for _, u in pairs(W.exhibits:GetAnimalsInExhibit(e) or {}) do if (type(u) == "table" and tostring(W.exhibits:ExhibitAnimalEntityIDToUID(u.nEntityID)) or tostring(u)) == sGuid then bHere = true end end end   -- (the game lists tables { nEntityID, ... })
     x = bHere and W.exhibits:ExhibitAnimalUIDToEntityID(x) or nil
     if not x then return "REFUSED|ANIMAL|" .. sFn .. "|unknown animal " .. tostring(sGuid) end
   end
+  if sFn == "EmergencyCaptureAnimal" then   -- (caught already in this game, or dead: nothing to ask it)
+    local okE, bOut = pcall(function() return A:IsAlive(x) and A:IsEscaped(x) and not A:IsAnimalBoxed(x) end)
+    if not okE or not bOut then return "OK|ANIMAL|" .. sFn .. "|" .. sGuid .. "|not out here" end
+  end
   local t, n = {}, 0
   if a[5] and a[5] ~= "" then for part in (a[5] .. "~"):gmatch("(.-)~") do n = n + 1 t[n] = dec(part) end end
+  -- a destination this game does not have must not reach it: it was called with nothing instead
+  if sKind == "et" and t[1] == nil then return "REFUSED|ANIMAL|" .. sFn .. "|no destination " .. tostring(a[5]):sub(1, 60) end
   -- boxing and carrying are reserved first, as the game's own screens do; two players on the same animal: the second is refused
   if sFn == "BoxAnimal" or sFn == "UnboxAnimal" or sKind == "et" or sFn == "AttemptRequestToTransportAnimalToPosition" then
     local okC, bMine = pcall(A.ClaimBoxing, A, x)
@@ -165,13 +256,14 @@ MPZ.Coop.H.ANIMAL = function(a)
   bApply = true
   local ok, r = pcall(prev, tApi[sApi], x, table.unpack(t, 1, n))
   bApply = false
+  if bMixed and ok and r then pcall(W.exhibits.TryDestroyExhibitAnimalEntity, W.exhibits, sGuid) end   -- (as the game does, once it is on its way)
   if not ok then return "ERROR|ANIMAL|" .. sFn .. "|" .. tostring(r) end
   return "OK|ANIMAL|" .. sFn .. "|" .. sGuid .. "|" .. tostring(r)
 end
 -- for the tests: the GUIDs of the animals in the habitats, sorted
 M.List = function()
   local r = {}
-  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(A:EntityIDToAnimalGUID(id)) end
+  for _, id in pairs(W.animalsDataHelpers:GetAllAnimalEntities() or {}) do r[#r + 1] = tostring(guidOf(id)) end
   table.sort(r)
   return #r .. ":" .. table.concat(r, ",")
 end
