@@ -6377,8 +6377,20 @@ HD.fenceDry = function(sPos, sWhy, fBarrier, fAct)   -- a fence was refused with
     if not bHas then table.insert(HD.tLakeOwed, x) end
   end
   L("fence: " .. #t .. " water(s) in the way, taken away for it")
-  if not fAct("LAKE|remove|" .. table.concat(tAt, ";")) then return false, sWhy end
+  -- (told to the others only once the fence is made. Refused all the same, the game takes this step back: where a wall is open no water can be made
+  -- again, and the tank stayed empty with the message that nothing had changed, 2 of 2 in the real game, 29/12/2026)
+  local bMade, fTell = fAct("LAKE|remove|" .. table.concat(tAt, ";"), true)
+  if not bMade then return false, sWhy end
+  HD.fDryTell = fTell
   local ok, r = fBarrier()
+  if HD.fDryTell or not ok then
+    HD.fDryTell = nil
+    if not ok then
+      wait(idle0)
+      L("fence: refused without the water too, which comes back -> " .. tostring(HD.lastAway()) .. ": " .. tostring(r):sub(1, 200))
+      wait(idle0)
+    end
+  end
   -- (the game fills a tank that is closed again a few frames later)
   local n = 0
   local function missing() local m = 0 for _, x in ipairs(t) do if not HD.lakeNear(x.sAt) then m = m + 1 end end return m end
@@ -6411,7 +6423,7 @@ H.FENCEFIX = function(a)
   if not t then return t == nil and "OK|FENCEFIX|0" or "REFUSED|FENCEFIX|not understood" end
   local function go() local r = tostring(applyBarrier(t, false)) return r:sub(1, 3) == "OK|", r end
   local ok, r = go()
-  local function act(s) local x = tostring(H.LAKE(HD.split(s))) return x:sub(1, 3) == "OK|", x end
+  local function act(s, bHold) local x = tostring(H.LAKE(HD.split(s))) return x:sub(1, 3) == "OK|", not bHold and x or nil end
   if not ok then ok, r = HD.fenceDry(a[4], r, go, act) HD.lakesBack(act) end
   return (r:gsub("|BARRIER", "|FENCEFIX", 1))
 end
@@ -6798,6 +6810,16 @@ HD.backBy = function(n, bRedo)
   if tN[1] == "?TERRAIN" and tN[#tN] == "?TERRAIN" then return "?TERRAIN" end   -- (a stroke: one name for all its pieces)
   return table.concat(tN, "\30")
 end
+-- the step this action has made a moment ago is taken back by the game itself, before anybody is told of it -> true
+HD.lastAway = function()
+  HD.nHist0 = 0 HD.step("~")   -- (nobody's step)
+  if not HD.can("CanUndo") then return false end
+  local t = prevUndo()
+  if t == nil then return false end
+  HD.stepBack(false)
+  wait(function() return api.undo.IsOperationComplete(t) end)
+  return true
+end
 for _, sWhat in ipairs({ "UNDO", "REDO" }) do
   local bRedo = sWhat == "REDO"
   H[sWhat] = function(a)
@@ -7128,9 +7150,13 @@ HD.goTo1 = function(e, sTo)
     HD.nHist0 = 0 HD.step("?DELETE")
     out("DELETE|" .. table.concat(tThere, ","))
   end
-  local function act(s)
+  local function act(s, bHold)   -- (bHold: the answer's second value tells it, once it is certain)
     local okL, rL = run(H.LAKE, HD.split(s))
-    if okL then HD.nHist0 = 0 HD.step("?LAKE") out(s) end
+    if okL then
+      HD.nHist0 = 0 HD.step("?LAKE")
+      if bHold then return true, function() out(s) end end
+      out(s)
+    end
     return okL, rL
   end
   -- (the lakes at these fences as they are now: how they were when somebody goes back to this. A wall taken away lets the water out without a word.)
@@ -7157,7 +7183,11 @@ HD.goTo1 = function(e, sTo)
         if not t then break end
         local function go()   -- (told at once: before the water that comes after it)
           local ok, r = run(HD.applyBarrier, t)
-          if ok then HD.nHist0 = 0 HD.step("?BARRIER") out(table.concat(t, "|")) end
+          if ok then
+            HD.nHist0 = 0 HD.step("?BARRIER")
+            if HD.fDryTell then HD.fDryTell() HD.fDryTell = nil end
+            out(table.concat(t, "|"))
+          end
           return ok, r
         end
         local ok, r = go()

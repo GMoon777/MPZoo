@@ -87,8 +87,9 @@ HD.lakeNear = function() return WATER and 7 end HD.lakesAsk = function() end HEA
 HD.lakeAsMsg = function() return WATER and "LAKE|add|v" .. WATER.x .. ",0," .. WATER.z .. "~n" .. HEAT .. "|0|fix" end
 HD.whyNot = function() return "tReasons= bGeneric= true bDisruptsLakePlacement= true" end
 local function idle0() return true end
-H.LAKE = function(a) if a[2] == "again" then return HD.lakeAgain(a) elseif a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z, h = a[3]:match("v(.-),0,(.-)~n(.*)") if NOFILL and NOFILL == x then return "REFUSED|LAKE|no water can be put there" end WATER = N(tonumber(x), 0, tonumber(z)) HEAT = tonumber(h) else if not WATER then return "REFUSED|LAKE|none" end WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
+H.LAKE = function(a) if a[2] == "again" then return HD.lakeAgain(a) elseif a[2] == "add" then if WATER then return "REFUSED|LAKE|there" end local x, z, h = a[3]:match("v(.-),0,(.-)~n(.*)") if STUBBORN then return "REFUSED|LAKE|no water can be put there" end WATER = N(tonumber(x), 0, tonumber(z)) HEAT = tonumber(h) else if not WATER then return "REFUSED|LAKE|none" end LASTW = { WATER, HEAT } WATER = nil if REFILL then BACKAT = N(OLD.x, 0, OLD.z) end end return "OK|LAKE" end
 do local c = commitNow commitNow = function(b, s) c(b, s) if BACKAT and #b.aQ > 0 then WATER, BACKAT, HEAT = N(BACKAT.x - 1, 0, BACKAT.z), nil, 10 end end end
+HD.lastAway = function() if not LASTW then return false end WATER, HEAT, LASTW, BACKAT = LASTW[1], LASTW[2], nil, nil return true end
 function drain() BACKAT, WATER = N(OLD.x, 0, OLD.z), nil end
 function flood(x, z, b) WATER, OLD, REFILL = N(x, 0, z), N(x, 0, z), b end
 PEERS = {}
@@ -240,6 +241,7 @@ if __name__ == '__main__':
                     wrong.append((me, kind, seed, r1, r2, r3, sorted((set(u[0].split('\n')) ^ want) - {''})[:4], [list(g.BAD.values())[:2] + list(g.ERR.values())[:2] for _, g in G]))
     check('%d changes of ten kinds, by the host and by a guest, taken back, made again and taken back under a fence of somebody else: the same in all three zoos' % tried, not wrong, (len(wrong), wrong[:4]))
     # the wall of a tank with water in it
+    TOLD = []
     def tank(bRefill, bStubborn, who, drain=False):
         G = [game(i, 3) for i in range(3)]
         for _, g in G:
@@ -250,12 +252,12 @@ if __name__ == '__main__':
                 WAY = []
                 for i in range(3):
                     for x in list(G[i][1].SENT.values()):
-                        WAY.append((i, 0 if i else x[1], x[2]))
+                        WAY.append((i, 0 if i else x[1], x[2])); TOLD.append(x[2])
                         if x[2].startswith('BARRIER|'): G[i][0].execute('function was(k, s) table.insert(WAS[k], s) end'); G[i][1].was(1 if i else x[1], x[2])
                     G[i][0].execute('SENT = {}')
                 for i, to, q in WAY: G[to][1].NOW += 10; G[to][1].recv(i if to == 0 else 1, q)
                 if not WAY: return
-        w0 = [g.state() for _, g in G]; G[who][1].own('postaway', lambda: 0.3); run_all(); w1 = [g.state() for _, g in G]
+        TOLD.clear(); w0 = [g.state() for _, g in G]; G[who][1].own('postaway', lambda: 0.3); run_all(); w1 = [g.state() for _, g in G]
         for g, _ in G if drain else (): g.execute('drain()')
         for _, g in G: g.put(200, 200, 204, 200, 'Wood')
         G[who][0].execute('STUBBORN = %s' % str(bStubborn).lower()); r = G[who][1].undoOwn(); run_all()
@@ -264,8 +266,8 @@ if __name__ == '__main__':
     check('the wall of a tank put back while the water stands: made, and every zoo has its water after it', all(r == 'done' and w1[0] != w0[0] and all(set(w0[0].split('\n')) <= set(x.split('\n')) for x in u) and len(set(u)) == 1 and w == [True] * 3 and not any(e) for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     got = [tank(True, False, w, True) for w in (0, 1)]
     check('... the water ran out when the wall went: the same, not the new cold water the game fills in', all(r == 'done' and w == [True] * 3 and not any(e) and len(set(u)) == 1 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
-    got = [tank(True, True, w) for w in (0, 1)]
-    check('... refused all the same: nothing is lost, the water neither', all('does not allow' in r and all(set(a.split('\n')) <= set(x.split('\n')) for a, x in zip(w1, u)) and w == [True] * 3 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
+    got = [(tank(True, True, w), [x for x in TOLD if 'LAKE' in x]) for w in (0, 1)]
+    check('... refused all the same: nothing is lost, the water neither', all('does not allow' in r and all(set(a.split('\n')) <= set(x.split('\n')) for a, x in zip(w1, u)) and w == [True] * 3 and not any(e) and not told for (r, w0, w1, u, w, e), told in got), [(x[0][0], x[0][4], x[0][5], x[1]) for x in got])
     nDiff = nBad = nBack = nNo = 0; ex = ''
     for seed in range(first, first + many):
         S, bad, done, left, G = play(seed, back=0.3); d = len(set(S)) > 1; nDiff += d; nBad += bool(bad)

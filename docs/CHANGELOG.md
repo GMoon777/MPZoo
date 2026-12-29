@@ -5,6 +5,8 @@
 - **Undo or redo of a tank's wall while others build gave the tank cold water** (10 degrees in place of 20, 9 of 9 in the real game, with 24 fish in it). The wall can only come back with the water taken away,
   and the game then fills the closed tank by itself with new water; the mod only looked whether there was water. The water is now given back as it was, in every player's game. The same when the water had run out with the wall.
 - A second lake near the same fences was lost: it was put back before all the walls stood, and refused. All the water comes back at the end now, when every wall stands.
+- When the wall was refused even without the water, the tank stayed empty for everybody, with the message that nothing had changed (2 of 2 in the real game). The game takes that step back itself now, and
+  the other players only hear of the water once the wall stands.
 
 ## 0.5.13-gm48 - a guest in the planet hub when the zoo is sent (fork)
 
