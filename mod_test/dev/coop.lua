@@ -7077,7 +7077,7 @@ HD.goTo = function(e, sTo)   -- -> done here and told, or false and why
   local ok, b, sWhy = pcall(HD.goTo1, e, sTo)
   local tRun = HD.tPayRun
   HD.tPayRun = nil
-  if not ok then error(b, 0) end
+  if not ok then pcall(HD.sayUndo) error(b, 0) end   -- (the player saw nothing happen, and nothing said)
   if b and HD.bPayOn and #tRun > 0 then HD.payBalance(e, sTo, tRun) end
   return b, sWhy
 end
@@ -7102,7 +7102,7 @@ HD.goTo1 = function(e, sTo)
   for _, q in ipairs(tQ) do if q[sFrom] and q[sTo] then tS[#tS + 1] = { id = q.id, s = q[sFrom] } end end
   if #tS > 0 then
     local okD, errD = pcall(HD.describe, tS)
-    local function size(s) return tonumber(select(10, table.unpack(HD.split(tostring(s))))) or 1 end
+    local function size(s) return tonumber(HD.split(tostring(s))[10] or "") or 1 end
     for _, x in ipairs(tS) do
       if not okD then return false, "its parts can't be read: " .. tostring(errD) end
       if math.abs(size(x.a) - size(x.s)) > 1e-3 then return false, "part " .. x.id .. " has another size since" end

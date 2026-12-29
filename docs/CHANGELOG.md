@@ -7,6 +7,8 @@
 - A second lake near the same fences was lost: it was put back before all the walls stood, and refused. All the water comes back at the end now, when every wall stands.
 - When the wall was refused even without the water, the tank stayed empty for everybody, with the message that nothing had changed (2 of 2 in the real game). The game takes that step back itself now, and
   the other players only hear of the water once the wall stands.
+- **Undo of a moved, turned or resized object did nothing** when others had built since and the object had a colour or another setting (4 of 4 in the real game). The size was read together with everything behind it, which
+  ended the undo in an error that only the log showed. An undo that ends like that tells its player now, too.
 
 ## 0.5.13-gm48 - a guest in the planet hub when the zoo is sent (fork)
 

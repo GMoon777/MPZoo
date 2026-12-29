@@ -131,12 +131,15 @@ end''')
         press(k, 1, 'Redo'); check('... redo does not delete what somebody has moved since', has(x + 100) == [True] * 3 and same())
         press(o, 1); check('... who takes its move back, and nothing else', has(x) == [True] * 3 and has(541) == [True] * 3 and same(), (has(x), has(x + 100)))
     size = lambda x: [float(G[k].eval('SCALE and SCALE[%d] or 1' % part(k, x))) for k in (0, 1, 2)]
+    # (with a colour behind the size in the message: that undo ended in an error, 4 of 4 in the real game, 29/12/2026)
+    for g in G.values(): g.execute('PS0 = MPZ.PartSet MPZ.PartSet = setmetatable({ Text = function() return "|FC1,2,3" end }, { __index = function() return function() end end })')
     for k in (0, 1):
         put(k, 'P', 'plant', 570 + k, 1); put(k, 'S', None, 0, 1.5, part(k, 570 + k)); put(2, 'P', 'lamp', 574 + k, 1); w = [size(570 + k)]
         press(k, 1); w.append(size(570 + k)); press(k, 1, 'Redo'); w.append(size(570 + k)); press(k, 1); w.append(size(570 + k))
         check('player %d: a part made larger, undo, redo, undo with another one\'s piece on top: the same size for everybody' % k, w == [[1.5] * 3, [1] * 3, [1.5] * 3, [1] * 3] and has(574 + k) == [True] * 3 and same(), w)
         press(k, 1, 'Redo'); put(2, 'S', None, 0, 2.0, part(2, 570 + k)); press(k, 1)
         check('... another player made it larger still: it stays', size(570 + k) == [2.0] * 3, size(570 + k))
+    for g in G.values(): g.execute('MPZ.PartSet = PS0')
     # what it costs: nothing in all once it is taken back, its price once it is there again (the money is the host's)
     cash = lambda: G[0].eval('CASH')
     for k in (0, 1, 2):
