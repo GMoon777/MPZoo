@@ -2286,8 +2286,8 @@ HD.coloursBack = function(sl)   -- its preview is made -> false: the game still 
   local bWas = bRemote
   bRemote = false
   local ok, err = pcall(function()
-    if sl.tColours then for p, t in pairs(sl.tColours) do MPZ.PartSet.Back(p.obj, t) end
-    elseif MPZ.PartSet and MPZ.PartSet.tLent and #MPZ.PartSet.tLent > 0 then for _, p in ipairs(HD.newParts(sl, 40)) do MPZ.PartSet.Own(p) end end
+    if sl.tColours then for p, t in pairs(sl.tColours) do MPZ.PartSet.Back(p.obj, t, p) end
+    elseif MPZ.PartSet and (MPZ.PartSet.nGuest or 0) > 0 then for _, p in ipairs(HD.newParts(sl, 40)) do MPZ.PartSet.Own(p) end end
   end)
   bRemote = bWas
   if not ok then L("colours of the piece in hand not set again: " .. tostring(err)) end

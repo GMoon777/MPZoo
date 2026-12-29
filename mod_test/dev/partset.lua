@@ -170,79 +170,123 @@ M.Shown = function(p, tLook)   -- a part this player places, just before it is m
   local tHas = {}
   for _, x in ipairs(p.tSets or {}) do tHas[x.sKey] = true end
   local t = tLook or M.Look(p.obj)
-  if not tLook then M.Mine(p.sName, t) end
+  M.Mine(p, t, tLook ~= nil)
   for sTag, v in pairs(t) do
     local sKey = "colour:" .. tostring(sTag)
     if v or tHas[sKey] then remember(p, sKey, v and { "SetColour", sTag, v } or { "ResetCustomisation", sTag }) end
   end
 end
 local function put(obj, sTag, v) if v then obj:SetColour(sTag, v) else obj:ResetCustomisation(sTag) end end
--- A colour given to another player's part here is the one this game remembers from then on: this player's next part of that kind would have it. What was
--- remembered before is kept in tLent (tag, the colour now, this player's own, the kind of part), and given back to that next part. Which parts share a
--- colour is the game's to know: leaf_03 to leaf_05 do. A colour it shows tells that it is the one, the usual one says nothing: only parts so named.
--- One note for each tag and kind: { sTag, vOwn: this player's own, vNow: what the game remembers now, tKin: the kinds of part it was seen on }. (A note for
--- every part of a message lost the own colour, since all of a message are shown before the first is coloured, and old notes that nobody
--- cleared changed a colour the player had just chosen: 5 of 33 in the real game, 29/12/2026.)
-M.tLent, M.tMine, M.tGiven = {}, {}, {}
+-- A colour given to another player's part here is the one this game remembers from then on: this player's next part of that kind would have it. The game
+-- can't be asked what it remembers, only a new part shows it, and which parts share one memory is the game's to know: leaf_03 to leaf_05 do,
+-- pl_furniture_01 and 02 don't (59 and 19 pairs of names alike but for the number, real game, 29/12/2026). So it is kept here, for each part's name,
+--   tMem: the colour put on it last, and whether that was this player's;   tOwn: the colour this player used last;   tShare: do two names share?
+-- and each new part that is shown tells whether that was right: a colour that only fits when two names share, or don't, settles it for them.
+M.Fresh = function() M.tMem, M.tOwn, M.tShare, M.nEv, M.nGuest, M.tUnsure, M.nTick = {}, {}, {}, 0, 0, setmetatable({}, weakK), nil end
+M.Fresh()
 local function family(s) return (tostring(s):gsub("[%d_]+$", "")) end
-local function note(sTag, sKin) for i, x in ipairs(M.tLent) do if x.sTag == sTag and x.tKin[sKin] then return x, i end end end
--- (a kind that shares its colour with one that has a note: the colour it shows tells so, unless this player used that one here)
-local function shared(sTag, sKin, v)
-  if not v or sameColour(M.tMine[sTag .. "|" .. sKin] or nil, v) then return nil end
-  for i, x in ipairs(M.tLent) do if x.sTag == sTag and sameColour(x.vNow or nil, v) then return x, i end end
+local function pair(sTag, a, b) if a > b then a, b = b, a end return sTag .. "|" .. a .. "|" .. b end
+local function set(t, sTag, sName, n, v, bOwn)
+  t[sTag] = t[sTag] or {}
+  local old = t[sTag][sName]
+  if old and old.n <= (M.nWas or 0) then old.old = nil end   -- (what was before is only asked about within one message, or one preview)
+  t[sTag][sName] = { n = n, v = v or false, bOwn = bOwn, old = old }
+  return t[sTag][sName]
 end
-local function drop(x) for i, y in ipairs(M.tLent) do if x == y then table.remove(M.tLent, i) return end end end
+local function at(e, nMax) while e and e.n > nMax do e = e.old end return e end
+local function last(t, sTag, sName, nMax)   -- the last one of this name and of those that share with it, or may
+  local r, sR
+  local sKin = family(sName)
+  for s, x in pairs(t[sTag] or {}) do
+    local e = at(x, nMax)
+    if e and (not r or e.n > r.n) and (s == sName or family(s) == sKin and M.tShare[pair(sTag, s, sName)] ~= false) then r, sR = e, s end
+  end
+  return r, sR
+end
+-- a new part of this name is shown in v (all that was put since nMax came after it was shown) -> what put it there
+local function learn(sTag, sName, v, nMax)
+  local tM, tO = M.tMem, M.tOwn
+  if not (tO[sTag] and tO[sTag][sName]) then set(tO, sTag, sName, 0, v) end   -- (counts only once it is known to share with none that was used)
+  for _ = 1, 200 do
+    local e, s = last(tM, sTag, sName, nMax)
+    if not e then break end   -- (never seen: what this player used before the session, or never chose)
+    local mine, own = at((tM[sTag] or {})[sName], nMax), at((tO[sTag] or {})[sName], nMax + 0.5)
+    local sP = s ~= sName and pair(sTag, s, sName)
+    if sameColour(e.v or nil, v or nil) then
+      if sP and M.tShare[sP] == nil and mine and not sameColour(mine.v or nil, v or nil) then M.tShare[sP] = true end
+      return e
+    end
+    if sP and M.tShare[sP] and mine and sameColour(mine.v or nil, v or nil) then M.tShare[sP] = nil end   -- (it shows its own of before: they don't share after all)
+    if not sP or M.tShare[sP] or own and own.n > e.n and sameColour(own.v or nil, v or nil) then
+      -- (taken for two memories once, by mistake: another player's colour on a name like it)
+      for s2, x2 in pairs(v and tM[sTag] or {}) do
+        local e2 = at(x2, nMax)
+        if e2 and s2 ~= sName and not e2.bOwn and e2.n > e.n and family(s2) == family(sName) and sameColour(e2.v or nil, v) then M.tShare[pair(sTag, s2, sName)] = true return e2 end
+      end
+      break   -- (this player has chosen it meanwhile)
+    end
+    M.tShare[sP] = false
+  end
+  set(tO, sTag, sName, nMax + 0.5, v)
+  return set(tM, sTag, sName, nMax + 0.5, v, true)
+end
+-- (all parts of one message, or of one preview, are shown before the first gets its colour)
+local function before()
+  local t = MPZ.nTicks or 0
+  if M.nTick ~= t then M.nTick, M.nWas = t, M.nEv end
+  return M.nWas
+end
+local function event(sTag, sName, v, bOwn) M.nEv = M.nEv + 1 set(M.tMem, sTag, sName, M.nEv, v, bOwn) return M.nEv end
 M.Colours = function(obj, sSets, sName)   -- a new part of another player, its preview shown: the colours of its message, and the usual one for all the rest
   local t, tHas = sSets and sSets ~= "" and deser(sSets, 1) or nil, {}
   for _, v in ipairs(type(t) == "table" and t or {}) do
     if v[1] == "SetColour" and v[3] ~= nil then tHas[v[2]] = v[3] elseif v[1] == "ResetCustomisation" then tHas[v[2]] = false end
   end
-  local tWas, sKin = M.Look(obj), family(sName)
+  local nWas, tWas = before(), M.Look(obj)
+  sName = tostring(sName)
+  for sTag, v in pairs(tWas) do learn(sTag, sName, v, nWas) end
   for sTag, v in pairs(tHas) do put(obj, sTag, v) end
   for sTag, v in pairs(tWas) do if v and tHas[sTag] == nil then put(obj, sTag, false) M.nUsual = (M.nUsual or 0) + 1 end end
   for sTag, v in pairs(M.Look(obj)) do
-    local vWas = tWas[sTag] or false
-    if tHas[sTag] ~= nil or vWas then   -- (else nothing was put on it: the game remembers what it did)
-      local x = note(sTag, sKin)
-      if not x then x = shared(sTag, sKin, vWas) if x then x.tKin[sKin] = true end end
-      if x then x.vNow = v if sameColour(v or nil, x.vOwn or nil) then drop(x) end
-      elseif not sameColour(v or nil, vWas or nil) then
-        M.tLent[#M.tLent + 1] = { sTag = sTag, vNow = v, vOwn = vWas, tKin = { [sKin] = true } }
-        if #M.tLent > 200 then table.remove(M.tLent, 1) end
-      end
-    end
+    if tHas[sTag] ~= nil or tWas[sTag] then event(sTag, sName, v, false) M.nGuest = M.nGuest + 1 end   -- (else nothing was put on it: the game remembers what it did)
   end
 end
+-- (a copy comes in the colours of its original: it neither shows what the game remembers nor changes it, real game, 29/12/2026)
+local function copy(p) return p.nFrom ~= nil or p.bClone == true end
 M.Own = function(p)   -- a new part of this player, shown for the first time
-  local nAt = MPZ.nTicks or 0
-  if #M.tLent == 0 and M.tGiven.nAt ~= nAt then return end
-  if M.tGiven.nAt ~= nAt then M.tGiven = { nAt = nAt } end
-  local tHas, sKin = {}, family(p.sName)
+  if M.nGuest == 0 or copy(p) then return end
+  local tHas, sName, nWas = {}, tostring(p.sName), before()
   for _, x in ipairs(p.tSets or {}) do tHas[x.sKey] = true end
   for sTag, v in pairs(M.Look(p.obj)) do
-    local x = note(sTag, sKin) or shared(sTag, sKin, v)
-    if x then
-      drop(x)   -- (given back now, or this player has chosen another one meanwhile)
-      M.tGiven[#M.tGiven + 1] = x
-      x.tKin[sKin] = true
-    else   -- (several parts at once are all shown before the first gets its colour back)
-      for _, y in ipairs(M.tGiven) do if y.sTag == sTag and y.tKin[sKin] then x = y end end
-    end
-    if x and sameColour(v or nil, x.vNow or nil) and not tHas["colour:" .. tostring(sTag)] then put(p.obj, sTag, x.vOwn) end
+    local e = learn(sTag, sName, v, nWas)
+    local o = not e.bOwn and last(M.tOwn, sTag, sName, nWas + 0.5)
+    if o and not sameColour(o.v or nil, v or nil) and not tHas["colour:" .. tostring(sTag)] then put(p.obj, sTag, o.v) event(sTag, sName, o.v, true) end
   end
 end
--- what this player's part was made in. Whether the game remembers it now is not certain: a piece in hand that was shown again after another player's part
--- kept its colour, and the game that other one's. So the note stays, with the new own colour; it ends when the two are the same, or at the next part.
-M.Mine = function(sName, tLook)
-  local sKin = family(sName)
+-- what this player's part was made in. Whether the game remembers it now is not certain for one that was shown again after another player's part: it kept
+-- its colour, and the game that other one's.
+M.Mine = function(p, tLook, bUnsure)
+  if copy(p) then return end
+  before()
+  local sName, tNot = tostring(p.sName), M.tUnsure[p.obj] or {}
   for sTag, v in pairs(tLook) do
-    M.tMine[sTag .. "|" .. sKin] = v
-    local x = note(sTag, sKin)
-    if x then x.vOwn = v if sameColour(v or nil, x.vNow or nil) then drop(x) end end
+    M.nEv = M.nEv + 1
+    set(M.tOwn, sTag, sName, M.nEv, v)
+    if not bUnsure and not tNot[sTag] then set(M.tMem, sTag, sName, M.nEv, v, true) end
   end
 end
-M.Back = function(obj, tLook)   -- the part in hand, shown again after another player's change: in the colours it had
-  for sTag, v in pairs(M.Look(obj)) do local w = tLook[sTag] if w ~= nil and not sameColour(v or nil, w or nil) then put(obj, sTag, w) end end
+M.Back = function(obj, tLook, p)   -- the part in hand, shown again after another player's change: in the colours it had
+  for sTag, v in pairs(M.Look(obj)) do
+    local w = tLook[sTag]
+    if w ~= nil then
+      M.tUnsure[obj] = M.tUnsure[obj] or {}
+      if not sameColour(v or nil, w or nil) then
+        put(obj, sTag, w)
+        if p and not copy(p) then event(sTag, tostring(p.sName), w, true) end
+        M.tUnsure[obj][sTag] = nil
+      else M.tUnsure[obj][sTag] = true end
+    end
+  end
 end
 -- what goes at the end of the part's message ("" when it has no setting); pid marks the part ids for each peer
 M.Text = function(p, pid)

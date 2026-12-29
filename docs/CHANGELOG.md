@@ -10,7 +10,7 @@
 - **Undo of a moved, turned or resized object did nothing** when others had built since and the object had a colour or another setting (4 of 4 in the real game). The size was read together with everything behind it, which
   ended the undo in an error that only the log showed. An undo that ends like that tells its player now, too.
 - **Your next object had another colour than the one you used last**, after others had placed several of the same kind, or in place of the colour you had just chosen (5 of 33 in the real game). The game remembers one colour for each
-  kind of object, whoever placed it. The mod notes your own and gives it back; it kept one note for every part it saw, and old ones came back later. There is one note for each kind now, and choosing a colour ends it.
+  kind of object, whoever placed it. The mod notes your own and gives it back; it kept one note for every part it saw, and old ones came back later. Now it notes what the game remembers for each object by name, finds out from what the game shows which names share a colour, and leaves copies alone. One case can't be told apart: two objects named alike, one of them only just used, after the other player went back to the usual colour.
 
 ## 0.5.13-gm48 - a guest in the planet hub when the zoo is sent (fork)
 

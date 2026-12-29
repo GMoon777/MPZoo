@@ -11,17 +11,19 @@ VV = V
 USUAL, MEM, COL, BAD, SHOWN = { Wood = V:new(0.482, 0.376, 0.251), Metal = V:new(0.5, 0.5, 0.5) }, {}, {}, {}, {}
 local function round(v) if not v.GetX then v = V:new(v.x, v.y, v.z) end   -- (a colour of a message is a plain table here)
   local function f(x) return math.floor(x * 255 + 0.5) / 255 end return V:new(f(v:GetX()), f(v:GetY()), f(v:GetZ())) end
-local function kind(s) return (s:gsub("%d", "")) end
-O.SetColour = function(o, tag, v) local c = o.c c.col = c.col or {} c.col[tag] = round(v) if c.shown then MEM[kind(c.s) .. tag] = c.col[tag] end end
-O.ResetCustomisation = function(o, tag) local c = o.c c.col = c.col or {} c.col[tag] = nil if c.shown then MEM[kind(c.s) .. tag] = nil end end
+local function kind(s) return s:find("^solo") and s .. "/" or (s:gsub("%d", "")) end   -- (solo1 and solo2: names alike, a memory each)
+O.SetColour = function(o, tag, v) local c = o.c c.col = c.col or {} c.col[tag] = round(v) if c.shown and not c.nOf then MEM[kind(c.s) .. tag] = c.col[tag] end end
+O.ResetCustomisation = function(o, tag) local c = o.c c.col = c.col or {} c.col[tag] = nil if c.shown and not c.nOf then MEM[kind(c.s) .. tag] = nil end end
 W.scenery_puppets.HasPartsRequiringUpdate = function() return nFrame < (WAITS or 0) end
+-- (a copy comes in the colours of its original, and neither shows nor changes what the game remembers: real game, 29/12/2026)
+HM.CloneExistingPart = function(h, id) local c = h:CreateNewPart(PARK.parts[id]:gsub(";.*", ""), 0) c.nOf = id return c end
 local prev0, can0, com0 = U.PreviewChangeList, U.CanCommitPreview, U.CommitPreview
 U.PreviewChangeList = function(cl)
   local w, pt = prev0(cl)
   if pt then WAITS = pt.at + 2
     pt.show = function() if pt.done then return end pt.done = true
       for _, c in ipairs(cl.h.t) do if c.kind ~= "D" then c.shown = true SHOWN[c.id] = c
-        if c.kind == "P" and KEEPS and c.col0 then c.col = c.col0 elseif c.kind == "P" then c.col = {} for tag in pairs(USUAL) do c.col[tag] = MEM[kind(c.s) .. tag] end else local t = c.col or {} c.col = {} for k, v in pairs(COL[c.id] or {}) do c.col[k] = v end for k, v in pairs(t) do c.col[k] = v end end
+        if c.nOf then c.col = {} for k, v in pairs(COL[c.nOf] or {}) do c.col[k] = v end elseif c.kind == "P" and KEEPS and c.col0 then c.col = c.col0 elseif c.kind == "P" then c.col = {} for tag in pairs(USUAL) do c.col[tag] = MEM[kind(c.s) .. tag] end else local t = c.col or {} c.col = {} for k, v in pairs(COL[c.id] or {}) do c.col[k] = v end for k, v in pairs(t) do c.col[k] = v end end
       end end end
   end
   return w, pt
@@ -50,6 +52,13 @@ function build(s, x, before, after)
   local function put(t) for tag, r in pairs(t or {}) do if r == 0 then o:ResetCustomisation(tag) else o:SetColour(tag, V:new(r, 0.2, 0.8)) end end end
   put(before)
   MODE = "Tool" T8 = { cl = h:GetFullUndoChangeList(), f = function() put(after) end }
+end
+function copyOf(x0, x)
+  local id for k, s in pairs(PARK.parts) do if s:find(";" .. string.format("%.4f", x0) .. ";", 1, true) then id = k end end
+  local h = W.editors:CreateUndoOperationsHierarchy()
+  local o = h:StartEditingPart_Scenery(h:CloneExistingPart(id, 0))
+  o:SetTransform({ q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = V:new(x, 0, 5) })
+  MODE = "Tool" T8 = { cl = h:GetFullUndoChangeList(), f = function() end }
 end
 function many(t)   -- several parts in one go: { kind, place, colour of the wood: nil = as shown, 0 = the usual one }
   local h, os = W.editors:CreateUndoOperationsHierarchy(), {}
@@ -105,14 +114,14 @@ def drill(G, frames, loads):
     for i in range(24): G[i % 3].execute('build("%s", %d, nil, %s)' % (('leaf', 'rock', 'bush')[i % 3 if i < 12 else (i // 2) % 3], 2100 + i, ('nil', '{ Wood = 0.%d }' % (1 + i % 9), '{ Metal = 0.%d }' % (1 + i % 8))[i % 3 if i % 2 else (i // 3) % 3])); frames(3 if i % 4 else 90)
     frames(600)
     check('twenty-four in a row by all three, some at the same moment', same(), (sorted(set(col(0).split()) ^ set(col(1).split())), sorted(set(col(0).split()) ^ set(col(2).split()))))
-    for L in G.values(): L.execute('MEM = {} MPZ.PartSet.tLent = {}')
+    for L in G.values(): L.execute('MEM = {} MPZ.PartSet.Fresh()')
     build(0, 'fern', 2201, after='{ Wood = 0.1 }'); build(1, 'fern', 2202, after='{ Wood = 0.9 }'); build(2, 'fern', 2203); build(0, 'fern', 2204); build(1, 'fern', 2205)
     check('each player goes on in the colour this player used last, not in that of another one', same() and [at(x)[0] for x in (2203, 2204, 2205)] == ['usual', '0.10', '0.90'], [at(x) for x in (2203, 2204, 2205)])
     G[0].execute('MEM["pineWood"] = VV:new(0.4, 0.2, 0.8)'); build(1, 'pine', 2211); build(0, 'oak', 2212); build(0, 'pine', 2213)
     check('... another kind of part gets nothing of it', same() and at(2212) == ['usual'] * 3 and at(2213) == ['0.40'] * 3, (at(2212), at(2213)))
     def many(k, *t): G[k].execute('many({ %s })' % ', '.join('{ "%s", %d, %s }' % x for x in t)); frames(150)
     # several parts of another player in one message, each in its own colour: 5 of 33 went wrong in the real game (29/12/2026)
-    fresh = lambda: [L.execute('MEM = {} MPZ.PartSet.tLent, MPZ.PartSet.tMine = {}, {}') for L in G.values()]
+    fresh = lambda: [L.execute('MEM = {} MPZ.PartSet.Fresh()') for L in G.values()]
     x = 3000; wrong = []
     for own in (0, 0.1):
         for cs in ((0.8, 0), (0, 0.8), (0.8, 0, 0.9, 0), (0.8, 0.9), (0.9, 0.1), (0.8, 'nil', 0.9, 'nil')):
@@ -132,6 +141,30 @@ def drill(G, frames, loads):
     check('... and in the colour chosen last, whatever others used', not wrong, (len(wrong), wrong[:4]))
     fresh(); build(0, 'fern', 3901, after='{ Wood = 0.1 }'); build(1, 'fern', 3902, after='{ Wood = 0.8 }'); many(0, ('fern', 3903, 'nil'), ('fern', 3904, 'nil'), ('fern', 3905, 'nil'))
     check('several parts of this player at once: all in the own colour', same() and all(at(3903 + i) == ['0.10'] * 3 for i in range(3)), [at(3903 + i) for i in range(3)])
+    # copies: in the colours of their original, and the next own part still has the own colour
+    wrong = []
+    x += 5000
+    for own, theirs in ((0, 0.8), (0.1, 0.8), (0.1, 0), (0, 0)):
+        for me, other in ((0, 1), (1, 0), (1, 2)):
+            fresh(); x += 20; build(me, 'fern', x, after='{ Wood = %s }' % own); build(other, 'fern', x + 1, after='{ Wood = %s }' % theirs)
+            for a, b in ((x, x + 2), (x + 1, x + 3)): G[me].execute('copyOf(%d, %d)' % (a, b)); frames(120)
+            build(me, 'fern', x + 4); build(other, 'fern', x + 5); f = lambda c: ['%.2f' % c if c else 'usual'] * 3
+            if not same() or [at(x + i) for i in range(6)] != [f(own), f(theirs), f(own), f(theirs), f(own), f(theirs)]: wrong.append((own, theirs, me, other, [at(x + i) for i in range(6)]))
+    check('a copy has the colours of its original, and the next own part the own colour', not wrong, (len(wrong), wrong[:3]))
+    # names alike but for the number: some share one memory in the game, some do not, and nothing says which
+    import random
+    wrong, tried = [], 0
+    for seed in range(12):
+        q = random.Random(seed); fresh(); x += 40; kin = ('solo', 'leaf')[seed % 2]; own = {}; me, other = ((0, 1), (1, 0), (1, 2))[seed % 3]; hist = []
+        for i in range(16):
+            n = q.randint(1, 3); s = '%s%d' % (kin, n); key = s if kin == 'solo' else kin; w = q.random()
+            if w < 0.45: c = q.choice((0.2, 0.3, 0.8, 0.9, 0)); many(other, (s, x + i, c), *([('%s%d' % (kin, q.randint(1, 3)), x + i + 500000, q.choice((0.8, 0.9)))] if q.random() < 0.4 else [])); hist.append(('other', s, c))
+            elif w < 0.65: c = q.choice((0.1, 0.4, 0.5, 0.6)); build(me, s, x + i, after='{ Wood = %s }' % c); own[key] = c; hist.append(('me', s, c))
+            else:
+                build(me, s, x + i); tried += 1; want = '%.2f' % own[key] if own.get(key) else 'usual'; hist.append(('me', s, want, at(x + i)[0]))
+                if at(x + i) != [want] * 3: wrong.append((seed, hist[-6:])); break
+        if not same(): wrong.append((seed, 'not the same'))
+    check('names alike, with one memory for all or one each: %d own pieces, all in the own colour' % tried, not wrong, (len(wrong), wrong[:3]))
     # a piece in hand while another player's of the same kind arrives
     G[0].execute('MPZ.bNoHandWait = true HOLD = true build("bush", 2301, nil, { Wood = 0.7 })'); frames(60)
     build(1, 'bush', 2302, after='{ Wood = 0.2, Metal = 0.2 }'); G[0].execute('HOLD = nil'); frames(200)
@@ -140,7 +173,7 @@ def drill(G, frames, loads):
     for L in G.values(): L.execute('KEEPS = true')
     wrong = []
     for i, own in enumerate((0.7, 0)):
-        fresh(); y = 4000 + 20 * i; build(1, 'fern', y, after='{ Wood = 0.8 }')
+        fresh(); y = 30000 + 20 * i; build(1, 'fern', y, after='{ Wood = 0.8 }')
         G[0].execute('MPZ.bNoHandWait = true HOLD = true build("fern", %d, nil, { Wood = %s })' % (y + 1, own)); frames(60)
         build(1, 'fern', y + 2, after='{ Wood = 0.2 }'); G[0].execute('HOLD = nil'); frames(200); build(0, 'fern', y + 3); build(0, 'fern', y + 4)
         want = ['%.2f' % own if own else 'usual'] * 3
