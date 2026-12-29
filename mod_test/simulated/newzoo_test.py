@@ -63,4 +63,23 @@ check('... and nothing of it is left when the zoo is left', s.left == False, s.l
 s = held(False); r = R.run(3, s)
 check('a preview that can not be cancelled: no load is started, the player is told', s.open and s.first == 0 and len(s.said) == 1, (s.open, s.first, s.said))
 check('... it is loaded once that is gone', s.n == 1 and not any(r['diff']) and r['state'] == ['idletrue'] * 3 and not r['crashes'], (s.n, r['diff'], r['state'], r['crashes'][:2]))
+# a fence that has lost a post is put right before the zoo is saved: the guest that deleted it had its game stopped (real game, 29/12/2026)
+def broken(sMend):
+    def f(G, frames, WIRE, now):
+        G[0].execute('BROKEN, MENDS, ASKED = 1, 0, 0 local HD = MPZ.Coop.HD HD.brokenFences = function() ASKED = ASKED + 1 local r = {} for i = 1, BROKEN do r[i] = i end return r end HD.mendTick = function() end HD.mend = function() MENDS = MENDS + 1 %s return "OK|FENCEMEND|1" end' % sMend)
+        w = len(WIRE); t0 = now[0]; l0 = G[1].globals().LOADS
+        G[0].execute('MPZ.Link.Need(1)'); f.t = f.at = None
+        for _ in range(1200):
+            frames(1)
+            if f.t is None and any(d == 1 and s.startswith('RESYNC|BEGIN') for _k, d, s, _t in WIRE[w:]): f.t, f.at = (now[0] - t0) * 0.05, G[0].eval('BROKEN')
+        f.n = G[1].globals().LOADS - l0; f.mends, f.asked = G[0].eval('MENDS'), G[0].eval('ASKED')
+        G[0].execute('MPZ.Link.Need(1)'); frames(1200); f.n2, f.mends2 = G[1].globals().LOADS - l0, G[0].eval('MENDS')
+    return f
+s = broken('for i = 1, 20 do coroutine.yield() end BROKEN = 0'); r = R.run(3, s)
+check('a fence without a post is put right first, then the zoo is saved', s.t is not None and s.t < 4 and s.at == 0 and s.mends == 1 and s.n == 1, (s.t, s.at, s.mends, s.n))
+check('... looked for once each time the zoo is sent', s.asked == 1 and s.n2 == 2 and s.mends2 == 1 and not any(r['diff']) and not r['crashes'], (s.asked, s.n2, s.mends2, r['diff'], r['crashes'][:2]))
+s = broken('error("no")'); r = R.run(3, s)
+check('... it can not be put right: the zoo is sent all the same', s.t is not None and s.t < 4 and s.n == 1 and not r['crashes'], (s.t, s.n, r['crashes'][:2]))
+s = broken('for i = 1, 600 do coroutine.yield() end'); r = R.run(3, s)
+check('... or it takes too long: after ten seconds or so', s.t is not None and 9 < s.t < 35 and s.n == 1 and not r['crashes'], (s.t, s.n, r['crashes'][:2]))
 print('%d / %d' % (ok, n)); sys.exit(ok != n)

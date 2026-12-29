@@ -1847,11 +1847,19 @@ M.Tick = function()
   elseif (M.bWantSync or takeNeeded()) and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and not M.bInHub and M.sState == "idle" and (joining() or not M.tArrivalWait and not guestPlacing()) then
     local bWait = M.tArrivalWait or guestPlacing()
     local tOnly = bWait and joining() or not M.bWantSync and takeNeeded() or nil
-    if MPZ.Coop and MPZ.Coop.bBusy then M.bQuiet = true   -- nothing new is begun, and the save starts once this one is over
+    -- (asked once for each time the zoo is sent)
+    if not M.bMended and (M.bWantSync or tOnly) then
+      local HD = MPZ.Coop and MPZ.Coop.HD
+      local okM, bMend = pcall(HD and HD.mendFirst or function() end)
+      M.bMended = not (okM and bMend)
+    end
+    if not M.bMended and (M.bWantSync or tOnly) then   -- (a fence is put right first)
+    elseif MPZ.Coop and MPZ.Coop.bBusy then M.bQuiet = true   -- nothing new is begun, and the save starts once this one is over
     elseif (M.bWantSync or tOnly) and M.Halting(tOnly, t) then   -- (the guests it goes to stop first)
     elseif M.bWantSync or tOnly then
       if M.tHalt then for k in global.pairs(M.tHalt.k) do if tOnly then tOnly[k] = true end end M.tHalt = nil end
       if not bWait then M.bWantSync = false end
+      M.bMended = nil
       M.co = coroutine.create(function() hostSync(tOnly) end)
       run()   -- (at once: an action taken up between now and the next frame was half done in the file)
     end

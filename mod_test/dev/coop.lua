@@ -6212,7 +6212,31 @@ HD.mendTick = function()
   HD.tMend = now + 60
   if #HD.brokenFences() > 0 then MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "FENCEMEND" } end
 end
+-- Before the zoo is saved for a guest: a fence that has lost a post is made whole first. It was in the file, and put right some seconds after the guest had
+-- loaded it: the game of a guest that deleted this fence in between stopped (real game, 29/12/2026). -> true: wait. Asked every frame until it says no.
+HD.mendFirst = function()
+  local m = HD.tMendFirst
+  if not m then
+    if #HD.brokenFences() == 0 then return false end
+    HD.tMendFirst = { t = api.time.GetTotalTimeUnscaled() }
+    L("fences: put right before the zoo is saved")
+    MPZ.Coop.tInject[#MPZ.Coop.tInject + 1] = { k = 0, s = "FENCEMEND" }
+    return true
+  end
+  if m.bDone or api.time.GetTotalTimeUnscaled() - m.t > 10 then
+    if not m.bDone then L("fences: not put right in time, the zoo is saved as it is") end
+    HD.tMendFirst = nil
+    return false
+  end
+  return true
+end
 H.FENCEMEND = function()
+  local ok, r = pcall(HD.mend)
+  if HD.tMendFirst then HD.tMendFirst.bDone = true end
+  if not ok then error(r, 0) end
+  return r
+end
+HD.mend = function()
   if MPZ.sCoopPeer or nFrom ~= 0 then return "REFUSED|FENCEMEND" end
   local t = HD.brokenFences()
   local tPosts, tPanels, tOld, tAt, nNew = {}, {}, {}, {}, 0
@@ -6259,12 +6283,12 @@ HD.fencePlan = function(a)   -- the change that makes it so (nil: it is), or fal
   local tAtPos = HD.fencesAt(a[4] or "")
   for _, l in ipairs({ tAtPos.posts, tAtPos.panels }) do for _, x in ipairs(l) do tAll.add(x.o) if x.d.oAttachedProp then tAll.add(x.d.oAttachedProp) end end end
   local function postAt(v) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) then return x end end end
-  -- (two posts can stand in one place: it is as it should be when one of them is)
   -- (the post at that end of a panel that has both: there it is, wherever its own place says. A post beside a fence that was undone settles a little)
   local function endPost(x, v)
     local o = x and (fenceAt(x.d.vBasePosStart, v) and x.d.oStartControlPost or x.d.oEndControlPost)
     return o and { o = o, d = o:GetAllData() } or nil
   end
+  -- (two posts can stand in one place: it is as it should be when one of them is)
   local function samePost(v, d) for _, x in ipairs(tAll) do if not x.d.sPropName and x.d.vPos and fenceAt(x.d.vPos, v) and HD.fenceSame(dec(HD.fenceData(x.o, x.d.nEntityID)), d) then return true end end end
   local tGone = {}
   local function panelAt(vA, vB) for _, x in ipairs(tAll) do local p, q = x.d.vBasePosStart, x.d.vBasePosEnd if p and not tGone[x.d.nEntityID] and (fenceAt(p, vA) and fenceAt(q, vB) or fenceAt(p, vB) and fenceAt(q, vA)) then return x end end end
