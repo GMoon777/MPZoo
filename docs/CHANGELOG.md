@@ -4,6 +4,9 @@
 
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
+- **Career: an undo around a new objective rarely loads the zoo again.** The game forgets what can be undone at each new objective, each player's
+  game a few seconds apart from the others: a Ctrl+Z in between could send the whole zoo. What was built before the objective is now settled for
+  everybody as soon as the first game gets there.
 
 ## 0.5.14 - a crash of the hub, blueprints of your own
 

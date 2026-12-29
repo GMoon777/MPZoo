@@ -13,7 +13,7 @@ U.__index = U
 M.nKeep = 6000   -- names remembered (those still in a step always are)
 
 function M.New(sMe)
-  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {}, tNo = {}, tTop = {}, tPast = {}, tStay = {} }, U)
+  return setmetatable({ sMe = sMe, nLast = 0, nMark = 0, tSteps = {}, tUndone = {}, tOpen = nil, tN = {}, tMade = {}, tQuiet = {}, tOrder = {}, tKind = {}, tLoose = {}, tMend = {}, tNo = {}, tTop = {}, tPast = {}, tStay = {}, tGone = {}, tWrong = {} }, U)
 end
 
 -- the name of a change this player makes
@@ -27,6 +27,7 @@ end
 -- the player and the number in a name
 local function who(k)
   local g, n = k:match("^(.*):(%d+)$")
+  if not n or #n > 9 then return nil end
   return g, math.tointeger(tonumber(n))
 end
 local function known(self, k)
@@ -41,7 +42,7 @@ local function known(self, k)
     local tHeld, r = {}, {}
     for _, l in ipairs({ self.tSteps, self.tUndone, { self.tOpen } }) do for _, st in ipairs(l) do for x in pairs(st.t) do tHeld[x] = true end end end
     for i, x in ipairs(t) do
-      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x], self.tNo[x], self.tStay[x] = nil, nil, nil, nil, nil, nil, nil, nil end
+      if i > #t // 2 or tHeld[x] then r[#r + 1] = x else self.tN[x], self.tMade[x], self.tQuiet[x], self.tKind[x], self.tLoose[x], self.tMend[x], self.tNo[x], self.tStay[x], self.tGone[x] = nil, nil, nil, nil, nil, nil, nil, nil, nil end
     end
     self.tOrder = r
   end
@@ -84,6 +85,7 @@ function U:Mark(bRide)
   st.n, st.bRide = self.sMe .. "#" .. self.nMark, bRide or nil
   t[#t + 1] = st
   if #t > M.nSteps then table.remove(t, 1) end
+  self:Lost(self.tUndone, false)
   self.tOpen, self.tUndone = nil, {}
   return st.n
 end
@@ -134,32 +136,51 @@ function U:Past(k) local g, n = who(k) return g ~= nil and n <= (self.tPast[g] o
 local function anyPast(self, st) for k in pairs(st.t) do if self:Past(k) then return true end end return false end
 -- the game forgot its steps. Returns what the others are told, "player~number,...", or nil when they know it already
 function U:Cleared()
+  self:Lost(self.tSteps, true)
+  self:Lost(self.tUndone, false)
+  for _, st in ipairs(self.tSteps) do for k in pairs(st.t) do self.tGone[k] = true end end
   self.tSteps, self.tUndone = {}, {}
-  local bNew = false
-  for g, n in pairs(self.tTop) do if n > (self.tPast[g] or 0) then self.tPast[g] = n bNew = true end end
-  return bNew and self:PastText() or nil
-end
-function U:PastText()
   local r = {}
-  for g, n in pairs(self.tPast) do r[#r + 1] = g .. "~" .. n end
+  for g, n in pairs(self.tTop) do if n > (self.tPast[g] or 0) then self.tPast[g] = n r[#r + 1] = g .. "~" .. n end end
   table.sort(r)
-  return table.concat(r, ",")
+  return r[1] and table.concat(r, ",") or nil
 end
--- another game forgot its steps. nil: that text means nothing; else whether it says anything new
+-- These steps are gone while an undo (or a redo) another player asked for was under way: a change in them whose number says "undone" and that is
+-- still there stays there, and the other way round. bBroken: a part of it only was undone, nothing here can put that right
+function U:Lost(tList, bUndone)
+  for _, st in ipairs(tList) do
+    for k in pairs(st.t) do
+      if ((self.tN[k] or 0) % 2 == 1) == bUndone and not self.tWrong[k] then
+        self.tWrong[k] = true
+        for _, x in ipairs(bUndone and self.tUndone or self.tSteps) do if x.t[k] then self.bBroken = true end end
+      end
+    end
+  end
+  for k in pairs(self.tWrong) do
+    if self.tWrong[k] == true then self.tN[k] = (self.tN[k] or 0) + 1 self.tWrong[k] = "said" end
+  end
+end
+-- the names of those, which the others have to hear about, and whether one is broken
+function U:Wrong()
+  local r, b = {}, self.bBroken == true
+  for k in pairs(self.tWrong) do r[#r + 1] = k end
+  self.tWrong, self.bBroken = {}, nil
+  table.sort(r)
+  return r, b
+end
+-- another game forgot its steps. Returns what is new in it, in the same form, or nil. What makes no sense in it is left out
 function U:PastTold(sText)
-  local t, bNew = {}, false
+  local r, i = {}, 0
   for s in tostring(sText):gmatch("[^,]+") do
+    i = i + 1
+    if i > 1000 then break end
     local g, n = s:match("^(%w+)~(%d+)$")
-    n = math.tointeger(tonumber(n))
-    if not g or #g > 20 or not n or #t >= 64 then return nil end
-    t[#t + 1] = { g = g, n = n }
+    if g and #n <= 9 and self.tTop[g] then   -- (a player this game never heard of has nothing here to undo)
+      n = math.min(math.tointeger(tonumber(n)), g == self.sMe and self.nLast or self.tTop[g] + M.nAhead)
+      if n > (self.tPast[g] or 0) then self.tPast[g] = n r[#r + 1] = g .. "~" .. n end
+    end
   end
-  if not t[1] then return nil end
-  for _, x in ipairs(t) do
-    local n = math.min(x.n, x.g == self.sMe and self.nLast or (self.tTop[x.g] or 0) + M.nAhead)
-    if n > (self.tPast[x.g] or 0) then self.tPast[x.g] = n bNew = true end
-  end
-  return bNew
+  return r[1] and table.concat(r, ",") or nil
 end
 -- would what this player asks take back (or do again) something settled? The game of this player may still have that step
 function U:Settled(sWhat)
@@ -217,7 +238,7 @@ function U:Told(sText, bBack)
     if not nMe then return false end
     if x.n > nMe and x.n % 2 == 1 and nMe % 2 == 0 and self.tMade[x.k] and not (self.tOpen and self.tOpen.t[x.k]) then
       local bHere, bUnder = under(self, x.k, tAsk)
-      if bUnder or not bHere and self:Past(x.k) then
+      if bUnder or (not bHere or self.tGone[x.k]) and self:Past(x.k) then   -- (tGone: a part of it was forgotten, the rest does not go alone)
         if bBack or (self.tStay[x.k] or 0) >= M.nStay then return false end
         tStay[x.k] = true
       elseif not bHere then return false end

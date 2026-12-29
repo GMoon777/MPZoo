@@ -134,8 +134,7 @@ M.Find = function()
   end
   for i = #t, 1, -1 do
     local st = t[i]
-    if US:StepPast(st) then return nil   -- (older than the last objective of a career: settled, and all that is under it)
-    elseif any(st, o.tInv) or any(st, o.tSpent) then bUnder = true
+    if any(st, o.tInv) or any(st, o.tSpent) or US:StepPast(st) then bUnder = true   -- (StepPast: older than the last objective of a career, settled)
     else
       local w = owner(US, st)
       if w == "mixed" then return st end

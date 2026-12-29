@@ -1944,8 +1944,9 @@ end
 HD.tMended = {}   -- those of the change that is being made
 -- The game undid its last step, or did it again (undosync.lua). The changes in it that were put right by comparing the parts are unknown to the
 -- others under their name: those parts are compared once more
-HD.took = function(sWhat)
-  local t, tAll, sDone = HD.US:Took(sWhat)
+HD.took = function(sWhat, tDone)   -- (tDone: what US:Took said, when it was asked already)
+  local t, tAll, sDone
+  if tDone then t, tAll, sDone = tDone[1], tDone[2], tDone[3] else t, tAll, sDone = HD.US:Took(sWhat) end
   if t and MPZ.OwnUndo then MPZ.OwnUndo.Took(sDone, tAll) end
   if t and HD.fixedAgain then HD.fixedAgain() end
   if t and MPZ.PartSet and MPZ.PartSet.Back then MPZ.PartSet.Back(sDone, tAll) end
@@ -2638,14 +2639,18 @@ local function undoRedo(sWhat, prev)
 end
 -- The game forgets its steps: at each new objective of a career, each game when its own story gets there. The others are told what is settled
 HD.prevClear = undo.ClearHistory
+-- (steps went away in the middle of an undo of another player: what did not follow is told, once this message is read)
+HD.lost = function()
+  if next(HD.US.tWrong) and not bStop and MPZ.Coop.tInject then local q = MPZ.Coop.tInject q[#q + 1] = { k = 0, s = "UNDO|+" } end
+end
 if type(HD.prevClear) == "function" then
   rawset(undo, "ClearHistory", function(...)
-    if HD.fnDoing then pcall(HD.fnDoing) end   -- (an undo is under way: what it took is known before the steps are forgotten)
     local r = table.pack(HD.prevClear(...))
     tStats.nForgot = (tStats.nForgot or 0) + 1
     local ok, x = pcall(HD.US.Cleared, HD.US)
     if not ok then L("undo: " .. tostring(x))
     elseif x and not bStop then L("undo: the game forgot its steps") out("UNDOEND|" .. x) end
+    HD.lost()
     return table.unpack(r, 1, r.n)
   end)
 end
@@ -4831,13 +4836,11 @@ HD.undoStep = function(sWhat)
   local t
   if sWhat == "UNDO" then t = prevUndo() else t = prevRedo() end
   if t == nil then return nil end
-  local tDone
-  HD.fnDoing = function() tDone = tDone or { HD.took(sWhat) } end
+  -- (which changes went is known at once: a new objective may make the game forget its steps before this is over)
+  local tDone = { HD.US:Took(sWhat) }
   wait(function() return api.undo.IsOperationComplete(t) end)
-  local fn = HD.fnDoing
-  HD.fnDoing = nil
-  fn()
-  return tDone[1] or {}, tDone[1] == nil
+  local r = HD.took(sWhat, tDone)
+  return r or {}, r == nil
 end
 -- one step of this game undone and told, from the task that receives (ownundo.lua)
 HD.undoOut = function()
@@ -4863,9 +4866,8 @@ end
 -- player does is closed by strokeEnd: what would close it waits behind)
 HD.closed = function(n) for _ = 1, n do if not HD.US.tOpen or nTerOpen > 0 then return end coroutine.yield() end end
 H.UNDOEND = function(a)   -- another game forgot its steps (a new objective)
-  local b = HD.US:PastTold(a[2])
-  if b == nil then return "OK|UNDOEND|?" end
-  if b and not MPZ.sCoopPeer then out("UNDOEND|" .. HD.US:PastText(), nFrom) end
+  local x = HD.US:PastTold(a[2])
+  if x and not MPZ.sCoopPeer then out("UNDOEND|" .. x, nFrom) end
   return "OK|UNDOEND"
 end
 HD.undoTold = function(a)
@@ -4911,10 +4913,14 @@ HD.undoTold = function(a)
     if not sWhat then break end
     n = n + 1
     local t = n <= 200 and HD.undoStep(sWhat)
-    if not t then sRes = "REFUSED|" .. a[1] break end
-    for _, k in ipairs(t) do tSay[k] = true end
+    -- (a new objective came just before: there is nothing left to undo, what was asked stays as it is and is told below)
+    if not t and not (next(HD.US.tWrong) and n < 200) then sRes = "REFUSED|" .. a[1] break end
+    for _, k in ipairs(t or {}) do tSay[k] = true end
   end
   if n > 1 then L("undo: " .. n .. " steps here for what was one there") end
+  local tWrong, bBroken = HD.US:Wrong()
+  for _, k in ipairs(tWrong) do tSay[k] = true L("undo: the steps went away meanwhile, " .. k .. " is as it was") end
+  if bBroken then sRes = "REFUSED|" .. a[1] .. "|" .. a[2] end
   local t = {} for k in pairs(tSay) do t[#t + 1] = k end
   table.sort(t)
   local x = HD.US:Text(t)

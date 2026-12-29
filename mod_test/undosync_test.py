@@ -18,7 +18,7 @@ REAL = L.execute('''return function(G)
     IsOperationComplete = function(w) return w == "w" end, CanUndo = function() return G.can("UNDO") end, CanRedo = function() return G.can("REDO") end, ClearHistory = function() G.forget() end, GetCheckpointData = function() return { nMpzStep = G.top() } end } }
   local undo, H = { CanRedo = api.undo.CanRedo, ClearHistory = api.undo.ClearHistory }, {}
   local tStats = {}
-  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w) return (G.US:Took(w)) end }
+  local HD = { US = G.US, nRide = 0, nLater = 0, undoRide = function() return false end, leaveTrack = function() return true end, took = function(w, t) if t then return t[1] end return (G.US:Took(w)) end }
   local tUndoPrev = { IsOperationComplete = api.undo.IsOperationComplete, IsPreviewingChangeList = api.undo.IsPreviewingChangeList }
   local prevUndo, prevRedo = function() return G.engine("UNDO") and "w" or nil end, function() return G.engine("REDO") and "w" or nil end
   local function out(s, k) G.out(s, k) end
@@ -26,7 +26,7 @@ REAL = L.execute('''return function(G)
   local function uncovered(s) G.uncovered(s) end
   local function acquire() end
   local function idle() return true end
-  local function wait(fn) assert(fn()) end
+  local function wait(fn) G.during() assert(fn()) end   -- (the game goes on meanwhile: its story as well)
   local function strokeEnd() if nTerOpen > 0 then nTerOpen = 0 G.mark() end end
   MPZ.Coop.StrokeEnd = strokeEnd
 ''' + cut('HD.undoCheck = function()', 'HD.undoData = ') + cut('HD.tUndoAsk = {}', '---------------------------------------------------------------- incoming') + cut('HD.undoStep = function(', 'H.PING = ') + '''
@@ -49,13 +49,16 @@ class Game:
     def __init__(s, net, no, old, keep):
         s.net, s.no, s.old, s.keep, s.steps, s.undone, s.open, s.here = net, no, old, keep, [], [], [], {}
         s.u = M.New('g%d' % no); s.box = []; s.refused = 0; s.nUndo = 0; s.theirs = False; s.talk = []; s.wait = {}; s.nClear = 0
-        if net.real: s.lua = REAL(L.table_from(dict(host='host' if no else None, US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, forget=s.forget, unseen=lambda: net.unseen, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
+        if net.real: s.lua = REAL(L.table_from(dict(host='host' if no else None, US=s.u, now=lambda: net.t, can=lambda w: bool(s.open or (s.steps if w == 'UNDO' else s.undone)), top=s.top, engine=s.engine, forget=s.forget, during=s.during, unseen=lambda: net.unseen, mark=s.mark, clear=s.clear, uncovered=lambda x: setattr(s, 'refused', s.refused + 1),
             out=lambda m, k=None: s.send(('NUMBERS', m), s.net.near(s)[int(k) - 1] if k else None))))
     # the game
     def commit(s, k): s.open.append(k); s.here[k] = s.here.get(k, 0) + 1; s.u.Made(s.u, LIST(k))
     def mark(s):
         n = s.u.Mark(s.u); s.steps.append((n, s.open)); s.open = []; s.undone = []; s.steps = s.steps[-s.keep:]   # (the game makes a step even of nothing)
     def forget(s): s.steps = []; s.undone = []
+    due = False
+    def during(s):
+        if s.due and s.net.r.random() < 0.5: s.due = False; s.story()
     def story(s):   # a new objective: the game closes the step, then forgets them all (ScenarioScriptManager.lua)
         s.mark(); s.theirs = False; s.lua.story()
     def top(s): return s.steps[-1][0] if s.steps else None
@@ -205,7 +208,7 @@ bad, und, ref = many(2, old=True); check('(as it was: %d parts out of %d end up 
 import re
 bad = [l for l in re.findall(r'prevCheckpoint\([^\n]*', COOP) if 'undoData' not in l and l != 'prevCheckpoint(...)']; check('every step marked by coop.lua is known here', not bad and COOP.count('prevCheckpoint(') >= 5, bad)
 # a career: at each new objective every game forgets its steps, each at its own moment (the host first, a guest a few seconds later, or the other way round)
-def career(n, unseen, p=0.02, lag=2):   # (one action every two or three seconds each, 50 to 100 ms between the games)
+def career(n, unseen, p=0.02, lag=2, during=False):   # (one action every two or three seconds each, 50 to 100 ms between the games)
     M.nSteps = 49; bad = []; ref = und = 0; seen = 0
     for i in range(N):
         net = Net(random.Random(i), n, real=True, lag=lag); net.unseen = unseen; r = net.r; at = {}
@@ -213,11 +216,13 @@ def career(n, unseen, p=0.02, lag=2):   # (one action every two or three seconds
             if t % 150 == 30:
                 for g in net.g: at[g.no] = t + r.randint(0, 100)
             for g in net.g:
-                if at.get(g.no) == t: g.story()
+                if at.get(g.no) == t:
+                    if during and g.no == (i + t // 150) % n: g.due = True   # (in the middle of the next undo of another player)
+                    else: g.story()
                 if r.random() < p: g.act(r)
             net.step()
         for g in net.g:
-            if at[g.no] >= 600: g.story()
+            if at[g.no] >= 600 or g.due: g.due = False; g.story()
         for _ in range(5000):
             if not any(net.q.values()): break
             net.step()
@@ -227,6 +232,8 @@ def career(n, unseen, p=0.02, lag=2):   # (one action every two or three seconds
     return bad, ref, und
 for n in (2, 3, 4):
     bad, was, und = career(n, True); bad, ref, und = career(n, False); check('a career, %d players, %d undos and redos, four objectives: the same everywhere, the zoo in %d parts of %d (it was %d)' % (n, und, ref, N, was), not bad and ref * 5 < was, (bad[:3], ref, was))
+for n, lag in ((2, 2), (2, 6), (3, 2)):
+    bad, ref, und = career(n, False, lag=lag, during=True); check('the objective in the middle of an undo of another player, %d players: never two different zoos without a word (sent in %d of %d)' % (n, ref, N), not bad and ref < N * 0.7, (bad[:3], ref))
 # one case after the other, by hand
 M.nSteps = 49
 def two(): net = Net(random.Random(1), 2); return net, net.g[0], net.g[1]
@@ -261,10 +268,19 @@ b.story(); rest(net); n = net.msgs; a.undoredo('UNDO'); rest(net); check('... th
 net, a, b = pair(); x = build(a); y = build(b); rest(net); a.story(); b.undoredo('UNDO'); rest(net); check('a Ctrl+Z that crosses the objective: it comes back by itself, no zoo sent', a.state() == b.state() == sorted([x, y]) and a.refused + b.refused == 0, (a.state(), b.state(), a.refused))
 net, a, b = pair(); x = build(a); rest(net); b.undoredo('UNDO'); rest(net); a.story(); b.undoredo('REDO'); rest(net); check('a Ctrl+Y that crosses it: the same', a.state() == b.state() == [] and a.refused + b.refused == 0, (a.state(), b.state(), a.refused))
 net, a, b = pair(); x = build(a); rest(net); a.story(); z = build(b); rest(net); a.undoredo('UNDO'); rest(net); check('something built as the objective changed is undone alone', a.state() == b.state() == [x] and a.refused + b.refused == 0, (a.state(), b.state()))
+# (a change told in two messages, the objective between the two)
+net, a, b = pair(); k = a.u.Key(a.u); a.commit(k); a.mark(); a.commit(k); a.mark(); b.commit(k); b.mark(); b.story(); b.commit(k); b.mark(); net.q.clear(); a.undoredo('UNDO'); rest(net)
+check('half of a change was forgotten: it does not go by halves', a.refused + b.refused > 0 or a.here[k] == b.here[k] == 2, (a.here, b.here))
+for what in ('UNDO', 'REDO'):
+    net, a, b = pair(); k = build(a); rest(net)
+    if what == 'REDO': a.undoredo('UNDO'); rest(net); b.due = True; a.undoredo('REDO')
+    else: x = build(b); a.undoredo('UNDO'); b.due = True
+    net.r = random.Random(2 if what == 'UNDO' else 3); rest(net); rest(net); check('the objective in the middle of a %s that came: the same in both, or refused' % what, not b.due and (a.state() == b.state() or a.refused + b.refused > 0), (a.state(), b.state()))
 net, a, b = pair(); a.story(); check('nothing was built yet: nothing is told', net.msgs == 0)
 u = M.New('ab'); u.Heard(u, 'cd:5'); u.Heard(u, 'cd:900')
-check('a word that means nothing changes nothing', [u.PastTold(u, s) for s in ('', 'x', 'cd', 'cd~', '~3', 'cd~5|1', 'c d~5', 'cd~-1', 'cd~99999999999999999999999')] == [None] * 9 and not u.Past(u, 'cd:5'))
-u.PastTold(u, 'cd~900000,ab~70000,ef~5000'); check('... nor does one that settles what nobody made yet', u.Past(u, 'cd:900') and not u.Past(u, 'cd:1001') and not u.Past(u, 'ab:1') and not u.Past(u, 'ef:101'))
+check('a word that means nothing changes nothing', [u.PastTold(u, s) for s in ('ef~5', '', 'x', 'cd', 'cd~', '~3', 'cd~5|1', 'c d~5', 'cd~-1', 'cd~99999999999999999999999')] == [None] * 10 and not u.Past(u, 'cd:5'))
+x = u.PastTold(u, 'zzz~1,cd~900000,ab~70000,ef~5000'); check('... nor does one that settles what nobody made yet; the rest of it counts', x == 'cd~1000' and u.Past(u, 'cd:900') and not u.Past(u, 'cd:1001') and not u.Past(u, 'ab:1') and not u.Past(u, 'ef:101'), x)
+[u.Heard(u, 'cd:' + '9' * i) for i in (10, 19, 30)]; check('a name with a number that makes no sense stops nothing', not u.Past(u, 'cd:' + '9' * 30) and u.PastTold(u, 'cd~2000') is None)
 u = M.New('ab'); k = u.Key(u); u.Made(u, LIST(k)); u.Mark(u); u.Cleared(u); check('a change that must go, or not stay (a path refused): still refused here once settled', first(u.Told(u, k + '~1', True)) is False and first(u.Told(u, k + '~1')) is True)
 check('the game gets its own function back when the session ends', 'rawset(undo, "ClearHistory", HD.prevClear)' in COOP)
 print('%d / %d reussis' % (sum(RES), len(RES))); sys.exit(0 if all(RES) else 1)
