@@ -126,7 +126,8 @@ function U:Took(sWhat)
   return r, rAll, sWhat
 end
 
--- In a career, the game forgets all its steps at each new objective (api.undo.ClearHistory): nothing older can be undone or done again. Each
+-- In a career, the game forgets all its steps at the end of some stages (api.undo.ClearHistory; 39 places in 4 of the 18 levels, the first one
+-- above all): nothing older can be undone or done again. Each
 -- game does it when its own story gets there, seconds apart: a Ctrl+Z in between asked the others for a step they had not got any more, and
 -- the zoo was sent. The first game that forgets tells the others up to which number of each player: what is older is settled for everybody.
 -- An undo that crosses that word is taken back by the game that did it (Told: "it stays as it is").

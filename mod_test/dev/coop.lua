@@ -2637,7 +2637,7 @@ local function undoRedo(sWhat, prev)
     end }
   end
 end
--- The game forgets its steps: at each new objective of a career, each game when its own story gets there. The others are told what is settled
+-- The game forgets its steps: at the end of some stages of a career, each game when its own story gets there. The others are told what is settled
 HD.prevClear = undo.ClearHistory
 -- (steps went away in the middle of an undo of another player: what did not follow is told, once this message is read)
 HD.lost = function()

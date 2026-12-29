@@ -207,7 +207,7 @@ bad, und, ref = many(3, p=0.5, keep=49); check('with the 49 steps the game keeps
 bad, und, ref = many(2, old=True); check('(as it was: %d parts out of %d end up different)' % (len(bad), N), len(bad) > N // 4, len(bad))
 import re
 bad = [l for l in re.findall(r'prevCheckpoint\([^\n]*', COOP) if 'undoData' not in l and l != 'prevCheckpoint(...)']; check('every step marked by coop.lua is known here', not bad and COOP.count('prevCheckpoint(') >= 5, bad)
-# a career: at each new objective every game forgets its steps, each at its own moment (the host first, a guest a few seconds later, or the other way round)
+# a career: at the end of some stages every game forgets its steps, each at its own moment (the host first, a guest a few seconds later, or the other way round)
 def career(n, unseen, p=0.02, lag=2, during=False):   # (one action every two or three seconds each, 50 to 100 ms between the games)
     M.nSteps = 49; bad = []; ref = und = 0; seen = 0
     for i in range(N):

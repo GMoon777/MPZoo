@@ -54,6 +54,31 @@ w3 = val(1, WHERE)
 lua(2, ENV + "sn:_CompleteObjectives(false) return 1", 5); time.sleep(8)
 same('etape terminee par l\'invite : l\'hote passe a la suivante', lambda s: s.split('|')[:2] != w3.split('|')[:2], 60)
 MEDAL = fn("(function() local st=sn.scenarioNarrative:GetStage(sn.nCurrentChapterIndex, sn.nCurrentStageIndex) for _,k in ipairs({'tEndEvents','tStartEvents'}) do for _,e in ipairs(st[k] or {}) do if type(e)=='table' and (e.sMedalToUnlock or (e.tData and e.tData.sMedalToUnlock)) then return 'medal' end end end return 'false' end)()")
+# The end of stage 1.3 of this level makes the game forget its steps for undo (Events.EventActionClearUndoHistory), each game at its own moment. The
+# guest builds before, and presses Ctrl+Z once the host's game has forgotten: nothing goes, in either game, and the zoo is not sent
+if not LONG and CODE == 'Career_Zoo_01_01':
+    FORGOT = 'tostring(MPZ.Coop.tStats.nForgot or 0)'; SYNCS = "MPZ.Link.State():match('syncs=(%d+)')"; COUNT = "(function() local P,n=api.world.GetWorldAPIs().placement,0 for id=1,30000 do if P:GetPartResourceName(id) then n=n+1 end end return n end)()"
+    KEY = "if not api.undo.IsBusy() and api.undo.CanUndo() then api.undo.Undo() end return 1"; s0 = both(SYNCS); f0 = both(FORGOT); at = lambda: tuple(int(x) for x in val(1, WHERE).split('|')[:2])
+    def plants(n, dz): lua(2, "MPZ.tGroup={sOp='PLACE',sName='Plant_Candelabra_Aloe_Medium_01',n=%d,x=140,y=2.25,z=%d} return dofile('%st_group.lua')" % (n, -330 + dz, D), 3); time.sleep(3); return val(2, 'tostring(MPZ.sGroup)')
+    def next_stage(w):
+        t = time.time()
+        while time.time() - t < 60 and val(1, fn("tostring(sn.bEnabled)..' '..tostring(sn.bCurrentStageStarted)")) != 'true true': time.sleep(2)
+        if val(1, MEDAL) != 'false': print('   medaille : etape laissee'); return
+        lua(1, ENV + "sn:_CompleteObjectives(false) return 1", 5)
+    for _ in range(4):
+        if at() >= (1, 3): break
+        w = at(); next_stage(w); same('etape %d.%d terminee' % w, lambda s, w=w: tuple(int(x) for x in s.split('|')[:2]) > w, 60)
+    n0 = int(val(1, COUNT)); print('   plantes de l\'invite :', plants(3, 0)); time.sleep(2); c = both(COUNT); check('l\'invite construit avant la fin de l\'etape', c == (str(n0 + 3),) * 2, (n0, c))
+    w = at(); next_stage(w); t = time.time()
+    while time.time() - t < 60 and val(1, FORGOT) == f0[0]: time.sleep(0.2)
+    lua(2, KEY, 3); f = both(FORGOT); print('   l\'hote a oublie apres %.1f s, oublis au moment du Ctrl+Z de l\'invite : %s' % (time.time() - t, f))
+    time.sleep(3); c = both(COUNT); check('Ctrl+Z de l\'invite apres l\'oubli de l\'hote : rien ne part', c == (str(n0 + 3),) * 2, (n0, c))
+    same('l\'invite passe a l\'etape suivante', lambda s: tuple(int(x) for x in s.split('|')[:2]) > w, 60)
+    t = time.time()
+    while time.time() - t < 30 and val(2, FORGOT) == f0[1]: time.sleep(1)
+    f = both(FORGOT); check('les deux jeux ont oublie leurs etapes, vu par le mod', f[0] != f0[0] and f[1] != f0[1], (f0, f))
+    plants(2, 8); time.sleep(2); c1 = both(COUNT); lua(2, KEY, 3); time.sleep(3); c = both(COUNT); check('ce qui est construit ensuite s\'annule', c1 == (str(n0 + 5),) * 2 and c == (str(n0 + 3),) * 2, (n0, c1, c))
+    check('le zoo n\'a pas ete renvoye', both(SYNCS) == s0, (s0, both(SYNCS)))
 if LONG:
     # the whole level: the host's game ends every stage, one after the other; the guest must follow each time, up to the end
     n, late, t0 = 0, 0, time.time(); seen = []
@@ -90,8 +115,6 @@ def cash_follows(tries=6):
     return False, r
 ok_, r = cash_follows(); check('meme argent (l\'invite suit celui de l\'hote)', ok_, r)
 same_parts('memes pieces')
-f = both('tostring(MPZ.Coop.tStats.nForgot or 0)'); check('chaque objectif vide les annulations des deux jeux, vu par le mod', '0' not in f, f)
-print('   zoos envoyes', both('MPZ.Link.State()'))
 check('l\'invite laisse les recompenses a l\'hote', 'guest=true' in val(2, 'MPZ.Career.State()') and 'guest=false' in val(1, 'MPZ.Career.State()'), both('MPZ.Career.State()'))
 check('aucune erreur, les jeux tiennent', alive(1) and alive(2) and both('MPZ.Coop.tStats.nError') == ('0', '0'), both(STATS))
 print('%d / %d reussis' % (sum(1 for r in RES if r[1]), len(RES)))
