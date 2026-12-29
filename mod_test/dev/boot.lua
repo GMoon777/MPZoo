@@ -25,7 +25,7 @@ MPZ.N.mkdir, MPZ.N.fsize = lib("mpz_mkdir"), lib("mpz_fsize")
 MPZ.N.text, MPZ.N.text_word, MPZ.N.file_write = lib("mpz_text"), lib("mpz_text_word"), lib("mpz_file_write")
 MPZ.N.js_init, MPZ.N.js_set, MPZ.N.js_stat = lib("mpz_js_init"), lib("mpz_js_set"), lib("mpz_js_stat")
 MPZ.N.js_push, MPZ.N.js_take, MPZ.N.big_word, MPZ.N.steam = lib("mpz_js_push"), lib("mpz_js_take"), lib("mpz_big_word"), lib("mpz_steam")
-MPZ.N.steamnet = lib("mpz_steamnet")
+MPZ.N.steamnet, MPZ.N.blob_load, MPZ.N.blob_save = lib("mpz_steamnet"), lib("mpz_blob_load"), lib("mpz_blob_save")
 MPZ.N.report = lib("mpz_report")
 for _, f in global.ipairs({ "find", "state", "text", "word", "put" }) do MPZ.N["gene_" .. f] = lib("mpz_gene_" .. f) end
 MPZ.log("boot.lua start, thread " .. tostring(tid()) .. ", _VERSION=" .. tostring(global._VERSION) .. ", base=" .. MPZ.sBase .. ", game=" .. MPZ.sGame)

@@ -783,6 +783,56 @@ __declspec(dllexport) int mpz_big_word(void* L) {
         return ret_int(L, v); } __except (1) { return 0; }
 }
 
+// A small file as text (base64), to go in the messages: the blueprints of the player's own (ownbp.lua). Only the game's own blueprint format.
+static const char g_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", g_bpHead[] = "[Darwin-Blueprint]";
+#define BLOBMAX (4 << 20)
+// mpz_blob_load(path) -> length of the text, read with mpz_big_word(i); 0 if there is no such file, or it is not a blueprint
+__declspec(dllexport) int mpz_blob_load(void* L) {
+    HANDLE f = INVALID_HANDLE_VALUE; unsigned char* b = NULL; char* t = NULL; long long r = 0;
+    __try {
+        char p[MAX_PATH * 3]; LARGE_INTEGER sz; DWORD n = 0;
+        if (arg_path(L, 1, p, sizeof p) && (f = open_utf8(p, 0)) != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &sz) && sz.QuadPart >= (long long)sizeof g_bpHead && sz.QuadPart <= BLOBMAX) {
+            size_t k = (size_t)sz.QuadPart, o = 0;
+            b = (unsigned char*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, k + 3); t = (char*)HeapAlloc(GetProcessHeap(), 0, (k + 2) / 3 * 4 + 1);
+            if (b && t && ReadFile(f, b, (DWORD)k, &n, NULL) && n == k && !memcmp(b, g_bpHead, sizeof g_bpHead - 1)) {
+                for (size_t i = 0; i < k; i += 3) {
+                    unsigned int v = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
+                    t[o++] = g_b64[v >> 18]; t[o++] = g_b64[(v >> 12) & 63]; t[o++] = i + 1 < k ? g_b64[(v >> 6) & 63] : '='; t[o++] = i + 2 < k ? g_b64[v & 63] : '=';
+                }
+                js_lock(); big_set(t, o); js_unlock(); r = (long long)o;
+            }
+        }
+    } __except (1) { r = 0; }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (b) HeapFree(GetProcessHeap(), 0, b);
+    if (t) HeapFree(GetProcessHeap(), 0, t);
+    __try { return ret_int(L, r); } __except (1) { return 0; }
+}
+// mpz_blob_save(path, text) -> 1 written; 0 if the text is not a whole blueprint
+__declspec(dllexport) int mpz_blob_save(void* L) {
+    HANDLE f = INVALID_HANDLE_VALUE; unsigned char* b = NULL; long long r = 0;
+    __try {
+        char p[MAX_PATH * 3]; size_t n = 0, o = 0, i = 0; const char* t = str(arg(L, 2), &n); DWORD w = 0;
+        if (arg_path(L, 1, p, sizeof p) && t && n >= 28 && n % 4 == 0 && n <= BLOBMAX / 3 * 4 && (b = (unsigned char*)HeapAlloc(GetProcessHeap(), 0, n / 4 * 3)) != NULL) {
+            for (; i < n; i += 4) {
+                unsigned int v = 0; int pad = 0, j = 0;
+                for (; j < 4; j++) {
+                    const char* q = t[i + j] && !pad ? strchr(g_b64, t[i + j]) : NULL;
+                    if (q) v = (v << 6) | (unsigned int)(q - g_b64);
+                    else if (t[i + j] == '=' && i + 4 == n && j >= 2) { v <<= 6; pad++; }
+                    else break;
+                }
+                if (j < 4) break;
+                b[o++] = (unsigned char)(v >> 16); if (pad < 2) b[o++] = (unsigned char)(v >> 8); if (pad < 1) b[o++] = (unsigned char)v;
+            }
+            if (i == n && o > sizeof g_bpHead && !memcmp(b, g_bpHead, sizeof g_bpHead - 1) && (f = open_utf8(p, 1)) != INVALID_HANDLE_VALUE) r = WriteFile(f, b, (DWORD)o, &w, NULL) && w == o;
+        }
+    } __except (1) { r = 0; }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    if (b) HeapFree(GetProcessHeap(), 0, b);
+    __try { return ret_int(L, r); } __except (1) { return 0; }
+}
+
 // ---------------------------------------------------------------- Steam (the game's own, already started, steam_api64.dll)
 // Only public functions of Steam's API are called, as any game or mod does: the player's name, the "join" line shown to
 // friends, the invitation window, and the invitation a friend accepted. Nothing is started or initialised by the mod.

@@ -358,6 +358,7 @@ end
 MPZ.CoopSer = { ser = ser, deser = deser }
 local okPS, rPS = pcall(dofile, MPZ.sBase .. "partset.lua")   -- the settings of a part (colours, text...)
 L("partset.lua -> " .. tostring(okPS) .. " " .. tostring(rPS))
+do local okO, rO = pcall(dofile, MPZ.sBase .. "ownbp.lua") if not okO then MPZ.OwnBp = nil L("ownbp.lua -> " .. tostring(rO)) end end   -- the blueprints of the player's own
 if not okPS then MPZ.PartSet = nil end
 local function partText(p) if not MPZ.PartSet then return "" end local ok, s = pcall(MPZ.PartSet.Text, p, function(id) return "\3" .. tostring(id) .. "\4" end) if not ok then L("settings not sent: " .. tostring(s)) return "" end return s end
 -- shape / free-drawn paths: volumes:CreateMoveObjectForVolumeOutline(composite, hierarchy, tOutline, nClip, nGrounded, bSticks)
@@ -2441,11 +2442,23 @@ rawset(undo, "CommitPreview", function(pt, ...)
         -- off. How it was moved from where the file has it is the same everywhere.)
         local okM, sMove, sNo = pcall(HD.rideMove, rec.tBlueprint.obj)
         if not okM or not sMove then L("blueprint: movement not known: " .. tostring(okM and sNo or sMove)) end
-        out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. xform(rec.tBlueprint.obj) .. "|" .. sFlat .. "|" .. (okM and sMove and sMove or ""))
+        -- (one of the player's own, or of the Workshop: the others have no such file. Once it is made its content is sent: ownbp.lua)
+        local sOwn, sPlace, tOwnB = MPZ.OwnBp and MPZ.OwnBp.IsOwn(rec.tBlueprint.sPath), xform(rec.tBlueprint.obj), nil
+        if sOwn then tOwnB = MPZ.OwnBp.Before(rec.tBlueprint.sPath)
+        else out("BLUEPRINT|" .. tostring(rec.tBlueprint.sPath) .. "|" .. sPlace .. "|" .. sFlat .. "|" .. (okM and sMove and sMove or "")) end
         local before, prevAfter, sBpName = snapshot(), fnAfterCommit, HD.sKey
         fnAfterCommit = function()
           if prevAfter then prevAfter() end
           local new = {} for id, sName in pairs(snapshot()) do if not before[id] then new[id] = sName end end
+          if sOwn then
+            local sKey = HD.sKey
+            HD.sKey = nil   -- (it waits some frames: what is told meanwhile is another change)
+            local sFile, sNot = MPZ.OwnBp.Tell(new, tOwnB, HD.groupOf, out)
+            if bStop then return end
+            HD.sKey = sKey
+            if not sFile then uncovered("a blueprint of this player: " .. tostring(sNot)) return end
+            out("BLUEPRINT|" .. sFile .. "|" .. sPlace:gsub("|[^|]*$", "|1") .. "|" .. sFlat .. "|0,0,0,0,0,1,0,1,0,1")
+          end
           for _, k in ipairs(peers()) do HD.bpWait(k, HD.atPlaces(new), sBpName) matchBlueprints(k) end
         end
       end
@@ -2518,6 +2531,7 @@ rawset(ws, "LoadBlueprintFromFile", function(self, sPath, ...)
   if not bRemote then sLastBlueprint = sPath end
   return prevLoadBp(self, sPath, ...)
 end)
+if MPZ.OwnBp then MPZ.OwnBp.Hook(function() sLastBlueprint = nil end) end   -- (the name of the one before was sent for a blueprint of the player's own)
 -- A brush stroke is many small edits and one step for undo: the game marks the step when the button is released, and the other
 -- games mark theirs then (they marked one after each small edit: an undo here took the whole stroke away, there a slice of it).
 local prevCheckpoint = undo.Checkpoint
@@ -2995,8 +3009,9 @@ HD.reasons = function(pt)
   table.sort(t)
   return (table.concat(t, ","):gsub("[|%c]", " "):sub(1, 120))
 end
-HD.blueprint = function(a)
-  if not prevLoadBp(ws, a[2]) then return "REFUSED|BLUEPRINT|load failed" end
+-- sOwn: the file of one of another player's own (ownbp.lua), saved where it stands
+HD.blueprint = function(a, sOwn)
+  if not prevLoadBp(ws, sOwn or a[2]) then return "REFUSED|BLUEPRINT|load failed" end
   local xG, zG = tonumber(a[3]) or 0, tonumber(a[5]) or 0   -- (where the other game looks at the ground)
   local tBefore = snapshot()
   local nLakes0 = lakeCount()
@@ -3017,7 +3032,13 @@ HD.blueprint = function(a)
   if api.gamevolatileconfig.GetDefaultToBoundingBoxAlignment() then comp:RequestCompositeAlignmentType(comp.CompositeAlignmentType_BoundingBox) end
   comp:SetCompositeOriginToOBBCentre()
   comp:AlignCompositeRotation()
-  local D = tonumber(a[12]) == 1 and HD.bpMove(a[14]) or nil
+  local D = not sOwn and tonumber(a[12]) == 1 and HD.bpMove(a[14]) or nil
+  if sOwn then
+    local b, r = HD.frame(comp), {}
+    for i, x in ipairs(a) do r[i] = x end
+    for i = 1, 3 do r[2 + i], r[5 + i], r[8 + i] = f9(b.p[i]), f9(b.F[i]), f9(b.U[i]) end
+    a = r
+  end
   if D then
     local okF, r = pcall(function() return HD.bpAt(a, D, HD.frame(comp)) end)
     if okF then
@@ -3035,6 +3056,16 @@ HD.blueprint = function(a)
   -- The object is put in its place once the preview is shown, as the game's tool does (its preview starts where the blueprint
   -- was saved, and the tool moves it at every frame). Moved before the preview, a blueprint that digs the ground or brings
   -- water was refused for its terrain edit (bTerrainEditFailed: tried on 23/12/2026, the same script either way).
+  if sOwn then   -- (nor is its terrain edit made when nothing moves at all: away for a moment, then back. 29/12/2026)
+    local r = {} for i, x in ipairs(a) do r[i] = x end
+    r[4] = f9(tonumber(a[4]) + 0.5)
+    clh:BeginVolumeModificationsBlock()
+    pcall(function() comp:StartTransformChanges() end)
+    setXform(comp, r, 3, { bSnappingToTerrain = true })
+    pcall(function() comp:EndTransformChanges() end)
+    clh:EndVolumeModificationsBlock()
+    for _ = 1, 3 do coroutine.yield() end
+  end
   clh:BeginVolumeModificationsBlock()
   pcall(function() comp:StartTransformChanges() end)
   local vPos = setXform(comp, a, 3, { bSnappingToTerrain = true })
@@ -3073,12 +3104,18 @@ HD.blueprint = function(a)
   return "OK|BLUEPRINT|" .. HD.placesText(HD.atPlaces(r)) .. "|" .. (lakeCount() - nLakes0) .. ";" .. bpGround(xG, zG)
 end
 -- (refused: once more half a second later, what stood in the way may only have been passing. The zoo is shared after that)
+H.BPFILE = function(a) if not MPZ.OwnBp then return "REFUSED|BPFILE|no" end return MPZ.OwnBp.Take(a, nFrom) end
 H.BLUEPRINT = function(a)
-  local res = HD.blueprint(a)
+  local sOwn
+  if tostring(a[2]):sub(1, 1) == "@" then
+    sOwn = MPZ.OwnBp and MPZ.OwnBp.File(a[2], nFrom)
+    if not sOwn then return "REFUSED|BLUEPRINT|its file did not come" end
+  end
+  local res = HD.blueprint(a, sOwn)
   if res:sub(1, 24) ~= "REFUSED|BLUEPRINT|approx" then return res end
   L("this game refuses a blueprint, tried once more: " .. res)
   for _ = 1, 30 do coroutine.yield() end
-  return HD.blueprint(a)
+  return HD.blueprint(a, sOwn)
 end
 -- IDMAP|myId:senderId,...  the sender matched the parts of a blueprint it placed with the ones created here
 -- IDS|ASK   IDS|LIST|names|id,name,x,y,z;...   IDS|MAP|host's id:guest's id,...  (0: none; the others are the same)   IDS|SAME (tests)
@@ -4975,7 +5012,7 @@ local nPumpGen = MPZ.nPumpGen
 MPZ.tTasks = MPZ.tTasks or {}
 -- Host with several guests: an action a guest made, once applied here, goes on to the other guests as if the host had made
 -- it (with each one's ids). The actions that carry part ids are rewritten; the others carry none and go as they are.
-local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
+local tForward = { REPAIR = true, PLACE = true, MOVE = true, DELETE = true, BLUEPRINT = true, BPFILE = true, PATH = true, DELCHUNK = true, DELVOL = true, OUTLINE = true,
   TERRAIN = true, CKPT = true, STAMP = true, LAKE = true, HANDLES = true, HPRINT = true, CHUNKS = true, LAKEOP = true, LPRINT = true, BARRIER = true, TRAINS = true, PIPE = true, TRACK = true, RIDE = true, RIDEDEL = true, RIDEMOVE = true, GATE = true, RIDECOL = true, RPRINT = true, RFIX = true, VENDOR = true, STAFF = true, ANIMAL = true, ZONE = true, SET = true, SPEED = true, PARTS = true, MARKET = true, OPTIONS = true, DIFFICULTY = true }
 HD.fwd = out
 local function forward(a, res, nFromK)
@@ -5105,7 +5142,7 @@ HD.atTools(function()
         end
         if s and k ~= 0 and bLink and MPZ.Link.sRole == "host" and not (MPZ.Link.tPeers[k] and MPZ.Link.tPeers[k].bHello) then s = nil end   -- no valid HELLO (version, password) yet
         if s then
-          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 6) ~= "NAMES|" and s ~= "OK|NAMES" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "GUEST" and s ~= "OK|GUESTS" then L("recv " .. s .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
+          if s:sub(1, 5) ~= "ANIM|" and s ~= "OK|ANIM" and s:sub(1, 5) ~= "NARR|" and s ~= "OK|NARR" and s:sub(1, 4) ~= "SIM|" and s ~= "OK|SIM" and s:sub(1, 4) ~= "SKY|" and s ~= "OK|SKY" and s:sub(1, 7) ~= "RATING|" and s ~= "OK|RATING" and s:sub(1, 6) ~= "DRIFT|" and s ~= "OK|DRIFT" and s:sub(1, 6) ~= "LOANS|" and s ~= "OK|LOANS" and s:sub(1, 5) ~= "PINS|" and s ~= "OK|PINS" and s:sub(1, 6) ~= "NAMES|" and s ~= "OK|NAMES" and s:sub(1, 7) ~= "HEALTH|" and s ~= "OK|HEALTH" and s:sub(1, 7) ~= "FENCES|" and s ~= "OK|FENCES" and s:sub(1, 4) ~= "IDS|" and s ~= "OK|IDS" and s:sub(1, 7) ~= "DRIFTA|" and s:sub(1, 5) ~= "GUEST" and s ~= "OK|GUESTS" then L("recv " .. (s:sub(1, 7) == "BPFILE|" and s:sub(1, 60) or s) .. (k ~= 1 and (" (from " .. k .. ")") or "")) end -- the animal stream would flood the log
           local a = {}
           a.sKey = s:match("\31([^\31]*)$")
           if a.sKey then
@@ -5258,6 +5295,7 @@ MPZ.Coop.Uninstall = function()
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
+  if MPZ.OwnBp then pcall(MPZ.OwnBp.Uninstall) end
   if HD.tTrackTool then pcall(rawset, HD.tTrackTool[1], "CommitPreview", HD.tTrackTool[2]) end
   if HD.tRoofHook then for k, f in pairs(HD.tRoofHook) do if k ~= "t" then pcall(rawset, HD.tRoofHook.t, k, f) end end HD.tRoofHook = nil end
   for _, x in ipairs(HD.tTrainHook or {}) do pcall(rawset, x[1], x[2], x[3]) end
