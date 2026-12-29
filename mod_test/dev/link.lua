@@ -117,7 +117,7 @@ M.DropWorld = function()
   for _, k in global.ipairs({ "AnimalSync", "Career", "FenceSync", "GameSync", "HealthSync", "RatingSync", "SetSync", "SkySync", "Gene", "Exhibit", "PlumbSync", "GuestSync", "TrackMsg", "StaffSync", "TourSync", "ZoneSync", "SessionState", "CoopFlush", "CoopSer", "CoopIds" }) do MPZ[k] = nil end
   MPZ.tTwin, MPZ.tReal, MPZ.tExTwin, MPZ.tExKnown = nil, nil, nil, nil   -- (the next zoo has the host's own animals)
   if MPZ.Drift then MPZ.Drift = { tExAsk = MPZ.Drift.tExAsk, tOutAsk = MPZ.Drift.tOutAsk, tAsk = MPZ.Drift.tAsk, nAsked = MPZ.Drift.nAsked, tSaid = MPZ.Drift.tSaid } end
-  if MPZ.SimSync then MPZ.SimSync = { nSlow = MPZ.SimSync.nSlow } end
+  if MPZ.SimSync then MPZ.SimSync = {} end
   if MPZ.Anim then MPZ.Anim = { nGen = MPZ.Anim.nGen, sFishMode = MPZ.Anim.sFishMode, bFish = MPZ.Anim.bFish } end
   for _, t in global.pairs({ MPZ.tCoopCb or {}, MPZ.tPartCb or {} }) do for k in global.pairs(t) do t[k] = nil end end
   if M.tStopped and now() - M.tStopped > 1 then MPZ.tTasks = {} end   -- (all ended by then: they end at their next frame)

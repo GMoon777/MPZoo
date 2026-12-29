@@ -21,6 +21,9 @@ def odd(path):
 with tempfile.NamedTemporaryFile('w', suffix='.lua', delete=False) as f: f.write('local a = function() return late end\nlocal late = 1\n')
 bad = odd(f.name); os.unlink(f.name); ok = len(bad) == 1
 print(('PASS ' if ok else 'FAIL ') + 'the check sees such a name')
+v = open(os.path.join(DEV, 'version.lua'), encoding='utf8').read().strip()
+if not (v.startswith('return "') and v.endswith('"') and len(v) > 12): ok = False
+print(('PASS ' if ok else 'FAIL ') + 'the version file says a version: ' + repr(v))
 n = 0
 for p in sorted(glob.glob(os.path.join(DEV, '*.lua'))):
     if os.path.basename(p).startswith('t_'): continue

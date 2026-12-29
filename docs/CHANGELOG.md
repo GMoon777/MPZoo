@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.13-gm47 - guests lose the sound of animals and visitors (fork)
+
+- **A guest's game runs at the ordinary speed now, except when its clock is more than three seconds off the host's**, and then only at speeds the game itself knows (half, 1x, 2x, 5x). Before, its speed was changed a
+  little every second, for as long as the session lasted. The game's sound has a state for each speed of its own and for no other, and two guests lost the sound of the animals and the visitors again and again until
+  they loaded the zoo; the host's speed is never touched and it kept its sound. The original 0.5.13 does the same. Whether this was the cause is only known once it has been played.
+- Every 30 seconds the log says how fast the game runs, how far a guest's clock is off, and which tool and camera are open.
+- gm46 was packed without its version number and showed "?" instead. It played as it should; the number is back, and a test looks at it.
+
 ## 0.5.13-gm46 - the track editor no longer locks up (fork)
 
 - **A piece of ride track put down while another player's change was being made could lock the whole game**: the handles stayed on the screen, no click and no Escape did anything, and only a restart helped. It

@@ -86,6 +86,14 @@ MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
       tNext = t + 30
       local ok, s = pcall(state)
       MPZ.log(ok and s or ("STATE error " .. tostring(s)))
+      -- (nothing in the log told how fast a guest's game runs, nor what it was looking at, when its sound went; 29/12/2026)
+      pcall(function()
+        local m, mc = "?", "?"
+        pcall(function() m = tostring(W.ModeHelperComponent:GetCurrentModeName(require("Editors.Shared.BaseUIMode").GetModeHelperEntity())) end)
+        pcall(function() mc = tostring(W.CameraModeManager:GetCurrentModeName()) end)
+        MPZ.log("PACE " .. (MPZ.Speed and MPZ.Speed.State and MPZ.Speed.State() or "") .. "; mode " .. m .. ", camera " .. mc
+          .. (MPZ.sCoopPeer and MPZ.SimSync and MPZ.SimSync.Say and "; " .. MPZ.SimSync.Say() or ""))
+      end)
       pcall(who)
     end
     if api.task.YieldFrame() then return end
