@@ -21,7 +21,7 @@ U.PreviewChangeList = function(cl)
   if pt then WAITS = pt.at + 2
     pt.show = function() if pt.done then return end pt.done = true
       for _, c in ipairs(cl.h.t) do if c.kind ~= "D" then c.shown = true SHOWN[c.id] = c
-        if c.kind == "P" then c.col = {} for tag in pairs(USUAL) do c.col[tag] = MEM[kind(c.s) .. tag] end else local t = c.col or {} c.col = {} for k, v in pairs(COL[c.id] or {}) do c.col[k] = v end for k, v in pairs(t) do c.col[k] = v end end
+        if c.kind == "P" and KEEPS and c.col0 then c.col = c.col0 elseif c.kind == "P" then c.col = {} for tag in pairs(USUAL) do c.col[tag] = MEM[kind(c.s) .. tag] end else local t = c.col or {} c.col = {} for k, v in pairs(COL[c.id] or {}) do c.col[k] = v end for k, v in pairs(t) do c.col[k] = v end end
       end end end
   end
   return w, pt
@@ -30,7 +30,7 @@ U.IsOperationComplete = function(t) local b = t == nil or t == 0 or nFrame >= t.
 U.CanCommitPreview = function(pt) if pt and pt == CUR_PT and pt.show and nFrame >= pt.at + 2 then pt.show() elseif pt and pt == CUR_PT then return nil end return can0(pt) end
 U.CanCommitPreviewApprox = U.CanCommitPreview
 local gone0 = U.CancelPreview
-U.CancelPreview = function(pt) SHOWN = {} return gone0(pt) end
+U.CancelPreview = function(pt) for _, c in pairs(SHOWN) do c.col0 = c.col end SHOWN = {} return gone0(pt) end
 U.CommitPreview = function(pt) if pt and pt.show then pt.show() end SHOWN = {} for _, c in ipairs(pt.cl.h.t) do COL[c.id] = c.col end return com0(pt) end
 W.scenery = any() W.scenery_signage = any() W.scenery_lights = any() W.scenery_flexicolour = any()
 W.scenery.IsSignPart = function() return false end W.scenery.IsLightPart = function() return false end
@@ -136,6 +136,16 @@ def drill(G, frames, loads):
     G[0].execute('MPZ.bNoHandWait = true HOLD = true build("bush", 2301, nil, { Wood = 0.7 })'); frames(60)
     build(1, 'bush', 2302, after='{ Wood = 0.2, Metal = 0.2 }'); G[0].execute('HOLD = nil'); frames(200)
     check('the piece in hand keeps its colour while one of another player arrives', same() and at(2301) == ['0.70'] * 3 and at(2302) == ['0.20'] * 3, (at(2301), at(2302)))
+    # ... shown again in its own colour by itself: the game goes on remembering the other player's (real game, 29/12/2026)
+    for L in G.values(): L.execute('KEEPS = true')
+    wrong = []
+    for i, own in enumerate((0.7, 0)):
+        fresh(); y = 4000 + 20 * i; build(1, 'fern', y, after='{ Wood = 0.8 }')
+        G[0].execute('MPZ.bNoHandWait = true HOLD = true build("fern", %d, nil, { Wood = %s })' % (y + 1, own)); frames(60)
+        build(1, 'fern', y + 2, after='{ Wood = 0.2 }'); G[0].execute('HOLD = nil'); frames(200); build(0, 'fern', y + 3); build(0, 'fern', y + 4)
+        want = ['%.2f' % own if own else 'usual'] * 3
+        if not same() or [at(y + j) for j in (1, 3, 4)] != [want] * 3: wrong.append((own, [at(y + j) for j in (1, 3, 4)]))
+    check('... and the next ones after it have the own colour too', not wrong, wrong)
     b = [str(x) for L in G.values() for x in L.globals().BAD.values()]
     check('the game was only asked about parts it shows or has', not b, b[:5])
 

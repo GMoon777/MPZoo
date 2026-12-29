@@ -231,13 +231,14 @@ M.Own = function(p)   -- a new part of this player, shown for the first time
     if x and sameColour(v or nil, x.vNow or nil) and not tHas["colour:" .. tostring(sTag)] then put(p.obj, sTag, x.vOwn) end
   end
 end
--- what this player's part was made in: from now on the game remembers this, and nothing is owed for its kind
+-- what this player's part was made in. Whether the game remembers it now is not certain: a piece in hand that was shown again after another player's part
+-- kept its colour, and the game that other one's. So the note stays, with the new own colour; it ends when the two are the same, or at the next part.
 M.Mine = function(sName, tLook)
   local sKin = family(sName)
   for sTag, v in pairs(tLook) do
     M.tMine[sTag .. "|" .. sKin] = v
     local x = note(sTag, sKin)
-    if x then drop(x) end
+    if x then x.vOwn = v if sameColour(v or nil, x.vNow or nil) then drop(x) end end
   end
 end
 M.Back = function(obj, tLook)   -- the part in hand, shown again after another player's change: in the colours it had
