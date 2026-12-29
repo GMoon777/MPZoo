@@ -35,7 +35,9 @@ def same(name, want=None):
         if ok: break
         time.sleep(1.5)
     return check(name, ok, 'parts %s %s%s, ground %s' % (c[0], c[1], '' if want is None else ' (%s expected)' % want, g[0]))
-t0 = time.time(); s0 = syncs(); quiet(); n0 = int(val(1, COUNT)); r0 = both('MPZ.Coop.tStats.nRefused')
+# what an earlier test did in this zoo cannot be undone any more: only the steps of this one are
+CLEAR = "api.undo.ClearHistory({}) local U=MPZ.Coop.Own.US() U.tOwn=nil U.tSteps,U.tUndone,U.tOpen={},{},nil return tostring(api.undo.CanUndo())"
+t0 = time.time(); s0 = syncs(); quiet(); print('steps left:', lua(1, CLEAR, 3)[0], lua(2, CLEAR, 3)[0]); time.sleep(1); n0 = int(val(1, COUNT)); r0 = both('MPZ.Coop.tStats.nRefused')
 same('before', n0)
 two(*[lambda pc=pc: lua(pc, 'MPZ.bNoOwnUndo = true return 1', 3) for pc in (1, 2)])   # (the last step of the game, whoever made it: what the names of the steps are for)
 for pc in (1, 2):
