@@ -51,6 +51,14 @@ function build(s, x, before, after)
   put(before)
   MODE = "Tool" T8 = { cl = h:GetFullUndoChangeList(), f = function() put(after) end }
 end
+function many(t)   -- several parts in one go: { kind, place, colour of the wood: nil = as shown, 0 = the usual one }
+  local h, os = W.editors:CreateUndoOperationsHierarchy(), {}
+  for i, x in ipairs(t) do
+    os[i] = h:StartEditingPart_Scenery(h:CreateNewPart(x[1], 0))
+    os[i]:SetTransform({ q = { GetF = function() return V:new(0, 0, 1) end, GetU = function() return V:new(0, 1, 0) end }, v = V:new(x[2], 0, 5) })
+  end
+  MODE = "Tool" T8 = { cl = h:GetFullUndoChangeList(), f = function() for i, x in ipairs(t) do if x[3] == 0 then os[i]:ResetCustomisation("Wood") elseif x[3] then os[i]:SetColour("Wood", V:new(x[3], 0.2, 0.8)) end end end }
+end
 local frame2 = frame
 function frame(dt)
   frame2(dt)
@@ -102,6 +110,28 @@ def drill(G, frames, loads):
     check('each player goes on in the colour this player used last, not in that of another one', same() and [at(x)[0] for x in (2203, 2204, 2205)] == ['usual', '0.10', '0.90'], [at(x) for x in (2203, 2204, 2205)])
     G[0].execute('MEM["pineWood"] = VV:new(0.4, 0.2, 0.8)'); build(1, 'pine', 2211); build(0, 'oak', 2212); build(0, 'pine', 2213)
     check('... another kind of part gets nothing of it', same() and at(2212) == ['usual'] * 3 and at(2213) == ['0.40'] * 3, (at(2212), at(2213)))
+    def many(k, *t): G[k].execute('many({ %s })' % ', '.join('{ "%s", %d, %s }' % x for x in t)); frames(150)
+    # several parts of another player in one message, each in its own colour: 5 of 33 went wrong in the real game (29/12/2026)
+    fresh = lambda: [L.execute('MEM = {} MPZ.PartSet.tLent, MPZ.PartSet.tMine = {}, {}') for L in G.values()]
+    x = 3000; wrong = []
+    for own in (0, 0.1):
+        for cs in ((0.8, 0), (0, 0.8), (0.8, 0, 0.9, 0), (0.8, 0.9), (0.9, 0.1), (0.8, 'nil', 0.9, 'nil')):
+            for me, other in ((0, 1), (1, 0), (1, 2)):
+                fresh(); x += 20; build(me, 'fern', x, after='{ Wood = %s }' % own)
+                many(other, *(('fern', x + 1 + i, c) for i, c in enumerate(cs))); build(me, 'fern', x + 10); build(me, 'fern', x + 11)
+                want = 'usual' if own == 0 else '0.10'
+                if not same() or at(x + 10) != [want] * 3 or at(x + 11) != [want] * 3: wrong.append((own, cs, me, other, at(x + 10), at(x + 11), same()))
+    check('several parts of another player in one message: this player goes on in the own colour (36 cases)', not wrong, (len(wrong), wrong[:4]))
+    wrong = []
+    for chosen in (0.8, 0.9, 0.3, 0):   # this player chooses a colour another one used just before; nothing of before comes back over it
+        for me, other in ((0, 1), (1, 2)):
+            fresh(); x += 20; build(me, 'fern', x, after='{ Wood = 0.1 }'); many(other, ('fern', x + 1, 0.8), ('fern', x + 2, 0.9)); build(other, 'fern', x + 3, after='{ Wood = 0.8 }')
+            build(me, 'fern', x + 4, after='{ Wood = %s }' % chosen); build(other, 'bush', x + 5, after='{ Wood = 0.8 }'); build(other, 'rock', x + 6, after='{ Wood = 0.9 }'); build(me, 'fern', x + 7); build(other, 'fern', x + 8, after='{ Wood = 0.4 }'); build(me, 'fern', x + 9)
+            want = ['%.2f' % chosen if chosen else 'usual'] * 3
+            if not same() or [at(x + i) for i in (4, 7, 9)] != [want] * 3: wrong.append((chosen, me, other, [at(x + i) for i in (4, 7, 9)]))
+    check('... and in the colour chosen last, whatever others used', not wrong, (len(wrong), wrong[:4]))
+    fresh(); build(0, 'fern', 3901, after='{ Wood = 0.1 }'); build(1, 'fern', 3902, after='{ Wood = 0.8 }'); many(0, ('fern', 3903, 'nil'), ('fern', 3904, 'nil'), ('fern', 3905, 'nil'))
+    check('several parts of this player at once: all in the own colour', same() and all(at(3903 + i) == ['0.10'] * 3 for i in range(3)), [at(3903 + i) for i in range(3)])
     # a piece in hand while another player's of the same kind arrives
     G[0].execute('MPZ.bNoHandWait = true HOLD = true build("bush", 2301, nil, { Wood = 0.7 })'); frames(60)
     build(1, 'bush', 2302, after='{ Wood = 0.2, Metal = 0.2 }'); G[0].execute('HOLD = nil'); frames(200)
