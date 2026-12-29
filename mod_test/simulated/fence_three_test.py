@@ -95,7 +95,7 @@ function flood(x, z, b) WATER, OLD, REFILL = N(x, 0, z), N(x, 0, z), b end
 PEERS = {}
 local function peers() return PEERS end
 local out HD.step = function() end HD.toPeer = function(k, s) SENT[#SENT + 1] = { k, s } end
-''' + cut('local function enc(v)', 'local function encList') + cut('local function v3(v)', '\n') + '\nlocal function pkgFor() end\n' + cut('local function decList(s)', '\n') + '\nHD.decList = decList\n' + cut('HD.fenceData = ', '\n-- ') + '\n' + cut('local function pv(s)', '\nend\n') + '\nend\n' + 'local hb = api.world.GetWorldAPIs().habitatboundary\n' + "MPZ.Coop.tBoundaryMap = {}\n" + 'local function prevCheckpoint() end\n' + cut('HD.lakeAlike = ', '\nH.LAKE = function(a)') + '\n' + cut('MPZ.Coop.tFences = {}', '-- PNAME|part|G or P|name') + r'''
+''' + cut('local function enc(v)', 'local function encList') + cut('local function v3(v)', '\n') + '\nlocal function pkgFor() end\n' + cut('local function decList(s)', '\n') + '\nHD.decList = decList\n' + cut('HD.fenceData = ', '\n-- ') + '\n' + cut('local function pv(s)', '\nend\n') + '\nend\n' + 'local hb = api.world.GetWorldAPIs().habitatboundary\n' + "MPZ.Coop.tBoundaryMap = {}\n" + 'local function prevCheckpoint() end\n' + cut('HD.lakeProps = ', '\nH.LAKE = function(a)') + '\n' + cut('MPZ.Coop.tFences = {}', '-- PNAME|part|G or P|name') + r'''
 HD.freeHabitat = function(n) return n end
 HD.fenceKind = function() end
 local fnAfterCommit, sUncovered
@@ -261,11 +261,11 @@ if __name__ == '__main__':
         for g, _ in G if drain else (): g.execute('drain()')
         for _, g in G: g.put(200, 200, 204, 200, 'Wood')
         G[who][0].execute('STUBBORN = %s' % str(bStubborn).lower()); r = G[who][1].undoOwn(); run_all()
-        return r, w0, w1, [g.state() for _, g in G], [g.WATER is not None and g.HEAT == 20 for _, g in G], [list(g.ERR.values()) + list(g.BAD.values()) for _, g in G]
+        return r, w0, w1, [g.state() for _, g in G], [g.WATER is not None for _, g in G], [list(g.ERR.values()) + list(g.BAD.values()) for _, g in G]
     got = [tank(b, False, w) for b in (True, False) for w in (0, 1)]
     check('the wall of a tank put back while the water stands: made, and every zoo has its water after it', all(r == 'done' and w1[0] != w0[0] and all(set(w0[0].split('\n')) <= set(x.split('\n')) for x in u) and len(set(u)) == 1 and w == [True] * 3 and not any(e) for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     got = [tank(True, False, w, True) for w in (0, 1)]
-    check('... the water ran out when the wall went: the same, not the new cold water the game fills in', all(r == 'done' and w == [True] * 3 and not any(e) and len(set(u)) == 1 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
+    check('... the water ran out when the wall went: the water the game fills in is left alone', all(r == 'done' and w == [True] * 3 and not any(e) and len(set(u)) == 1 for r, w0, w1, u, w, e in got), [(x[0], x[4], x[5]) for x in got])
     got = [(tank(True, True, w), [x for x in TOLD if 'LAKE' in x]) for w in (0, 1)]
     check('... refused all the same: nothing is lost, the water neither', all('does not allow' in r and all(set(a.split('\n')) <= set(x.split('\n')) for a, x in zip(w1, u)) and w == [True] * 3 and not any(e) and not told for (r, w0, w1, u, w, e), told in got), [(x[0][0], x[0][4], x[0][5], x[1]) for x in got])
     nDiff = nBad = nBack = nNo = 0; ex = ''

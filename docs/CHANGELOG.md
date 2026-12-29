@@ -2,9 +2,9 @@
 
 ## 0.5.13-gm49 - the water of a tank after an undo (fork, not released yet)
 
-- **Undo or redo of a tank's wall while others build gave the tank cold water** (10 degrees in place of 20, 9 of 9 in the real game, with 24 fish in it). The wall can only come back with the water taken away,
-  and the game then fills the closed tank by itself with new water; the mod only looked whether there was water. The water is now given back as it was, in every player's game. The same when the water had run out with the wall.
-- A second lake near the same fences was lost: it was put back before all the walls stood, and refused. All the water comes back at the end now, when every wall stands.
+- **Undo of tank walls while others build could lose a lake beside them.** The wall can only come back with the water in its way taken away. All the water near the fences was taken, although an open lake is seldom
+  in the way, and the game did not always allow it again. It is taken away one after the other now, the tanks first, and only as much as is needed. Water that is missing is made once every wall stands.
+  - The game fills a closed tank by itself, with new water that is colder at first and warms up while the zoo runs.
 - When the wall was refused even without the water, the tank stayed empty for everybody, with the message that nothing had changed (2 of 2 in the real game). The game takes that step back itself now, and
   the other players only hear of the water once the wall stands.
 - **Undo of a moved, turned or resized object did nothing** when others had built since and the object had a colour or another setting (4 of 4 in the real game). The size was read together with everything behind it, which

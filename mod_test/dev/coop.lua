@@ -5104,31 +5104,17 @@ H.LPRINT = function(a)
 end
 -- LAKE|add|arguments of PreviewLakeAddition|auto paint      LAKE|del|filling point of each lake;...
 -- LAKE|mod|what changes|filling point of each lake;...
--- LAKE|again|filling point of before|arguments of PreviewLakeAddition      the water of a tank whose wall was away for a moment, as it was before: the
--- game fills a tank that is closed again by itself, but with new water (10 degrees in place of 20, measured in the real game, 29/12/2026)
-HD.lakeAlike = function(s1, s2) return tostring(s1):gsub("^v[^~]*", "") == tostring(s2):gsub("^v[^~]*", "") end
+-- LAKE|again|filling point of before|arguments of PreviewLakeAddition      the water of a tank whose wall was away for a moment. The game fills a tank that is
+-- closed again by itself, with new water of another temperature, which it warms up by itself. Water that stands there is left alone: taken away to be made
+-- again as it was, the tank stayed empty (3 of 3 in the real game, 29/12/2026).
 HD.lakeProps = function(sAt) local ok, s = pcall(HD.lakeAsMsg, sAt) return ok and s and s:match("^LAKE|add|([^|]*)") or nil end
 HD.waterBack = function(a)
   local sAt, sWant = tostring(a[3]), tostring(a[4])
   local n = 0
   while not HD.lakeNear(sAt) and n < 90 do coroutine.yield() n = n + 1 end
   wait(idle0)
-  local sHere = HD.lakeNear(sAt) and HD.lakeProps(sAt)
-  if sHere and HD.lakeAlike(sHere, sWant) then prevCheckpoint({}) return "OK|LAKE" end
-  if HD.lakeNear(sAt) then
-    if not sHere then return "REFUSED|LAKE|the water there can't be described" end   -- (never taken away when it can't be given back)
-    local r = H.LAKE({ "LAKE", "remove", sAt, bNoMark = true })
-    if r ~= "OK|LAKE" then return r end
-  end
-  -- (from where the game itself has just filled it, else from where it was filled before; and its new water again if neither is allowed)
-  local r
-  for _, s in ipairs({ sHere and sWant:gsub("^v[^~]*", (sHere:match("^v[^~]*"):gsub("%%", "%%%%"))) or sWant, sWant, sHere }) do
-    if HD.lakeNear(sAt) then break end
-    r = H.LAKE({ "LAKE", "add", s, "0" })
-    if r == "OK|LAKE" then L("the water of a tank is as it was before again" .. (s == sHere and ": NO, the new one stays" or "")) return s == sHere and "REFUSED|LAKE|the water of before is not allowed" or r end
-  end
-  prevCheckpoint({})
-  return r or "REFUSED|LAKE|the game filled it by itself again"
+  if HD.lakeNear(sAt) then prevCheckpoint({}) return "OK|LAKE" end
+  return H.LAKE({ "LAKE", "add", sWant, "0" })
 end
 H.LAKE = function(a)
   if not tGtPrev.PreviewLakeAddition then return "REFUSED|LAKE|no water tool" end
@@ -6152,7 +6138,12 @@ HD.fenceNow = function(F, sMsg)
 end
 -- The game settles the posts next to it a moment later: looked at once more, unless a fence was changed since (counted by applyBarrier and by each own change)
 HD.nFenceSeq = 0
-HD.fenceSettled = function(F) if F.a and F.nSeq == HD.nFenceSeq then F.a = HD.fenceTruth(F.pos) end end
+HD.fenceSettled = function(F)
+  if not (F.a and F.nSeq == HD.nFenceSeq) then return end
+  F.a = HD.fenceTruth(F.pos)
+  local okW, tW = pcall(HD.lakesBy, F.pos)
+  if okW then F.tWater = F.tWater or {} F.tWater.a = tW end
+end
 HD.fenceTick = function()
   local F = HD.tFenceLate
   if not F or api.time.GetTotalTimeUnscaled() - F.t < 1.5 then return end
@@ -6364,44 +6355,53 @@ HD.lakesBy = function(sPos)   -- the lakes at these places: where they are fille
   return r
 end
 HD.fenceDry = function(sPos, sWhy, fBarrier, fAct)   -- a fence was refused with sWhy: again without the water -> its answer (then HD.lakesBack)
-  if not tostring(sWhy):find("bDisruptsLakePlacement=%s*true") then return false, sWhy end
-  local t = HD.lakesBy(sPos)
-  if #t == 0 then return false, sWhy end
-  local tAt = {}
-  for i, x in ipairs(t) do if not x.sMsg then L("fence: the water there can't be described, it stays") return false, sWhy end tAt[i] = x.sAt end   -- (never taken away when it can't be given back)
-  -- (a tank dried a second time holds the game's own new water by now: what counts is how it was first)
-  HD.tLakeOwed = HD.tLakeOwed or {}
-  for _, x in ipairs(t) do
-    local id, bHas = HD.lakeNear(x.sAt), false
-    for _, o in ipairs(HD.tLakeOwed) do if o.sAt == x.sAt or id and HD.lakeNear(o.sAt) == id then bHas = true end end
-    if not bHas then table.insert(HD.tLakeOwed, x) end
+  local function wet(s) return tostring(s):find("bDisruptsLakePlacement=%s*true") ~= nil end
+  if not wet(sWhy) then return false, sWhy end
+  local tAll = HD.lakesBy(sPos)
+  if #tAll == 0 then return false, sWhy end
+  -- (never taken away when it can't be given back. One after the other, the tanks first: an open lake beside the fences is seldom in their way, and
+  -- the game does not always allow it again, 127,1,-346 on 29/12/2026)
+  for i, x in ipairs(tAll) do
+    if not x.sMsg then L("fence: the water there can't be described, it stays") return false, sWhy end
+    local ok, id = pcall(function() return gt:GetAquariumFromLake(HD.lakeNear(x.sAt)) end)
+    x.nOrder = (ok and id ~= nil and 0 or 1000) + i
   end
-  L("fence: " .. #t .. " water(s) in the way, taken away for it")
-  -- (told to the others only once the fence is made. Refused all the same, the game takes this step back: where a wall is open no water can be made
+  table.sort(tAll, function(x, y) return x.nOrder < y.nOrder end)
+  -- (told to the others only once the fence is made. Refused all the same, the game takes these steps back: where a wall is open no water can be made
   -- again, and the tank stayed empty with the message that nothing had changed, 2 of 2 in the real game, 29/12/2026)
-  local bMade, fTell = fAct("LAKE|remove|" .. table.concat(tAt, ";"), true)
-  if not bMade then return false, sWhy end
-  HD.fDryTell = fTell
-  local ok, r = fBarrier()
-  if HD.fDryTell or not ok then
-    HD.fDryTell = nil
-    if not ok then
-      wait(idle0)
-      L("fence: refused without the water too, which comes back -> " .. tostring(HD.lastAway()) .. ": " .. tostring(r):sub(1, 200))
-      wait(idle0)
-    end
+  local t, tTell, ok, r = {}, {}, false, sWhy
+  for i, x in ipairs(tAll) do
+    if not wet(r) then break end
+    L("fence: water " .. i .. " of " .. #tAll .. " in the way, taken away for it: " .. x.sAt)
+    local bMade, fTell = fAct("LAKE|remove|" .. x.sAt, true)
+    if not bMade then break end
+    t[#t + 1], tTell[#tTell + 1] = x, fTell
+    HD.fDryTell = function() for _, f in ipairs(tTell) do f() end end
+    ok, r = fBarrier()
+    wait(idle0)
+    if ok then break end
   end
+  HD.fDryTell = nil
+  if not ok then
+    local bBack = true
+    for _ = 1, #t do bBack = HD.lastAway() and bBack wait(idle0) end
+    if #t > 0 then L("fence: refused without the water too, which comes back -> " .. tostring(bBack) .. ": " .. tostring(r):sub(1, 200)) end
+    return false, r
+  end
+  HD.tLakeOwed = HD.tLakeOwed or {}
+  for _, x in ipairs(t) do table.insert(HD.tLakeOwed, x) end
   -- (the game fills a tank that is closed again a few frames later)
   local n = 0
   local function missing() local m = 0 for _, x in ipairs(t) do if not HD.lakeNear(x.sAt) then m = m + 1 end end return m end
-  while ok and n < 90 and missing() > 0 do coroutine.yield() n = n + 1 end
+  while n < 90 and missing() > 0 do coroutine.yield() n = n + 1 end
   wait(idle0)
-  if ok then L("fence: made without the water, " .. (missing() == 0 and "which was back after " .. n .. " frame(s)" or missing() .. " of " .. #t .. " not back yet")) end
+  L("fence: made without the water, " .. (missing() == 0 and "which was back after " .. n .. " frame(s)" or missing() .. " of " .. #t .. " not back yet"))
   return ok, r
 end
--- Once all the fences stand: each water as it was. tWant: the lakes there were when the fences last stood like that, if known; else those taken away.
+-- Once all the fences stand: water that is missing. tWant: the lakes there were when the fences last stood like that, if known; else those taken away.
 HD.lakesBack = function(fAct, tWant)
-  local t = tWant or HD.tLakeOwed or {}
+  local t, tHas = {}, {}
+  for _, l in ipairs({ tWant or {}, HD.tLakeOwed or {} }) do for _, x in ipairs(l) do if not tHas[x.sAt] then tHas[x.sAt] = true t[#t + 1] = x end end end
   HD.tLakeOwed = nil
   if #t == 0 then return end
   wait(idle0)
@@ -6410,11 +6410,13 @@ HD.lakesBack = function(fAct, tWant)
   while n < 90 and missing() do coroutine.yield() n = n + 1 end
   for _, x in ipairs(t) do
     local sWant = x.sMsg and x.sMsg:match("^LAKE|add|([^|]*)")
-    local sHere = HD.lakeNear(x.sAt) and HD.lakeProps(x.sAt)
-    if sWant and not (sHere and HD.lakeAlike(sHere, sWant)) then
+    if sWant and not HD.lakeNear(x.sAt) then
       local okL, rL = fAct("LAKE|again|" .. x.sAt .. "|" .. sWant)
-      L("fence: the water at " .. x.sAt .. " as it was before -> " .. tostring(rL))
-      if not okL then HD.lakesAsk() end
+      L("fence: the water at " .. x.sAt .. " is made again -> " .. tostring(rL))
+      if not okL then
+        HD.lakesAsk()
+        if MPZ.Lobby and MPZ.Lobby.Announce then pcall(MPZ.Lobby.Announce, "Annuler : l'eau d'un bassin n'a pas pu être remise.", "Undo: the game did not allow the water of one lake again.", true) end
+      end
     end
   end
 end
@@ -7164,11 +7166,14 @@ HD.goTo1 = function(e, sTo)
   for _, F in ipairs(tF) do
     F.tWater = F.tWater or {}
     local okW, tW = pcall(HD.lakesBy, F.pos)
-    for _, x in ipairs(F.tWater[sTo] or {}) do   -- (several fences of one step at the same tank: the one gone back to last counts)
+    local tNow, tGone = {}, {}   -- (water that was still there once this fence was changed, and is not any more: somebody took it away, it stays away)
+    for _, x in ipairs(okW and tW or {}) do tNow[x.sAt] = true end
+    for _, x in ipairs(F.tWater[sFrom] or {}) do if not tNow[x.sAt] and not HD.lakeNear(x.sAt) then tGone[x.sAt] = true end end
+    for _, x in ipairs(F.tWater[sTo] or {}) do if not tGone[x.sAt] then   -- (several fences of one step at the same tank: the one gone back to last counts)
       tWant = tWant or {}
       for i = #tWant, 1, -1 do if tWant[i].sAt == x.sAt then table.remove(tWant, i) end end
       tWant[#tWant + 1] = x
-    end
+    end end
     if F.tWater[sTo] then tWant = tWant or {} end
     if okW then F.tWater[sFrom] = tW end
   end
