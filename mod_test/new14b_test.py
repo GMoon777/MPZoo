@@ -28,6 +28,10 @@ if 'board' in DO:
     r = lua(1, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Boar_Wild') return 'told'" % id1, 4)[0]
     a = val(1, SEE); b = until(2, SEE, lambda r: r.split()[1:] == a.split()[1:], 20)
     check('un panneau d\'information de l\'hote est chez l\'invite, avec son espece', 'Boar_Wild' in a and b.split()[1:] == a.split()[1:], (r, a, b))
+    i = val(2, SEE).split()[0]
+    lua(2, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Springbok') W.education:SetEducationSourceContentTypeIndex(e,W.education:GetContentTypesForEducationSourceUI(e,false)[1].nIndex) return 'told'" % i, 4)
+    b = val(2, SEE); a = until(1, SEE, lambda r: r.split()[1:] == b.split()[1:], 20); check('... l\'invite choisit une autre espece et un sujet : pareil chez l\'hote', 'Springbok' in b and a.split()[1:] == b.split()[1:], (a, b))
+    lua(1, E + "local e=U:PlacementIDToEntityID(%s) W.education:SetEducationSourceSpecies(e,'Boar_Wild') return 'told'" % id1, 4); until(2, SEE, lambda r: r.split()[1:] == val(1, SEE).split()[1:], 20)
     if not SOLO:
         for who, other in ((2, 1), (1, 2)):   # taken away in one game, the other is not told: it comes back alone, and teaches the same
             i = val(who, SEE).split()[0]; lua(who, "MPZ.bCoopMute=true return 1", 3); act(who, "sOp='DELETE'", 'MPZ.nLanPart=%s' % i); time.sleep(2); lua(who, "MPZ.bCoopMute=nil return 1", 3); gone = val(who, SEE)

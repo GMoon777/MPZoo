@@ -160,6 +160,25 @@ r = [G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|s%s' % (ex, u)) for
 check('an exhibit animal kept in storage goes to its exhibit in the other game; one that is gone is refused', [x[:2] for x in r] == ['OK', 'OK', 'RE', 'RE'] and G.eval('table.concat(TELE, ",")') == 'uid-frog,uid-shelf' and G.eval('GONE') is None, r)
 r = G.globals().recv('SET|exhibits|TeleportExhibitAnimal|%s|sguid-boar' % ex)
 check('... one that came from a habitat is removed there', r.startswith('OK') and G.eval('GONE') is True, r)
+# an information board: named by its place, never one that walks, and what it teaches, the choice of nothing included
+for q in (H, G): q.execute("""local nOff = SHOP - 1 local B, WALK = nOff + 60, nOff + 61 SP, SUBJ = {}, {} BOARD = B
+  W.scenery_puppets = { EntityIDToPlacementID = function(_, e) if e ~= WALK then return e end end }
+  local function known(e) assert(e == B or e == WALK, 'not a board: the game would crash') return e end
+  local E = { GetAllEducationSourceEntities = function() return { WALK, B } end, SetEducationSourceSpecies = function(_, e, s) SP[known(e)] = s end,
+    SetEducationSourceContentTypeIndex = function(_, e, n) SUBJ[known(e)] = n end, UnsetEducationSourceContentType = function(_, e) SUBJ[known(e)] = nil end, SetSpeakerRadius = function(_, e, n) RADIUS = known(e) and n end }
+  W.education = E OUT = {}""")
+for q in (H, G): q.eval('function(s) return assert(load(s))() end')(open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read())
+def settle():
+    for _ in range(3):
+        for q in (H, G): q.execute('NOW = NOW + 0.5 for i = 1, #TASKS do if coroutine.status(TASKS[i]) == "suspended" then coroutine.resume(TASKS[i]) end end')
+        pump()
+H.execute("W.education:SetEducationSourceSpecies(BOARD, 'Boar_Wild') W.education:SetEducationSourceContentTypeIndex(BOARD, 2) W.education:SetSpeakerRadius(BOARD, 12)"); settle()
+check('an information board: its species, its subject and the reach of its speaker are in the other game', G.eval('SP[BOARD]') == 'Boar_Wild' and G.eval('SUBJ[BOARD]') == 2 and G.eval('RADIUS') == 12, (G.eval('SP[BOARD]'), G.eval('SUBJ[BOARD]'), G.eval('RADIUS')))
+G.execute("W.education:SetEducationSourceSpecies(BOARD, nil) W.education:UnsetEducationSourceContentType(BOARD)"); settle()
+check('... no species and no subject any more, chosen by the guest', H.eval('SP[BOARD]') is None and H.eval('SUBJ[BOARD]') is None, (H.eval('SP[BOARD]'), H.eval('SUBJ[BOARD]')))
+check('... a source that walks has no name: nothing is said of it', H.eval('MPZ.SetSync.Key(BOARD + 1)') is None and H.eval('MPZ.SetSync.Key(BOARD)') is not None, H.eval('MPZ.SetSync.Key(BOARD)'))
+k = H.eval('MPZ.SetSync.Key(BOARD)'); k2 = k.replace(k.split(',')[0], '%.2f' % (float(k.split(',')[0]) + 0.01), 1)
+check('... its place rounded otherwise in the last figure: found; further away: refused', G.eval('MPZ.SetSync.Find("%s")' % k2) == G.eval('BOARD') and G.eval('MPZ.SetSync.Find("%s")' % k.replace(k.split(',')[0], '99.00', 1)) is None, (k, k2))
 # what counts as brought from the hub (link.lua): not one that already lived in an exhibit or a habitat here
 H.execute("W.exhibits.TeleportExhibitAnimal = function() end"); H.eval('function(s) return assert(load(s))() end')(open(os.path.join(HERE, 'dev', 'setsync.lua'), encoding='utf8').read())
 H.execute("DIR = {} MPZ.Link = MPZ.Link or {} MPZ.Link.Direct = function(g) DIR[#DIR + 1] = g end MPZ.Exhibit = { List = function() return { a = { uid = 'uid-frog' } } end }")

@@ -40,7 +40,7 @@ local tCalls = {
     SetWaterCustomisationUseNatural = "e", SetWaterCustomisationFogging = "e", SetWaterCustomisationColour = "e", CallKeeperToExhibit = "e",
     ResetWaterCustomisationColour = "e", SetShouldSyncWalls = "e", TeleportExhibitAnimal = "e", SetExhibitAnimalNameUsingUID = "-", SetExhibitAnimalName = "u", SetExhibitAnimalUsingContraceptive = "u",
     SetExhibitAnimalUsingContraceptiveUsingUID = "-" },
-  education = { SetSpeakerRadius = "e", SetEducationSourceSpecies = "e", SetEducationSourceContentTypeIndex = "e" },
+  education = { SetSpeakerRadius = "e", SetEducationSourceSpecies = "e", SetEducationSourceContentTypeIndex = "e", UnsetEducationSourceContentType = "e" },
   animals = { SetName = "a", SetUsingContraceptive = "a", RequestCancelTransport = "a", SetOverpopulationLimit = "e",
     SetOverpopulationAutomationEnabled = "e", SetOverpopulationRemovalPriority = "e", SetOverpopulationProcessingRule = "e",
     SetOverpopulationExemption = "x", SetOverpopulationDescending = "e", SetSpeciesGenderStorageTag = "e", SetSpeciesGenderColourmorphExempt = "e" },
@@ -101,12 +101,24 @@ local T = W.transform
 local tLists = { { "facilities", "GetAllFacilityEntityIDs" }, { "facilities", "GetAllHabitatsEntityIDs" }, { "facilities", "GetAllExhibitEntityIDs" },
   { "facilities", "GetAllShopEntityIDs" }, { "facilities", "GetAllToiletEntityIDs" }, { "facilities", "GetAllStaffBuildingEntityIDs" },
   { "facilities", "GetAllVendingMachineEntityIDs" }, { "park", "GetAllPowerProducerEntityIDs" }, { "park", "GetAllWaterTreatmentEntityIDs" },
-  { "park", "GetParkEntrances" }, { "habitat", "GetHabitats" }, { "tours", "GetAllStops" } }   -- not the education sources: some of them walk
+  { "park", "GetParkEntrances" }, { "habitat", "GetHabitats" }, { "tours", "GetAllStops" } }   -- (the education sources: boards() below)
 local tMap, tKeyOf, tMapTime = nil, nil, -10
 local function posKey(e)
   local ok, p = pcall(function() return T:CalculateWorldPosition(e) end)
   if not ok or not p then return nil end
   return string.format("%.2f,%.2f,%.2f", p:GetX(), p:GetY(), p:GetZ())
+end
+-- the information boards and speakers. Some education sources walk: only those that were built are named, they alone have a number in the scenery
+-- (asked of every source, as the game's own check of the misplaced ones does)
+local nBoardKind = #tLists + 4
+local function boards()
+  local r = {}
+  pcall(function()
+    for _, e in pairs(W.education:GetAllEducationSourceEntities() or {}) do
+      if type(e) == "number" and W.scenery_puppets:EntityIDToPlacementID(e) then r[#r + 1] = e end
+    end
+  end)
+  return r
 end
 local function rebuild()
   local seen, all = {}, {}
@@ -137,6 +149,8 @@ local function rebuild()
   end
   nKind = #tLists + 3   -- the stations of the rides: opened and closed one by one
   pcall(function() for _, n in pairs(W.rides:GetAllRides() or {}) do for _, e in pairs(W.rides:GetStationsForRide(n) or {}) do add(e) end end end)
+  nKind = nBoardKind
+  for _, e in ipairs(boards()) do add(e) end
   table.sort(all)
   tMap, tKeyOf = {}, {}
   local tAt = {}
@@ -154,13 +168,17 @@ local function rebuild()
 end
 local function fresh() if not tMap or api.time.GetTotalTimeUnscaled() - tMapTime > 2 then rebuild() end end
 local function toPeer(e) fresh() local k = tKeyOf[e] if not k then rebuild() k = tKeyOf[e] end return k end
-local stationNear
+local stationNear, boardNear
 local function fromPeer(sKey)
   fresh()
   local e = tMap[sKey]
   if not e then rebuild() e = tMap[sKey] end
   -- (a station of a ride that was moved: the two games may round its place differently in the last figure)
   if not e then local k = tostring(sKey):match("^(.-)#%d+%.1$") if k and stationNear then local ok, x = pcall(stationNear, k) e = ok and x or nil end end
+  if not e and boardNear then   -- (a board too: only one that is found as a board here, and alone of its kind at that place)
+    local k, n = tostring(sKey):match("^(.-)#(%d+)%.1$")
+    if tonumber(n) == nBoardKind then local ok, x = pcall(boardNear, k) e = ok and x or nil end
+  end
   return e
 end
 M.Key, M.Find = toPeer, fromPeer
@@ -193,6 +211,7 @@ local function near(s, t, fnKey)
 end
 local function stationAt(s) return near(s, stations(), posKey) end
 stationNear = stationAt
+boardNear = function(s) return near(s, boards(), function(e) local k = tKeyOf[e] return k and k:match("^(.-)#" .. nBoardKind .. "%.1$") end) end
 -- a ride: named by its stations, the first in order. (A ride of its own has no place in the lists)
 local function rideKey(n)
   local r = {}
