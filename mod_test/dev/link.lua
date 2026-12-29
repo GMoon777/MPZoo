@@ -135,6 +135,28 @@ local function startSession()
   MPZ.bSession = ok
   return ok
 end
+-- The session starts again on the zoo as it is, to forget its tables. Never while that zoo is in the background: a guest went back to the hub right
+-- after it had shared its zoo, the host's answer started the session there, its modules held the objects of the hub's world, and the game stopped
+-- a few seconds after the player was back (issue 8, 28/12/2026; met and mended first by GMoon777, 26/12/2026). It waits for the zoo then (M.Tick).
+local function restartSession(sWhy)
+  local ok, bHere = pcall(function() return api.world.GetActive() == "sandbox" and not (api.game.IsInWorldSwitch and api.game.IsInWorldSwitch()) end)
+  if M.bInHub or not ok or not bHere then
+    M.sRestartLate = sWhy
+    L("the session starts again once this player is back in the zoo (" .. sWhy .. ")")
+    return false
+  end
+  M.sRestartLate = nil
+  M.StopSession(sWhy) startSession()
+  return true
+end
+M.RestartLate = function()
+  local sWhy = M.sRestartLate
+  M.sRestartLate = nil
+  if not MPZ.bSession then return false end   -- (it was stopped meanwhile: another zoo comes)
+  MPZ.bFrozen = false
+  if restartSession(sWhy) and sWhy == "rebase" then M.sHandoff = nil end
+  return true
+end
 -- every world change goes through api.game.RequestTransition: the session is stopped first, because its modules hold
 -- objects of the world that is about to be unloaded (a module left running crashed the game on 21/12/2026)
 if not MPZ.fnRequestTransition then
@@ -341,6 +363,7 @@ end
 local function whyOf(s) return (tostring(s or "no reason given"):gsub("[|%c]", " "):sub(1, 160)) end
 local function hostSync()
   pcall(M.Reload, M.sWhySync)
+  local sWhy = whyOf(M.sWhySync or "a player joins, or the host asked")
   M.sWhySync = nil
   -- the guests it goes to: every one, but the one whose zoo the host just took (it holds it already)
   local tTo, nMask = {}, 0
@@ -351,7 +374,7 @@ local function hostSync()
   M.PauseForSync()
   local function rebase() local k = M.nRebase M.nRebase = nil if k and M.tPeers[k] then sendTo(k, "RESYNC|REBASE") end end
   if #tTo == 0 then rebase() syncOver("no other guest to send the zoo to") return end
-  for _, k in global.ipairs(tTo) do sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "")) end   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one
+  for _, k in global.ipairs(tTo) do sendTo(k, "RESYNC|BEGIN|" .. tostring(M.GameMode() or "") .. "|" .. sWhy) end   -- the zoo's game mode (Sandbox, Challenge...): the guest's game loads it in the same one; and why, for its log
   N.mkdir(MPZ.sGame .. "MPZoo")
   local t0 = now()
   local okS, bOk, sErr = pcall(function() return lsm():SaveParkToFile(sFileVfs) end)   -- yields until the file is written
@@ -359,7 +382,13 @@ local function hostSync()
   L(string.format("zoo saved -> %s %s %s, %s bytes, %.2f s", tostring(okS), tostring(bOk), tostring(sErr), tostring(nSize), now() - t0))
   if not okS or nSize <= 0 then send("RESYNC|FAILED|host could not save") rebase() syncOver("the host could not save") return end
   -- from here every entity of this zoo has the same id in the file: restart the modules so that they forget their id tables
-  if MPZ.bSession and not MPZ.bNoRebase then M.StopSession("resync") startSession() end
+  if MPZ.bSession and not MPZ.bNoRebase and not restartSession("resync") and M.tBuf then
+    -- (this player went to the hub during the save. What the guests did in the zoo they leave now is not in the file: not to be made in the next one)
+    local tKeep, tGo = {}, {}
+    for _, k in global.ipairs(tTo) do tGo[k] = true end
+    for _, e in global.ipairs(M.tBuf) do if not tGo[e.k] then tKeep[#tKeep + 1] = e end end
+    M.tBuf = tKeep
+  end
   rebase()
   M.sState = "sending"
   local n = N.file_send(sFileOs(), nMask)
@@ -403,6 +432,7 @@ local function guestBegin()
   M.tBuf = {}
   M.sState = "receiving"
   M.tLoadAt = nil
+  M.sRestartLate = nil
   M.StopSession("resync")
 end
 local function guestLoad()
@@ -482,7 +512,9 @@ local function onFrame(s, k)
     elseif a[2] == "FAILED" then M.sState = "idle" M.bHold = false M.sLastError = a[3]
     elseif a[2] == "REBASE" and M.sRole == "guest" then
       -- the host took this game's zoo: same ids everywhere now, the session starts again to forget its tables
-      L("the host took this zoo: the session starts again") M.StopSession("rebase") startSession() M.sHandoff = nil end
+      L("the host took this zoo: the session starts again")
+      if restartSession("rebase") then M.sHandoff = nil end
+    end
   elseif c == "FILE" then
     L("recv " .. s)
     if a[2] == "BEGIN" then
@@ -864,6 +896,7 @@ M.Start = function(sRole, sPeer, nPort, sPassword)
   M.sLastError = nil
   M.tPeers, M.tWait, M.tRefused = {}, nil, {}
   M.tShareAt, M.bOwed, M.nHandoffFrom, M.tHandoffStart, M.sHandoff, M.bHandoffPending = nil, nil, nil, nil, nil, false
+  M.sRestartLate = nil
   M.sBringing, M.tPlacing, M.tHostBring, M.nBroughtBy, M.tToldBring = nil, nil, nil, nil, nil
   if sRole == "host" then L("listen " .. M.nPort .. " -> " .. tostring(N.listen(M.nPort))) end
   return "link " .. tostring(sRole) .. (sPeer and (" -> " .. sPeer) or "")
@@ -945,6 +978,7 @@ M.Tick = function()
   local bStable = bReady and (t - M.tReady) > 3 and M.nReadyTicks > 30
   if bReady and not M.tMoney then pcall(function() M.tMoney = api.world.GetWorldAPIs().money end) end
   if not bReady and not M.bInHub then M.tMoney = nil end
+  if M.sRestartLate and bStable and not bHub then M.RestartLate() end   -- (before what the others did meanwhile is made)
   if M.bBackFromHub and bStable then M.BackFromHub() end
   if M.tArrivalWait and bStable and MPZ.nTicks % 60 == 0 then M.WatchArrivalWait() end
   if M.sRole == "host" and MPZ.nTicks % 30 == 0 then pcall(tellBringing) end

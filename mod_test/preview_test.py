@@ -290,4 +290,23 @@ reset(); g.session(); L.execute("""MOVES, AT = "", 7 CLP = {} H = { BeginVolumeM
   tOwner[CLP] = { tSplines = { { obj = mo, h = { H } } } } undo.PreviewChangeList(CLP) TOOLASKS = OPEN""")
 r = g.ACTION(); m = lua('MOVES'); check('a path in hand is moved and put back before its preview is made again', isinstance(r, int) and m == '[7.25][7]' and lua('OPEN') is not None, (r, m, lua('OPEN')))
 L.execute('MOVES, BREAK = "", true'); r = g.ACTION(); check('... an error there leaves nothing open, the preview comes back all the same', isinstance(r, int) and lua('MOVES') == '[7.25]' and lua('OPEN') is not None, (r, lua('MOVES')))
+# the game's track editor (TrackEditSelection.lua): it looks once whether its piece can go down, and its message counts the reasons as they come
+L.execute("""
+TRACK = { CanCommitPreview = function(self) while self.changelist do local r = undo.CanCommitPreview(self.previewToken) if r ~= nil then return r end coroutine.yield() end return false end }
+TRACK.CommitPreview = function(self)
+  if undo.CanCommitPreview(self.previewToken) then undo.CommitPreview(self.previewToken) self.changelist, self.previewToken, DOWN = nil, nil, DOWN + 1 return true end
+  for _ in pairs(undo.GetCommitFailReasons(self.previewToken)) do end
+  NOES = NOES + 1 return false
+end
+GAMEOWN, REQ0 = TRACK.CommitPreview, require
+require = function(s) if s == "Editors.Track.TrackEditSelection" then return TRACK end return REQ0(s) end
+PIECE = function() DOWN, NOES = 0, 0 local _, pt = undo.PreviewChangeList("piece") EDITOR = setmetatable({ changelist = "piece", previewToken = pt }, { __index = TRACK }) end
+CLICK = function() CO = coroutine.create(function() return EDITOR:CommitPreview() end) end
+FRAMES = function(n) for i = 1, n do if coroutine.status(CO) == "suspended" then local ok, e = coroutine.resume(CO) if not ok then return tostring(e) end end end return coroutine.status(CO) .. " " .. DOWN .. "/" .. NOES end""")
+modes(); g.PIECE(); g.CLICK(); r = lua('FRAMES(1)'); check('circuit : seul, la piece est posee tout de suite', r == 'dead 1/0', r)
+for nF in (1, 90):
+    modes(); g.PIECE(); g.HOLD(True); g.CLICK(); a = lua('FRAMES(%d)' % nF); g.HOLD(False); r = lua('FRAMES(3)')
+    check('circuit : clic pendant l\'action d\'un autre (%d image) : il attend, puis la piece est posee une fois' % nF, a == 'suspended 0/0' and r == 'dead 1/0', (a, r))
+modes(); g.PIECE(); g.HOLD(True); r = lua('type(undo.GetCommitFailReasons(EDITOR.previewToken))'); check('circuit : les raisons sont toujours une liste', r == 'table', r); g.HOLD(False)
+modes(); g.PIECE(); g.HOLD(True); L.execute('SLOT(EDITOR.previewToken).cl = nil'); g.CLICK(); g.FRAMES(2); g.HOLD(False); r = lua('FRAMES(3)'); check('circuit : l\'apercu ne revient pas : la piece est refusee, l\'editeur continue', r == 'dead 0/1', r)
 print('%d / %d reussis' % (ok, n)); sys.exit(0 if ok == n else 1)

@@ -1795,9 +1795,31 @@ for _, k in ipairs({ "CanCommitPreview", "CanCommitPreviewApprox", "GetCommitFai
     if not sl and not bRemote and pt ~= nil and type(pt) ~= "table" and tLoc == nil and tUndoPrev.IsPreviewingChangeList() then sl = learn(pt) end
     if not sl then return tUndoPrev[k](pt, ...) end
     HD.asked(sl)
-    if not sl.ptReal or sl.bRedo then if sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end return nil end   -- suspended: "not known yet"
+    if not sl.ptReal or sl.bRedo then
+      -- "not known yet" while it is suspended, "no" once it will not come back. The reasons are always a list: the game's message reads it as it is,
+      -- and "nothing" stopped the track editor for good, its handles on the screen, until the game was started again (GMoon777, 28/12/2026)
+      if k == "GetCommitFailReasons" or sl.bDropped and not bSusp or sl.bTicket and not ((bSusp or sl.bRedo) and tLoc == sl) then return tUndoPrev[k](nil) end
+      return nil
+    end
     return tUndoPrev[k](sl.ptReal, ...)
   end) end
+end
+-- The track editor asks only once whether its piece can be put down: a click in the moment another player's change is made was refused. Its own way
+-- of waiting for the answer is used first, and the piece is put down after that change.
+do
+  local ok, T = pcall(require, "Editors.Track.TrackEditSelection")
+  local prev = ok and type(T) == "table" and rawget(T, "CommitPreview")
+  if type(prev) == "function" then
+    HD.tTrackTool = { T, prev }
+    rawset(T, "CommitPreview", function(self, ...)
+      local sl = self.changelist and self.previewToken ~= nil and tAlias[self.previewToken]
+      if sl and not sl.ptReal and not sl.bDropped and not bStop then
+        L("track editor: a piece put down during another player's change waits for it")
+        self:CanCommitPreview()
+      end
+      return prev(self, ...)
+    end)
+  end
 end
 rawset(undo, "IsPreviewingChangeList", function(...)
   if bRemote then return tUndoPrev.IsPreviewingChangeList(...) end
@@ -5236,6 +5258,7 @@ MPZ.Coop.Uninstall = function()
   for k, f in pairs(tUndoPrev) do rawset(undo, k, f) end
   for i = #(HD.tTrackHook or {}), 1, -1 do local x = HD.tTrackHook[i] pcall(rawset, x[1], x[2], x[3]) end   -- (on top of the next ones: first)
   for _, x in ipairs(HD.tRide) do pcall(rawset, x[1], x[2], x[3]) end
+  if HD.tTrackTool then pcall(rawset, HD.tTrackTool[1], "CommitPreview", HD.tTrackTool[2]) end
   if HD.tRoofHook then for k, f in pairs(HD.tRoofHook) do if k ~= "t" then pcall(rawset, HD.tRoofHook.t, k, f) end end HD.tRoofHook = nil end
   for _, x in ipairs(HD.tTrainHook or {}) do pcall(rawset, x[1], x[2], x[3]) end
   for k, f in pairs(HD.tLakePrev or {}) do pcall(rawset, gt, k, f) end
