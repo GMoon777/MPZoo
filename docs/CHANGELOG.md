@@ -1,5 +1,10 @@
 # Changelog
 
+## Next version
+
+- **The track editor no longer locks the game** when a piece of track is put down in the moment another player's change is being made. Its handles stayed on the screen, nothing could be clicked any more, and only a restart helped.
+  The click now waits for the other player's change, and the piece is placed after it.
+
 ## 0.5.13 - a refused construction no longer reloads the zoo
 
 - **A path, fence, hole or blueprint that another player's game refuses** (a slope a little too steep there, a place that is taken) is undone in the game that made it, and its player is told to build it again a little differently. Before, the whole zoo was sent to everybody.
