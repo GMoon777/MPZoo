@@ -2,6 +2,8 @@
 
 ## 0.5.15 - in progress
 
+- **Fixed: another player demolished the object you were holding, and your game took nothing more of what the others built until you put the tool down.** Its preview was to be given back
+  after the demolition, with a part in it that was gone. The tool is put down now. An action that arrives while you demolish the same object is looked at once more, too. (GMoon777)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
