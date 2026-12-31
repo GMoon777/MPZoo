@@ -1111,8 +1111,12 @@ M.Tick = function()
     if not ok then L("sync error " .. tostring(err)) syncOver("error") end
     if coroutine.status(M.co) == "dead" then M.co = nil end
   elseif M.bWantSync and M.sRole == "host" and M.bUp and MPZ.bSession and bStable and M.sState == "idle" and not M.tArrivalWait and not guestPlacing() then
-    M.bWantSync = false
-    M.co = coroutine.create(hostSync)
+    -- (a fence panel that has lost a post is put right first: it was in the file, and a guest that deleted that fence stopped its game)
+    local okM, bMend = pcall(MPZ.Coop and MPZ.Coop.MendFirst or function() end)
+    if not (okM and bMend) then
+      M.bWantSync = false
+      M.co = coroutine.create(hostSync)
+    end
   end
 end
 -- config.lua (written by the launcher) returns { role = "host" | "guest", peer = "address", port = 47800, password = "" }

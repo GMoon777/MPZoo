@@ -2,6 +2,8 @@
 
 ## 0.5.15 - in progress
 
+- **Fence panels that have lost a post are repaired.** A zoo saved after a fence went wrong could hold panels with no post at one end. Whoever changed a fence joined to one of
+  them stopped the game. The host looks for them once a minute and before it sends its zoo to a guest, and makes them again with both posts, for everybody. (GMoon777)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
