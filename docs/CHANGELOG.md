@@ -2,6 +2,9 @@
 
 ## 0.5.15 - in progress
 
+- **Fixed: an animal taken out of storage could be in the zoo twice.** The host's zoo comes to each guest with what is in its storage, so two
+  players could take out the same animal: the host made a second one, or the whole zoo was sent. The host now remembers, for the session, which
+  animal stands for which: one stays, where the host has it, and the player who came second is told. (exhibits are as before)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
