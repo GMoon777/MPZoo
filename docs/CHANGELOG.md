@@ -2,6 +2,9 @@
 
 ## 0.5.15 - in progress
 
+- **Paths, ground and lakes that differ in one player's zoo are put right in the background**, piece by piece, from the host's. Once nobody has
+  built for a few seconds, the host asks each player whether the places that were built on look the same there, and gives again only what is
+  missing, takes away what is too much and levels the ground. The zoo is shared, as before, when that did not help.
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can

@@ -1385,9 +1385,11 @@ local function flush(k)
   if not q[1] then tQueue[k] = nil end
   if n > 0 then L("sent to " .. k .. " what waited: " .. n .. ", left " .. #q) end
 end
+HD.LK = {}   -- what heal.lua needs of this file, and what it gives it: see MPZ.Coop.Look below
 -- sends to every peer, each with its own ids for the parts marked by pid()
 -- HD.sKey: the name of the change being told (undosync.lua). It goes at the very end, and is taken off before anything reads the message.
 local function out(s, nExcept)
+  if HD.LK.touched and not MPZ.sCoopPeer then pcall(HD.LK.touched, s) end
   if HD.tHeld then HD.held() end   -- (in the order things were done)
   if HD.sKey then HD.kind(HD.sKey, s) s = s .. "\31" .. HD.sKey end
   if MPZ.bCoopMute then L("MUTED (test of the drift watch): " .. s) return end   -- tests only: makes the two zoos differ on purpose
@@ -2099,6 +2101,15 @@ HD.pillarAt = function(v)
     for o in pairs(ok and type(t) == "table" and t.tRoofPillars or {}) do look(o) end
   end
   return best
+end
+-- the paths, the ground or the water are not the same there: put right in the background (heal.lua). The zoo is shared only when that fails.
+HD.heal = function(sWhy, bLakes)
+  if MPZ.Heal and not MPZ.bNoHeal then
+    local ok, b = pcall(MPZ.Heal.Look, sWhy, nil, bLakes)
+    if ok and b then return end
+    if not ok then L("heal: " .. tostring(b)) end
+  end
+  uncovered(sWhy)
 end
 uncovered = function(sWhy)
   if MPZ.bCoopMute then return end
@@ -3528,6 +3539,23 @@ HD.lakeRemOk = function(sOp, sRem)
   table.sort(t)
   return sRem == t[1] .. ";" .. t[2]
 end
+-- the path under a place: { volume, height }, or nil
+HD.volUnder = function(x, y, z)
+  local ok, nDist, nVol = pcall(tVolPrev.Raycast, vol, Vector3:new(x, y + 3, z), Vector3:new(0, -1, 0))
+  if ok and nDist and nVol and vol:IsEditableVolume(nVol) then return nVol, y + 3 - nDist end
+end
+-- one of the lakes here as the message that makes it: what the game itself keeps to fill it again (TerrainEditMode.AsyncRespawnLakes)
+HD.lakeAsMsg = function(sAt)
+  local id = HD.lakeNear(sAt)
+  if not id or type(gt.GetLakeRespawnProperties) ~= "function" then return nil end
+  local p = gt:GetLakeRespawnProperties(id)
+  if type(p) ~= "table" or not p.sPrefabName or not p.sSurfaceMaterialName then return nil end
+  local vFill = p.vPointToFillFrom
+  if type(gt.FindLakeRefillPoint) == "function" then vFill = gt:FindLakeRefillPoint(id) or vFill end
+  vFill = vFill or gt:GetLakeFillPoint(id)
+  local s = encList(8, vFill, p.sPrefabName, p.sSurfaceMaterialName, p.sUndersideMaterialName, p.nCleanliness, p.nTemperature, p.tColourData, p.tParticleData)
+  return not s:find("[|\30]") and "LAKE|add|" .. s .. "|0" or nil
+end
 HD.lakesLater = function()
   return function()
     MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
@@ -3678,6 +3706,13 @@ H.HANDLES = function(a)
   if not ok then error(r, 0) end
   return r
 end
+HD.LK.calm = function() acquire() wait(idle0) for _ = 1, 4 do coroutine.yield() end end   -- (nothing in hand is read as if it stood there)
+-- SAMEQ|number|points|picture: the host asks, once nobody builds any more, whether the paths and the ground look the same there (heal.lua)
+H.SAMEQ = function(a)
+  if not MPZ.sCoopPeer then return "REFUSED|SAMEQ" end
+  local r = H.HPRINT({ "HPRINT", a[3], a[4] })
+  return "OK|SAMEQ|" .. tostring(a[2]) .. "|" .. (r:sub(1, 3) == "OK|" and "SAME" or "OTHER") .. "|" .. r:gsub("|", " ")
+end
 -- HPRINT|points|what the sender's paths look like around them, once its change was made: compared with this game's
 H.HPRINT = function(a)
   local sItems, sNames = tostring(a[3]):match("^(.-)#(.*)$")
@@ -3723,6 +3758,7 @@ local function lakeNear(s)
   local ok, t = pcall(gt.FindLakesWithSphereCheck, gt, v, 1)
   return ok and t and t[1] or nil
 end
+HD.lakeNear = lakeNear
 -- packages of the terrain tool, made here as the sender made its own; kept until the stroke ends
 local tPkgMade, tTrk, bAutoPaint = {}, {}, false
 local tPkgFn = { CreateCompoundAutoPaintPackage = true, CreateTriPlanarBrushPackage = true, CreateHeightStampPackage = true }
@@ -4030,7 +4066,27 @@ H.LPRINT = function(a)
   wait(idle0)
   local sMine = HD.lakes()
   if sMine == tostring(a[2] or "") then return "OK|LPRINT" end
-  return "REFUSED|LPRINT|the lakes are not the same here"
+  return "REFUSED|LPRINT|the lakes are not the same here|" .. sMine
+end
+-- the lakes are compared, once the zoo is quiet (one look for all that came at once)
+HD.lakesAsk = function()
+  if HD.bLakesDue then return end
+  HD.bLakesDue = true
+  MPZ.tTasks[#MPZ.tTasks + 1] = api.task.Spawn(function()
+    local t = api.time.GetTotalTimeUnscaled()
+    while api.time.GetTotalTimeUnscaled() - t < 3 do if api.task.YieldFrame() or bStop then return end end
+    HD.bLakesDue = nil
+    if not MPZ.bFrozen then HD.lakesLater()() end
+  end)
+end
+do
+  local t = HD.LK
+  t.encList, t.outPts, t.volPrint, t.volUnder, t.lakes, t.lakeAsMsg, t.lakesAsk = encList, HD.outPts, HD.volPrint, HD.volUnder, HD.lakes, HD.lakeAsMsg, HD.lakesAsk
+  t.from = function() return nFrom end
+  t.lakesOff = function() return gt.CheckLakesMode_Off end
+  t.tell = HD.tell
+  t.uncovered = HD.uncovered
+  MPZ.Coop.Look = t
 end
 -- LAKE|add|arguments of PreviewLakeAddition|auto paint      LAKE|del|filling point of each lake;...
 -- LAKE|mod|what changes|filling point of each lake;...
@@ -5062,7 +5118,13 @@ local function forward(a, res, nFromK)
   if not (bLink and MPZ.Link.sRole == "host") then return end
   local tOthers = {}
   for _, k in ipairs(peers()) do if k ~= nFromK then tOthers[#tOthers + 1] = k end end
-  if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then return end
+  if #tOthers == 0 or not tForward[a[1]] or tostring(res):sub(1, 3) ~= "OK|" then
+    if HD.LK and HD.LK.touched then   -- (refused or not, the paths may differ there. What goes on to the others passes by out)
+      for _, x in ipairs(a.tBefore or {}) do pcall(HD.LK.touched, table.concat(x, "|"), res) end
+      pcall(HD.LK.touched, table.concat(a, "|"), res)
+    end
+    return
+  end
   local c, sName = a[1], a.sKey
   local function out(s, n)   -- (with the name it came with)
     HD.sKey = sName
@@ -5207,14 +5269,15 @@ HD.atTools(function()
                 local okS, bSame, sWhy = pcall(bpSame, bpGround(sent.x, sent.z), sTheirs or "")
                 local nMine = lakeCount() - sent.nLakes
                 L("blueprint compared with the other game: ground " .. tostring(okS and bSame) .. " (" .. tostring(sWhy) .. "), lakes " .. nMine .. " here, " .. tostring(sLakes) .. " there")
-                if not okS or not bSame or tostring(nMine) ~= tostring(sLakes) then uncovered("the ground or the water of a blueprint is not the same in the other game") end
+                if not okS or not bSame then HD.heal("the ground of a blueprint is not the same in the other game") end
+                if tostring(nMine) ~= tostring(sLakes) then HD.heal("the water of a blueprint is not the same in the other game", true) end
               end)
             end
             if (a[1] == "REFUSED" or a[1] == "ERROR") and (a[2] == "UNDO" or a[2] == "REDO") then
               if not MPZ.sCoopPeer and MPZ.Mend and not MPZ.bNoMend and HD.kindsOf(a[3]) then L("an undo guest " .. k .. " could not do: only parts, it looks at those it has") MPZ.Mend.Force(k, HD.kindsOf(a[3]))
               else uncovered("an undo the other game could not do") end
             end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") then uncovered("ground or water the other game could not change: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "TERRAIN" or a[2] == "LAKE" or a[2] == "STAMP") and a[3] ~= "synchronising" then HD.heal("ground or water the other game could not change: " .. s:sub(1, 80), a[2] == "LAKE") end
             -- (not CloseAttraction: the tool that has just placed a ride closes its station before the others have it)
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "SET" and HD.tRideSet[a[3]] then uncovered("a setting of a ride the other game could not change: " .. s:sub(1, 80)) end
             if a[2] == "SEEN" then HD.tSeen[k] = tonumber(a[3]) end
@@ -5231,10 +5294,16 @@ HD.atTools(function()
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "PIPE" and a[3] ~= "synchronising" and not (MPZ.PlumbSync and MPZ.PlumbSync.Repair and MPZ.PlumbSync.Repair(k, s)) then uncovered("a water pipe the other game could not join: " .. s:sub(1, 80)) end
             if a[2] == "PIPEA" or (a[1] ~= "OK" and (a[2] == "PIPEQ" or a[2] == "PIPEL")) then if MPZ.PlumbSync and MPZ.PlumbSync.Done then MPZ.PlumbSync.Done(k, a[3] == "again") end end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PIPEA" or a[2] == "PIPEQ" or a[2] == "PIPEL") and a[3] ~= "synchronising" then uncovered("the water networks could not be made the same: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") then uncovered("a lake the other game did not cut or join the same way: " .. s:sub(1, 80)) end
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") and not (a[2] == "HPRINT" and HD.wasBack(k, a.sKey)) and not HD.takeBack(k, a, s) then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 uncovered("a path the other game did not change the same way: " .. s:sub(1, 80)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "LAKEOP" or a[2] == "LPRINT") and a[3] ~= "synchronising" then
+              if a[2] == "LPRINT" and a[4] and not MPZ.sCoopPeer and MPZ.Heal and not MPZ.bNoHeal then
+                local okL, errL = pcall(MPZ.Heal.Lakes, k, a[4])
+                if not okL then L("heal: " .. tostring(errL)) uncovered("lakes that are not the same in the other game") end
+              else HD.heal("a lake the other game did not cut or join the same way: " .. s:sub(1, 80), true) end
+            end
+            if a[1] == "OK" and a[2] == "SAMEQ" and HD.LK.sameBack then pcall(HD.LK.sameBack, k, a) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "HANDLES" or a[2] == "HPRINT" or a[2] == "CHUNKS") and not (a[2] == "HPRINT" and HD.wasBack(k, a.sKey)) and not HD.takeBack(k, a, s) then tStats.nPathDiff = (tStats.nPathDiff or 0) + 1 HD.heal("a path the other game did not change the same way: " .. s:sub(1, 80)) end
             -- (in a real game of 25/12/2026 a path the other game refused was missing there to the end, and nobody was told)
-            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a path the other game could not make: " .. s:sub(1, 160)) end
+            if (a[1] == "ERROR" or a[1] == "REFUSED") and (a[2] == "PATH" or a[2] == "DELCHUNK" or a[2] == "DELVOL" or a[2] == "OUTLINE") and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then HD.heal("a path the other game could not make: " .. s:sub(1, 160)) end
             if (a[1] == "ERROR" or a[1] == "REFUSED") and a[2] == "BARRIER" and a[3] ~= "synchronising" and not HD.takeBack(k, a, s) then uncovered("a fence the other game could not build: " .. s:sub(1, 80)) end
             if a[2] == "PLACE" and tonumber(a[3]) then
               if a[1] == "OK" then idsOf(k)[tonumber(a[3])] = tonumber(a[4]) end
