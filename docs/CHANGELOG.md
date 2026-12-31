@@ -2,6 +2,9 @@
 
 ## 0.5.15 - in progress
 
+- **Fixed: after a trip to the planet hub, objects could get mixed up: one player moved or demolished an object, and another object went in the other games.** The game gives the number of a
+  demolished object to a new one. A player in the hub reads what the others did up to minutes later, and what was said of the old object reached the new one. The two
+  are kept apart now, on both sides, whoever was away. (GMoon777)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
