@@ -2,6 +2,9 @@
 
 ## 0.5.15 - in progress
 
+- **Fixed: after a trip to the planet hub, a player's game could refuse everything the others built.** That player had left in the middle of a change made by somebody else: it was
+  finished while the zoo was already in the background, and stayed half open there for good. The hub now waits for that change, twenty seconds at most, and nothing new is
+  begun meanwhile. (GMoon777)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
