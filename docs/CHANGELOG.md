@@ -2,6 +2,8 @@
 
 ## 0.5.15 - in progress
 
+- **A track editor that has stopped closes by itself.** An error inside the game's track editor left it on the screen, with no click, no Escape and no other tool until the
+  game was started again. It is closed now, the player is told, and it can be opened again. The error is written in the log. (GMoon777)
 - **Fixed: the species and the subject chosen on an information board, and the reach of an education speaker, reach the other players.** They
   stayed in the game of the player who chose them.
 - **Career: an undo as a stage ends rarely loads the zoo again.** At the end of some stages (the first levels above all) the game forgets what can
